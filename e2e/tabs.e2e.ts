@@ -274,8 +274,10 @@ test('an inactive file changed on disk offers Reload and recovers the retained t
   await waitOpen(win)
   fixture('tabs-frozen-a.txt', 'Changed A, with a different file size\n')
   await tab(win, 'tabs-frozen-a.txt').click()
-  await expect(win.locator('.card-message p')).toContainText(/changed|snapshot|frozen/i)
-  await win.getByRole('button', { name: 'Reload', exact: true }).click({ timeout: 10_000 })
+  // Rewritten and longer (Z95): the tab activates at the length first read, and the extend after it finds the rewrite.
+  await expect(win.locator('.banner')).toHaveText('Changed on disk · Reload (Ctrl+R)')
+  await expect(win.locator('.vl-row .text').first()).toHaveText('Original A')
+  await win.locator('.banner').getByRole('button', { name: 'Reload (Ctrl+R)' }).click()
   await waitOpen(win)
   await expect(win.locator('.vl-row .text').first()).toHaveText('Changed A, with a different file size')
   await expect(win.locator('.file-tab')).toHaveCount(2)
