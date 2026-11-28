@@ -10,6 +10,9 @@ export const RENDERED_OFF = {
 
 export type RenderedOff = keyof typeof RENDERED_OFF
 
+/** The "Can't follow" banner's button (Z95): it asks the core again, with `retry`. */
+export const FOLLOW_RETRY = 'Retry'
+
 /** The card's state: brief §7.9's file states, plus what M1 needs around them. */
 export type Card =
   | { kind: 'connecting' }
@@ -26,6 +29,13 @@ export type Card =
       lines: number
       bytes: number
       indexed: boolean
+      /** Live tail (Z95): the document's length now, once a progress event or a refresh has said; `opened.size` (the
+       *  length at open, which never changes) until then. */
+      size?: number
+      /** The index has reached the end once. A run that continues it after an append keeps the settled status. */
+      indexedOnce?: boolean
+      /** Z95: the memory budget couldn't hold the file's growth. Following waits for Retry. */
+      cantFollow?: true
       frozen?: string
       refused?: true
       atLine?: number
@@ -114,25 +124,29 @@ export function view(card: DisplayCard): CardView {
         : say('')
     case 'open': {
       const { opened, frozen } = card
+      // Z95: once indexed, the status stays settled while a run continues the index after an append.
+      const settled = card.indexed || !!card.indexedOnce
       const count = lines(card.lines, (n) => n.toLocaleString('en'))
       let status = `${count} · ${opened.encoding}`
-      if (!card.indexed) status = frozen ? `Indexing stopped at ${count}` : `Indexing ${lines(card.lines, (n) => compact.format(n))}…`
+      if (!settled) status = frozen ? `Indexing stopped at ${count}` : `Indexing ${lines(card.lines, (n) => compact.format(n))}…`
       // Plan §2.2: Raw shows "Rendering…" until the build is ready. A freeze already has its own status.
       if (card.rendering && !frozen) status = 'Rendering…'
       if (opened.format === 'csv' && card.csv) status = `${Math.max(0, card.csv.sourceRecords - (card.csv.header ? 1 : 0)).toLocaleString('en')} rows${card.csv.done ? '' : '…'} · ${card.csv.encoding}`
       // Raw's indexing and freeze statuses stay; once Raw has every line, a JSONL card counts them by kind.
-      if (opened.format === 'jsonl' && card.indexed && !frozen && card.structured?.parsed !== undefined) status = jsonlCounts(card.structured, card.lines)
+      if (opened.format === 'jsonl' && settled && !frozen && card.structured?.parsed !== undefined) status = jsonlCounts(card.structured, card.lines)
       const showing = card.lens ?? 'raw'
       const markdown = opened.format === 'markdown' && !opened.blank
       const parseProblem = card.structured?.problems.find(problem => problem.kind === 'parse')
       const parseFailure = card.structuredOff && !card.structured?.root && parseProblem
+      const size = card.size ?? opened.size
       return {
         status,
-        progress: card.indexed || frozen ? null : opened.size > 0 ? card.bytes / opened.size : 0,
+        progress: settled || frozen ? null : size > 0 ? card.bytes / size : 0,
         banner: card.refused
           ? { text: "Can't reload: Typose's memory budget is full", action: 'Retry (Ctrl+R)' }
           : frozen
             ? { text: 'Changed on disk', action: 'Reload (Ctrl+R)' }
+            : card.cantFollow ? { text: "Can't follow · memory budget is full", action: FOLLOW_RETRY }
             : parseFailure ? { text: `Couldn’t parse as ${opened.format.toUpperCase()} · showing Raw · ${parseProblem.line ? `line ${parseProblem.line}${parseProblem.column ? `, col ${parseProblem.column}` : ''}` : `byte ${parseProblem.first.start}`}`, action: 'View problem in Raw' } : null,
         body: opened.blank ? { message: 'Empty file', actions: [] } : showing === 'rendered' ? { rendered: true } : showing === 'grid' ? { grid: true } : showing !== 'raw' ? { structured: true } : { raw: true },
         lenses: markdown ? { showing, renderedOff: card.renderedOff ? RENDERED_OFF[card.renderedOff] : undefined } :

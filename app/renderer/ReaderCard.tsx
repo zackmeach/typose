@@ -4,7 +4,8 @@ import { Button, Dialog, DialogTrigger, Heading, Menu, MenuItem, MenuTrigger, Mo
 import { MAX_PRINT_PAGES, type CapturedLocation, type CsvInfo, type CsvOptions, type HandoffSubject, type Hello, type Limits, type MdBuild, type Methods, type Opened, type SurfaceRef, type ViewRef } from '../shared/protocol'
 import { canOpen, extension, isExecutable } from '../shared/handoff'
 import { type HandoffKind, SHOW_IN_FOLDER, handOff, useHandOffNotice } from './handoff'
-import { type Action, type Card, type LensName, fileName, jsonlCounts, parentName, view } from './card'
+import { type Action, type Card, FOLLOW_RETRY, type LensName, fileName, jsonlCounts, parentName, view } from './card'
+import { followed, follower } from './follow'
 import { FileIcon } from './file-icon'
 import { type CoreClient, CoreCallError } from './core'
 import { RenderedLens, renderedCharge } from './lenses/rendered'
@@ -16,7 +17,7 @@ import './structured.css'
 import { StructuredLens, type StructuredMode } from './lenses/structured'
 import { prepareStructured, type StructuredSource } from './lenses/structured-source'
 import { inputMark, markNow } from './perf'
-import { type SavedLocation, type SelectionTicket, type TabId, type WorkspaceStore, type WorkspaceTab, sameSession } from './workspace'
+import { type SavedLocation, type SelectionTicket, type TabId, type WorkspaceStore, type WorkspaceTab, progressed, sameSession } from './workspace'
 import { FileTabs } from './file-tabs'
 import { entryView, folderNode, nodePath } from './folders'
 import type { LocalGesture, ReaderHandle, ReaderWindow } from './reader-window'
@@ -58,6 +59,8 @@ interface ShownLens {
   printRange?(start: number, end: number, signal: AbortSignal): Promise<PrintPayload>
   element: HTMLElement
   setLineCount(lines: number): void
+  /** Z95: the document grew to `size` bytes (Raw only; the other lenses keep what they have). */
+  extended?(size: number): void
   indexDone(): void
   freeze(): void
   yieldReservation(): void
@@ -411,9 +414,22 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       if (e.lines > 1 || e.done) markOnce('typose:line-scan')
       if (e.done) markOnce('typose:index-done')
       setCard(c => c.kind === 'open' && c.opened.doc === e.doc && c.opened.gen === e.gen
-        ? { ...c, lines: e.lines, bytes: e.bytes, indexed: e.done, frozen: e.error ?? c.frozen } : c)
+        ? { ...c, ...progressed(c, e), lines: e.lines, bytes: e.bytes, indexed: e.done, frozen: e.error ?? c.frozen } : c)
     })
     return () => { alive = false; gone(); readyOff(); offProgress(); abort.current.abort(); for (const done of readyWaiters.current.splice(0)) done() }
+  }, [core])
+
+  // Live tail (Z95): about once a second, the document on screen grows to its file's length (`follower`).
+  const follow = useRef<(retry?: boolean) => Promise<void>>(async () => {})
+  useEffect(() => {
+    follow.current = follower(core, () => ({ card: latest.current.card, view: live.current?.view, visible: document.visibilityState === 'visible' }),
+      (opened, told) => {
+        const c = latest.current.card
+        const next = c.kind === 'open' && c.opened === opened ? followed(c, told) : c
+        if (next !== c) setCard(next)
+      })
+    const timer = window.setInterval(() => void follow.current(), 1000)
+    return () => window.clearInterval(timer)
   }, [core])
 
   // Plan §2.2: `open` has already returned Raw's first page. `render` runs at once. Within 50 ms, Rendered mounts
@@ -1334,6 +1350,11 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
             else if (problem && card.opened.view) void core.call('sourceLineAt', { view: card.opened.view, offset: problem.first.start }).then(result => lens.current?.goTo(result.line + 1)).catch(error => shared.notice(String(error)))
             return
           }
+          if (shown.banner?.action === FOLLOW_RETRY) {
+            // The button goes with the banner, so the focus goes back to the lens.
+            void follow.current(true).then(() => { const c = latest.current.card; if (c.kind === 'open' && !c.cantFollow) lens.current?.focus() })
+            return
+          }
           restoreFocus.current = true // the click focuses the button; show() would then drop the scroller's focus
           void reload()
         }}
@@ -1362,7 +1383,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
   // Raw never reads onShowRaw; Rendered replaces it below.
   const host: Omit<LensHostProps, 'mode'> | null = fontLayoutReady && card.kind === 'open' && limits ? {
     core, onFind: setFindController, session, budget: budgetFor(card.opened), retained: rendered, lens, jumpTo, place, hadFocus,
-    restoreFocus, atLine: card.atLine, opened: card.opened, name: fileName(card.path), lines: card.lines, indexed: card.indexed,
+    restoreFocus, atLine: card.atLine, opened: card.opened, name: fileName(card.path), size: card.size ?? card.opened.size, lines: card.lines, indexed: card.indexed,
     limits, frozen: frozen !== undefined, notice: message => shared.notice(message), onDisposed: disposedView,
     onFrozen: why => setCard(c => c.kind === 'open' && c.opened === card.opened ? { ...c, frozen: c.frozen ?? why } : c),
     onShowRaw: line => { jumpTo.current = line; onLens('raw') },
@@ -1696,6 +1717,8 @@ interface LensHostProps {
   atLine: number | undefined
   opened: Opened
   name: string
+  /** Z95: the document's length now. */
+  size: number
   lines: number
   indexed: boolean
   limits: Limits
@@ -1717,7 +1740,7 @@ interface LensHostProps {
 }
 
 /** Mounts Raw or Rendered into the card body. A switch or Reload of this document keeps the previous lens's top line. */
-function LensHost({ core, onFind, session, budget, retained, lens, jumpTo, place, hadFocus, restoreFocus, atLine, opened, name, lines, indexed, limits, frozen, mode, build, csv, csvOptions, onCsvInfo, structured, onRows, onFrozen, notice, onShowRaw, onOpenLocal, onExecutable, onDisposed }: LensHostProps) {
+function LensHost({ core, onFind, session, budget, retained, lens, jumpTo, place, hadFocus, restoreFocus, atLine, opened, name, size, lines, indexed, limits, frozen, mode, build, csv, csvOptions, onCsvInfo, structured, onRows, onFrozen, notice, onShowRaw, onOpenLocal, onExecutable, onDisposed }: LensHostProps) {
   const host = useRef<HTMLDivElement>(null)
   const handlers = useRef({ onFrozen, onShowRaw, onOpenLocal, onExecutable, onDisposed, onCsvInfo, notice })
   handlers.current = { onFrozen, onShowRaw, onOpenLocal, onExecutable, onDisposed, onCsvInfo, notice }
@@ -1773,6 +1796,8 @@ function LensHost({ core, onFind, session, budget, retained, lens, jumpTo, place
       handlers.current.onDisposed(opened)
     }
   }, [core, session, budget, retained, opened, name, limits, lens, atLine, mode, build, csv?.ref.revision, csvOptions, structured, jumpTo, place, hadFocus, restoreFocus])
+  // Before the line count: the line that was last when the document grew is the one to fetch again.
+  useEffect(() => lens.current?.extended?.(size), [size])
   useEffect(() => lens.current?.setLineCount(lines), [lines])
   useEffect(() => {
     if (indexed) lens.current?.indexDone()

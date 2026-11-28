@@ -152,7 +152,7 @@ it('routes inactive progress only by current session, document and generation', 
   const a = begin(store, 'a.md')
   store.complete(a, 'a.md', card('a.md', opened(1)))
   begin(store, 'b.md')
-  const event = { event: 'progress' as const, session: 1, doc: 1, gen: 1, lines: 20, bytes: 100, done: true }
+  const event = { event: 'progress' as const, session: 1, doc: 1, gen: 1, lines: 20, bytes: 100, size: 100, done: true }
   expect(store.progress({ ...event, session: 0 })).toBe(false)
   expect(store.progress({ ...event, gen: 2 })).toBe(false)
   expect(store.progress(event)).toBe(true)
@@ -161,12 +161,39 @@ it('routes inactive progress only by current session, document and generation', 
   expect(native.kind === 'open' && store.updateDocument(event, (c) => ({ ...c, opened: { ...c.opened, doc: 8 } }))).toBe(false)
 })
 
+it('Z95: progress grows the live size and count and never `opened`; a card indexed once stays settled; a refused run stops following', () => {
+  const store = ready()
+  const a = begin(store, 'a.md')
+  store.complete(a, 'a.md', card('a.md', opened(1)))
+  const at = () => store.tab(a.tab)!.card
+  const openedNow = () => { const c = at(); return c.kind === 'open' ? c.opened : undefined }
+  const first = openedNow()
+  const event = { event: 'progress' as const, session: 1, doc: 1, gen: 1, lines: 3, bytes: 12, size: 12, done: true }
+  store.progress({ ...event, done: false })
+  expect(at()).toMatchObject({ size: 12, indexedOnce: false })
+  store.progress(event)
+  // An append, then a refresh: the run that continues the index sends done: false, then done: true.
+  store.progress({ ...event, lines: 4, size: 20, done: false })
+  expect(at()).toMatchObject({ lines: 4, size: 20, indexed: false, indexedOnce: true })
+  store.progress({ ...event, lines: 5, bytes: 20, size: 20, done: true })
+  expect(at()).toMatchObject({ lines: 5, bytes: 20, size: 20, indexed: true, indexedOnce: true })
+  expect(at()).not.toHaveProperty('cantFollow')
+  // A late event made before the last extend doesn't shrink it.
+  store.progress({ ...event, lines: 5, bytes: 20, size: 15 })
+  expect(at()).toMatchObject({ size: 20 })
+  store.progress({ ...event, lines: 5, bytes: 20, size: 30, done: false, memory: true })
+  expect(at()).toMatchObject({ size: 30, indexedOnce: true, cantFollow: true })
+  // `opened` is a LensHost dependency: a change would remount the lens (and `updateDocument` refuses one).
+  expect(first).toBeDefined()
+  expect(openedNow()).toBe(first)
+})
+
 it('index progress leaves what a session saves the same; a saved change to a tab, the order, the count or the selection does not', () => {
   const store = ready()
   const a = begin(store, 'a.md')
   store.complete(a, 'a.md', card('a.md', opened(1)))
   const before = store.getSnapshot()
-  store.progress({ event: 'progress', session: 1, doc: 1, gen: 1, lines: 20, bytes: 100, done: false })
+  store.progress({ event: 'progress', session: 1, doc: 1, gen: 1, lines: 20, bytes: 100, size: 100, done: false })
   store.updateDocument({ session: 1, doc: 1, gen: 1 }, c => ({ ...c, rendering: true }))
   expect(store.getSnapshot()).not.toBe(before)
   expect(sameSession(before, store.getSnapshot())).toBe(true)
@@ -267,5 +294,5 @@ it('preserves local-only recovery and anchors across a restart while rejecting r
   expect(store.tab(a.tab)?.card).toMatchObject({ kind: 'gone', localOnly: true, line: 19, ready: true })
   expect(store.selected(selected)).toBe(false)
   expect(store.complete(stale, 'derived.md', card('derived.md', opened(1)))).toBe(false)
-  expect(store.progress({ event: 'progress', session: 1, doc: 1, gen: 1, lines: 99, bytes: 99, done: true })).toBe(false)
+  expect(store.progress({ event: 'progress', session: 1, doc: 1, gen: 1, lines: 99, bytes: 99, size: 99, done: true })).toBe(false)
 })
