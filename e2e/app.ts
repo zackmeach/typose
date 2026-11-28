@@ -84,8 +84,13 @@ export const test = base.extend<{ finishLaunches: void }>({
   ]
 })
 
-/** `hooks` launches the test-hooks build (`npm run build:hooks`, plan m8), with `env` added to the environment. */
-export async function launch(opts: { file?: string | string[]; userData?: string; netlog?: string; hooks?: boolean; controlledAccessibility?: boolean; env?: Record<string, string> } = {}): Promise<Launched> {
+/**
+ * `hooks` launches the test-hooks build (`npm run build:hooks`, plan m8), with `env` added to the environment.
+ * A blank launch (the main frame is on Chromium's error page, issue 107) is logged, closed and launched again on the
+ * same profile, twice at most; the third is returned as it is. `treatFirstAsBlank` makes the first attempt count as
+ * blank, to test that path (the real failure only happens on hosted Linux).
+ */
+export async function launch(opts: { file?: string | string[]; userData?: string; netlog?: string; hooks?: boolean; controlledAccessibility?: boolean; env?: Record<string, string>; treatFirstAsBlank?: boolean } = {}, attempt = 1): Promise<Launched> {
   const userData = opts.userData ?? mkdtempSync(join(tmpdir(), 'typose-e2e-'))
   const args = [opts.hooks ? join(APP_DIR, 'out-hooks/main/index.js') : APP_DIR, `--user-data-dir=${userData}`]
   // Windows otherwise auto-enables accessibility after a document opens. The test explicitly switches both native modes.
@@ -109,6 +114,17 @@ export async function launch(opts: { file?: string | string[]; userData?: string
     keepEvidence(userData, pid, await exited, false)
     throw e
   })
+  // The first load has finished once the page has left about:blank and fired `load`; a healthy page is typose://app/…,
+  // a failed load leaves chrome-error://. Only that URL is judged blank, so a healthy launch can't be; if the page never
+  // leaves about:blank this times out and the launch is returned as it is.
+  await win.waitForURL((u) => u.protocol !== 'about:', { timeout: 15_000 }).catch(() => {})
+  const url = win.url()
+  if (attempt <= 2 && (url.startsWith('chrome-error:') || (opts.treatFirstAsBlank && attempt === 1))) {
+    const perf = await Promise.race([app.evaluate(() => typeof performance), new Promise<string>((ok) => setTimeout(() => ok('timed out'), 5000))]).catch((e: unknown) => `evaluate threw ${String(e)}`)
+    console.log(`e2e blank launch: attempt ${attempt} of 3, pid ${pid}, url ${url}, main process performance: ${perf}`)
+    await finish({ app, win, userData, pid, exited, pageErrors: [], stderr: () => stderr }, true) // keeps its lifecycle log and the profile
+    return launch({ ...opts, userData, treatFirstAsBlank: false }, attempt + 1)
+  }
   const pageErrors: string[] = []
   win.on('pageerror', (e) => pageErrors.push(e.message))
   const l = { app, win, userData, pid, exited, pageErrors, stderr: () => stderr }
