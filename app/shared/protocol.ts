@@ -334,7 +334,7 @@ export interface ProgressEvent {
   bytes: number
   /** The document's length when the event was made, which a `refresh` moves on (Z95). The core host sends it on every
    *  event. */
-  size?: number
+  size: number
   done: boolean
   error?: string
   /** Z95: a run that continued the index stopped for memory (the ledger refused its slot or its checkpoints), the

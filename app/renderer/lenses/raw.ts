@@ -2,6 +2,7 @@ import { MAX_PRINT_BYTES, MAX_PRINT_PAGES, type Limits, type Opened, type PageIt
 import { type CoreClient, CoreCallError, testHooks } from '../core'
 import { inputMark, markPainted, setPaintProbe } from '../perf'
 import { VirtualList } from '../virtual/virtual-list'
+import { atEnd } from '../virtual/scrollmath'
 import { type Key, type Mounted, PageCache, ROW_HEIGHT, WRAP, capFor, rowsFor, rowsOf, viewportCap } from './page-cache'
 import type { LensBudget } from './lens-budget'
 import { SourceFind } from './source-find'
@@ -112,6 +113,8 @@ export class RawLens {
   private copyAll = false
   private readonly copies = new SourceCopyQueue(token => window.typose.cancelClipboardWrite(token))
   private indexed: boolean
+  /** Z95: the document's length as this lens last heard it (`extended`); `opened.size` until it grows. */
+  private size: number
   /** What each mounted row was last painted from (`paint`). */
   private readonly painted = new WeakMap<HTMLDivElement, unknown[]>()
 
@@ -126,6 +129,7 @@ export class RawLens {
     // Plan C1: the open reserved at least the viewport's cap; only the rows a reservation covers are ever mounted.
     this.reserved = options.budget?.rawReserved ?? opened.reserved
     this.indexed = opened.indexed
+    this.size = opened.size
     this.cache = new PageCache(limits)
     this.cache.onEvict = key => this.evicted.push(key)
     this.cache.setCap(this.reserved)
@@ -200,11 +204,15 @@ export class RawLens {
     return viewportCap(this.limits, this.host.clientHeight)
   }
 
-  /** Lines known so far: the index's count, but never fewer than the first page already showed (Z37). */
+  /** Lines known so far: the index's count, but never fewer than the first page already showed (Z37). Lines an append
+   *  added (Z95) are followed if the view was at the end and isn't going to a line; otherwise the view stays put. */
   setLineCount(lines: number): void {
+    const before = this.lineCount
+    const follow = this.size > this.opened.size && this.atLine === undefined && atEnd(this.list.state, ROW_HEIGHT)
     this.lineCount = Math.max(lines, this.opened.firstPage.items.length, this.findLineFloor)
     this.list.setRowCount(this.rowCount())
-    if (this.atLine !== undefined && this.lineCount > this.atLine) {
+    if (follow && this.lineCount > before) this.list.scrollToRow(this.rowCount()) // the list clamps it to the end
+    else if (this.atLine !== undefined && this.lineCount > this.atLine) {
       const row = this.rowOf(this.atLine)
       this.list.scrollToRow(row) // a source line can span several rows
       this.shownLine = this.atLine // shownLine stays a source line
@@ -251,7 +259,7 @@ export class RawLens {
     const selection = this.copyAll ? null : this.rawSelection()
     if (!this.copyAll && !selection) { window.typose.cancelClipboardWrite(token); this.options.notice?.('Select text in Raw, or press Ctrl+A to copy the whole file'); return false }
     const copyAll = this.copyAll
-    const span = selection ? this.selectionBytes(selection) : { start: 0, end: this.opened.size }
+    const span = selection ? this.selectionBytes(selection) : { start: 0, end: this.size } // the file as it is now (Z95)
     if (!span || span.end < span.start) {
       window.typose.cancelClipboardWrite(token)
       this.options.notice?.('Copy refused · selection exceeds the 16 MiB limit')
@@ -345,7 +353,7 @@ export class RawLens {
   printPlan(): PrintPlan {
     const pages = Math.ceil(this.lineCount / PRINT_LINES_PER_PAGE)
     return { unit: 'line', total: this.lineCount, current: this.topLine(), indexed: this.indexed, totalPages: pages,
-      allFits: this.indexed && pages <= MAX_PRINT_PAGES && this.opened.size <= MAX_PRINT_BYTES }
+      allFits: this.indexed && pages <= MAX_PRINT_PAGES && this.size <= MAX_PRINT_BYTES }
   }
 
   printRange(start: number, end: number, signal: AbortSignal): Promise<PrintPayload> {
@@ -378,6 +386,20 @@ export class RawLens {
       this.setLineCount(this.lineCount)
     }
     if (this.cache.drop((item) => item.more && !item.next && item.rest === undefined) > 0) this.want(this.list.visibleRange())
+  }
+
+  /** Z95: the document grew to `size`. Its last line may have been unterminated, so that line's pieces and any
+   *  expansion are dropped and fetched again; the lines the index finds next come through `setLineCount`. */
+  extended(size: number): void {
+    if (size <= this.size || this.stopped) return
+    this.size = size
+    const last = this.lineCount - 1
+    const was = this.place()
+    const expanded = this.long.delete(last)
+    if (this.cache.drop((item) => item.line === last) === 0 && !expanded) return
+    this.placeRows(expanded, was)
+    if (expanded) this.list.refresh()
+    this.want(this.list.visibleRange())
   }
 
   /** The document froze (spec §3.1): keep what's shown, ask for nothing more. Called once the banner is up. */
