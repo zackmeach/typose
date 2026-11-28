@@ -366,7 +366,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       // Z78: which files the core may have died on. No call names the culprit, so every file it was opening or
       // reading (an open, a page or other read, or an index still running) is marked, and a restart won't reopen it.
       const crashed = new Set(workspace.getSnapshot().tabs.filter(tab => tab.card.kind === 'opening' || busy.paths.has(tab.path) ||
-        tab.card.kind === 'open' && (!tab.card.indexed || busy.docs.has(tab.card.opened.doc))).map(tab => tab.id))
+        tab.card.kind === 'open' && (!(tab.card.indexed || tab.card.indexedOnce) || busy.docs.has(tab.card.opened.doc))).map(tab => tab.id))
       leave()
       surface.current = null
       abort.current.abort()
@@ -1744,6 +1744,8 @@ function LensHost({ core, onFind, session, budget, retained, lens, jumpTo, place
   const host = useRef<HTMLDivElement>(null)
   const handlers = useRef({ onFrozen, onShowRaw, onOpenLocal, onExecutable, onDisposed, onCsvInfo, notice })
   handlers.current = { onFrozen, onShowRaw, onOpenLocal, onExecutable, onDisposed, onCsvInfo, notice }
+  const live = useRef({ size, lines })
+  live.current = { size, lines }
   useEffect(() => {
     // `place` outlives the document. Use it only for the document that saved it, so a second file opens at `atLine`
     // (or the top). Clear it only after that check: Reload is the same document, and its line has to survive.
@@ -1776,7 +1778,13 @@ function LensHost({ core, onFind, session, budget, retained, lens, jumpTo, place
         retained.current = { session, doc: opened.doc, gen: opened.gen, view: made }
         view = made
       }
-    } else view = new RawLens(host.current!, core, opened, name, limits, { onFrozen: onFrozenHere, atLine: at, budget: budget ?? undefined, notice })
+    } else {
+      const raw = new RawLens(host.current!, core, opened, name, limits, { onFrozen: onFrozenHere, atLine: at, budget: budget ?? undefined, notice })
+      // A remount over a grown card starts from the card's live size and lines, not the open-time ones. The size first, as below.
+      raw.extended(live.current.size)
+      raw.setLineCount(live.current.lines)
+      view = raw
+    }
     lens.current = view
     onFind(view.find)
     // A Markdown reload mounts Raw first, then Rendered. Focusing Raw would consume the flag before Rendered exists.

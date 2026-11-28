@@ -84,6 +84,8 @@ it('Z95: a run that continues the index after an append keeps the settled status
   expect(view(open({ bytes: 500, size: 2000 })).progress).toBe(0.25)
   expect(view(open({ indexed: true, cantFollow: true }))).toMatchObject({ status: '1,234,567 lines · UTF-8',
     banner: { text: "Can't follow · memory budget is full", action: 'Retry' }, body: { raw: true } })
+  // Retry only works in Raw: another lens shows no banner for it.
+  expect(view(open({ opened: opened({ format: 'markdown' }), indexed: true, cantFollow: true, lens: 'rendered' })).banner).toBeNull()
   // A freeze is the stronger news.
   expect(view(open({ indexed: true, cantFollow: true, frozen: 'changed on disk' })).banner).toEqual({ text: 'Changed on disk', action: 'Reload (Ctrl+R)' })
   // A JSONL card keeps its counts while Raw's index continues.
