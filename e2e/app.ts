@@ -114,10 +114,11 @@ export async function launch(opts: { file?: string | string[]; userData?: string
     keepEvidence(userData, pid, await exited, false)
     throw e
   })
-  // The first load has finished once the page has left about:blank and fired `load`; a healthy page is typose://app/…,
-  // a failed load leaves chrome-error://. Only that URL is judged blank, so a healthy launch can't be; if the page never
-  // leaves about:blank this times out and the launch is returned as it is.
-  await win.waitForURL((u) => u.protocol !== 'about:', { timeout: 15_000 }).catch(() => {})
+  // The first navigation has committed once the page has left about:blank; a healthy page is typose://app/…, a failed
+  // load commits chrome-error://. Only that URL is judged blank, so a healthy launch can't be; if the page never leaves
+  // about:blank this times out and the launch is returned as it is. It waits for the commit, not for `load`: a test that
+  // hooks main before the page can ask (open-paths' hookedStartup) needs the launch back before did-finish-load.
+  await win.waitForURL((u) => u.protocol !== 'about:', { timeout: 15_000, waitUntil: 'commit' }).catch(() => {})
   const url = win.url()
   if (attempt <= 2 && (url.startsWith('chrome-error:') || (opts.treatFirstAsBlank && attempt === 1))) {
     const perf = await Promise.race([app.evaluate(() => typeof performance), new Promise<string>((ok) => setTimeout(() => ok('timed out'), 5000))]).catch((e: unknown) => `evaluate threw ${String(e)}`)
