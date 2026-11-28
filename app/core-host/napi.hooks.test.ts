@@ -476,4 +476,4 @@ it('Z95: a refresh takes a page slot: with more pool threads than slots, a fifth
   const order = JSON.parse(child.stdout) as string[]
   expect(order).toHaveLength(5)
   expect(order.indexOf('fifth'), child.stdout).toBeGreaterThan(0) // after at least one of the four
-})
+}, 60_000) // above the child's own 30 s: vitest fails a synchronous test that overran its default 5 s even when it passed
