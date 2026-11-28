@@ -1711,6 +1711,9 @@ mod tests {
         let raw = Raw::open(&path).unwrap();
         assert_eq!(raw.render(1).unwrap().items().len(), 1);
         std::fs::write(&path, b"# b\n\nmore\n").unwrap();
+        // Rewritten and longer: the build, served from the cache, would read on at the old length (Z95); the extend
+        // finds the rewrite and freezes it.
+        assert!(matches!(raw.extend(), Err(DocError::Frozen(_))));
         assert!(matches!(raw.render(1), Err(DocError::Frozen(_))));
         let fresh = raw.reload().unwrap();
         assert!(matches!(fresh.render(1), Err(DocError::Stale { current: 2, asked: 1 })));

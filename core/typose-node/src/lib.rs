@@ -886,6 +886,12 @@ impl Doc {
         Ok(self.raw()?.blank())
     }
 
+    /// Live tail (Z95): a read found the file longer than the document, which `refresh` takes in. No I/O.
+    #[napi(getter)]
+    pub fn grown(&self) -> std::result::Result<bool, Error<Code>> {
+        Ok(self.raw()?.document().grown())
+    }
+
     /// Spec §4.1: `markdown` for a `.md` or `.markdown` file, else `text`.
     #[napi(getter)]
     pub fn format(&self) -> std::result::Result<String, Error<Code>> {

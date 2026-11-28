@@ -651,7 +651,12 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
     const entry: ReadEntry = { doc, cancel: addon.cancelFlag(), retainOnLeave, cancelled: false, surface: docOwners.get(doc), ...(csv ? { csv: true as const } : {}), ...(csvConfig ? { csvConfig: true as const } : {}) }
     reads.set(id, entry)
     try {
-      return await start(entry.cancel)
+      const value = await start(entry.cancel)
+      // Z95: the read found the file grew, so the document's extend starts, unless one of this generation is in flight.
+      // Nobody waits on it. It follows a file that the renderer's timer skips (a network path).
+      if (docs.get(doc) === source && source.generation === gen && extending.get(doc)?.gen !== gen && source.grown)
+        extendAfter(doc, source, gen).settled.catch(() => {})
+      return value
     } catch (e) {
       if (codeOf(e) === 'Frozen' && docs.get(doc) === source && source.generation === gen) {
         closeDocumentFind(doc)

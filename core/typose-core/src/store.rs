@@ -590,16 +590,17 @@ impl ByteStore {
     /// reservation is an `io::Error` holding the `OverBudget`, and nothing stays charged.
     pub fn open_with(path: &Path, cache_chunks: usize) -> io::Result<ByteStore> {
         let file = open_regular(path)?;
-        Self::from_file(file, cache_chunks)
+        let len = file.metadata()?.len();
+        Self::from_file(file, cache_chunks, len)
     }
 
-    /// A file already opened through a verified local route. This constructor never revisits its display path.
-    pub(crate) fn from_file(file: File, cache_chunks: usize) -> io::Result<ByteStore> {
+    /// A file already opened through a verified local route, at `len` bytes: the size its identity was taken at, which
+    /// a file still being written may have passed by now (Z95). This constructor never revisits its display path.
+    pub(crate) fn from_file(file: File, cache_chunks: usize, len: u64) -> io::Result<ByteStore> {
         let metadata = file.metadata()?;
         if !metadata.is_file() {
             return Err(io::Error::other(NotRegular));
         }
-        let len = metadata.len();
         let chunks = len.div_ceil(CHUNK as u64);
         let hashes = ChunkHashes::new(chunks).map_err(io::Error::other)?;
         let cache = Cache::new(cache_chunks.min(chunks as usize).max(1), len).map_err(io::Error::other)?;

@@ -69,6 +69,8 @@ describe('derived saved native routes', () => {
     for (const gen of [NaN, Infinity, -1, 0, 1.5, 2 ** 32])
       expect(() => target.saveRoute(gen)).toThrow(expect.objectContaining({ code: 'InvalidParams' }))
     writeFileSync(targetPath, 'changed current bytes\n')
+    // Rewritten and longer: the identity check sees only growth (Z95); the extend finds the rewrite and freezes it.
+    await expect(target.refresh(1, new Cancel())).rejects.toMatchObject({ code: 'Frozen' })
     await expect(target.page(1, 0, 1, new Cancel())).rejects.toMatchObject({ code: 'Frozen' })
     const saved = target.saveRoute(1)
     target.close()
