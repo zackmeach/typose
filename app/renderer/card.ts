@@ -146,7 +146,7 @@ export function view(card: DisplayCard): CardView {
           ? { text: "Can't reload: Typose's memory budget is full", action: 'Retry (Ctrl+R)' }
           : frozen
             ? { text: 'Changed on disk', action: 'Reload (Ctrl+R)' }
-            : card.cantFollow ? { text: "Can't follow · memory budget is full", action: FOLLOW_RETRY }
+            : card.cantFollow && showing === 'raw' ? { text: "Can't follow · memory budget is full", action: FOLLOW_RETRY }
             : parseFailure ? { text: `Couldn’t parse as ${opened.format.toUpperCase()} · showing Raw · ${parseProblem.line ? `line ${parseProblem.line}${parseProblem.column ? `, col ${parseProblem.column}` : ''}` : `byte ${parseProblem.first.start}`}`, action: 'View problem in Raw' } : null,
         body: opened.blank ? { message: 'Empty file', actions: [] } : showing === 'rendered' ? { rendered: true } : showing === 'grid' ? { grid: true } : showing !== 'raw' ? { structured: true } : { raw: true },
         lenses: markdown ? { showing, renderedOff: card.renderedOff ? RENDERED_OFF[card.renderedOff] : undefined } :

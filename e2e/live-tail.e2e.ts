@@ -66,6 +66,25 @@ test('a view not at the end stays put while the count grows; at the end, it foll
   await finish(l)
 })
 
+test('a Raw lens mounted again over a grown card shows the new lines', async () => {
+  const file = fixture('live-tail-remount.md', 'one\n')
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  await win.getByRole('tab', { name: 'Raw', exact: true }).click()
+  await waitOpen(win)
+  expect(await waitIndexed(win)).toBe(1)
+  await settled(win)
+  appendFileSync(file, 'two\nthree\n')
+  await expect.poll(async () => (await visibleRows(win)).map((r) => r.text)).toEqual(['one', 'two', 'three'])
+  await settled(win)
+  await win.getByRole('tab', { name: 'Rendered', exact: true }).click()
+  await expect(win.locator('.rendered-host')).toBeVisible()
+  await win.getByRole('tab', { name: 'Raw', exact: true }).click()
+  await expect.poll(async () => (await visibleRows(win)).map((r) => r.text)).toEqual(['one', 'two', 'three'])
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
 test("a growth the memory budget can't hold says so, unfrozen, and Retry follows once it can", async () => {
   const file = fixture('live-tail-memory.log', 'one\n')
   const l = await launch({ hooks: true, file })

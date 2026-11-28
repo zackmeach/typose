@@ -39,6 +39,9 @@ test('idle: Reopen opens the file again at generation 1, at the same line, in th
   await expect.poll(async () => (await top(win))?.text).toBe('line 2000')
   const before = await top(win)
 
+  // The live-tail poll reads this each second: hidden, it sends nothing, so no refresh is in flight at the kill.
+  await win.evaluate(() => Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }))
+  await expect.poll(async () => (await debugStats(win)).tasks).toBe(0)
   const first = killCore(l)
   expect(await diedWithin1s(l, first)).toBe(0) // idle: nothing was pending
   await expect(win.locator('.vl-row')).toHaveCount(0) // the cached text went with the core
