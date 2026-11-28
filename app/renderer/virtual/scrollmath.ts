@@ -35,6 +35,11 @@ export function wheelPixels(deltaY: number, deltaMode: number, rowHeight: number
 const clampTop = (top: number, g: ScrollGeometry): number =>
   Math.min(Math.max(0, top), Math.max(0, g.total - g.viewport))
 
+/** Z95: whether the view is at the end, within `slack` px. A view that shows the whole list is. Appended lines are
+ *  followed only from there. */
+export const atEnd = ({ top, geometry: g }: { top: number; geometry: ScrollGeometry }, slack: number): boolean =>
+  top >= g.total - g.viewport - slack
+
 export function visibleRows(top: number, viewport: number, rowHeight: number, rowCount: number, overscan: number) {
   return {
     first: Math.max(0, Math.floor(top / rowHeight) - overscan),

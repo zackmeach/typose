@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SPACER_CAP, ScrollState, toLogical, toNative, visibleRows, wheelPixels } from './scrollmath'
+import { SPACER_CAP, ScrollState, atEnd, toLogical, toNative, visibleRows, wheelPixels } from './scrollmath'
 
 const ROW = 24
 const VIEWPORT = 800
@@ -66,6 +66,22 @@ describe('logical mode (50M rows × 24px = 1.2e9 px over a 16M px spacer)', () =
     s.moveTo(Number.MAX_SAFE_INTEGER)
     expect(s.top).toBe(total - VIEWPORT)
     expect(visibleRows(s.top, VIEWPORT, ROW, 50_000_000, 0).last).toBe(50_000_000)
+  })
+})
+
+describe('atEnd (Z95: appended lines are followed only from the end)', () => {
+  it('is at the end within the slack, in both modes, and when everything fits', () => {
+    for (const total of [1000 * ROW, 50_000_000 * ROW]) {
+      const s = new ScrollState({ total, viewport: VIEWPORT })
+      expect(atEnd(s, ROW), `${total} at the top`).toBe(false)
+      s.moveTo(Number.MAX_SAFE_INTEGER)
+      expect(atEnd(s, ROW), `${total} at the end`).toBe(true)
+      s.moveBy(-ROW)
+      expect(atEnd(s, ROW), `${total}, a row up`).toBe(true)
+      s.moveBy(-1)
+      expect(atEnd(s, ROW), `${total}, past the slack`).toBe(false)
+    }
+    expect(atEnd(new ScrollState({ total: 10 * ROW, viewport: VIEWPORT }), ROW)).toBe(true)
   })
 })
 

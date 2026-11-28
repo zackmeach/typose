@@ -76,6 +76,23 @@ it('shows each file state', () => {
   for (const [state, card, want] of rows) expect(view(card), state).toMatchObject(want)
 })
 
+it('Z95: a run that continues the index after an append keeps the settled status; the budget refusing the growth says so', () => {
+  // Indexed once, then an append: the continuation sends done: false. No "Indexing…", and no bar past its end.
+  const continuing = open({ lines: 1_234_570, bytes: 1500, size: 2000, indexed: false, indexedOnce: true })
+  expect(view(continuing)).toMatchObject({ status: '1,234,570 lines · UTF-8', progress: null, banner: null })
+  // A first index's bar is a share of the live size, never past 1.
+  expect(view(open({ bytes: 500, size: 2000 })).progress).toBe(0.25)
+  expect(view(open({ indexed: true, cantFollow: true }))).toMatchObject({ status: '1,234,567 lines · UTF-8',
+    banner: { text: "Can't follow · memory budget is full", action: 'Retry' }, body: { raw: true } })
+  // Retry only works in Raw: another lens shows no banner for it.
+  expect(view(open({ opened: opened({ format: 'markdown' }), indexed: true, cantFollow: true, lens: 'rendered' })).banner).toBeNull()
+  // A freeze is the stronger news.
+  expect(view(open({ indexed: true, cantFollow: true, frozen: 'changed on disk' })).banner).toEqual({ text: 'Changed on disk', action: 'Reload (Ctrl+R)' })
+  // A JSONL card keeps its counts while Raw's index continues.
+  const info = { ref: { session: 1, doc: 1, gen: 1, revision: 1 }, format: 'jsonl' as const, status: 'ready' as const, parsed: 3, failed: 0, blank: 0, done: true, problems: [] }
+  expect(view(open({ opened: opened({ format: 'jsonl' }), lines: 4, indexedOnce: true, structured: info })).status).toBe('4 lines · 3 parsed · 0 failed · 0 blank')
+})
+
 it('counts every JSONL source line once, blank and failed lines included', () => {
   const info = (done: boolean) => ({ ref: { session: 1, doc: 1, gen: 1, revision: 1 }, format: 'jsonl' as const, status: 'ready' as const, rows: 13, parsed: 11, failed: 2, blank: 1, done, problems: [] })
   const jsonl = open({ opened: opened({ format: 'jsonl' }), lines: 14, indexed: true, structured: info(true) })

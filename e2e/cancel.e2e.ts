@@ -79,6 +79,8 @@ test('jump far every frame for 2 s: ≤ 2 requests out, superseded reads end Can
       return rows.length > 10 && rows.every((r) => r.text === text(r.line - 1))
     })
     .toBe(true)
+  // The live-tail poll reads this each second: hidden, it sends nothing, so no refresh can be in flight at the sample.
+  await win.evaluate(() => Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }))
   await expect.poll(async () => (await debugStats(win)).tasks).toBe(0)
   const stats = await debugStats(win)
   const { maxPendingPages, aborts } = await client(win)

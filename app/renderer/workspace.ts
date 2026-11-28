@@ -101,6 +101,14 @@ function retain(card: FinishedCard): StoredCard {
   })
 }
 
+/** Live tail (Z95): what a progress event sets on an open card besides its counts. The size only grows within a
+ *  generation; a card indexed once stays settled while a run continues the index; a run the ledger refused stops
+ *  following until Retry. */
+export function progressed(card: Pick<StoredOpenCard, 'opened' | 'size' | 'indexed' | 'indexedOnce'>, event: ProgressEvent): Pick<StoredOpenCard, 'size' | 'indexedOnce' | 'cantFollow'> {
+  return { size: Math.max(card.size ?? card.opened.size, event.size), indexedOnce: card.indexed || !!card.indexedOnce,
+    ...(event.memory ? { cantFollow: true as const } : {}) }
+}
+
 /** Equal in everything a saved session reads from this store (ReaderCard's `captureSession`). Index progress changes
  *  only an open card's counts, every 100 ms while a document indexes: it must neither restart the save timer nor refuse
  *  a capture. */
@@ -254,7 +262,7 @@ export class WorkspaceStore {
   }
 
   progress(event: ProgressEvent): boolean {
-    return this.updateDocument(event, (card) => ({ ...card, lines: event.lines, bytes: event.bytes,
+    return this.updateDocument(event, (card) => ({ ...card, ...progressed(card, event), lines: event.lines, bytes: event.bytes,
       indexed: event.done, ...(event.error !== undefined ? { frozen: event.error } : {}) }))
   }
 
