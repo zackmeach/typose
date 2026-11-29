@@ -77,3 +77,25 @@
   !insertmacro typoseTypes typoseNoOpenWith
   DeleteRegKey HKCU "Software\Classes\${TYPOSE_PROGID}"
 !macroend
+
+; electron-builder's uninstaller deletes the install directory once (templates/nsis/uninstaller.nsh, RMDir /r $INSTDIR,
+; with no retry), so a file something still holds at that moment, a Typose.exe whose process is still exiting or a
+; scanner's handle, stays for good (issue 115). While the directory is there, this deletes it again every 500 ms, for
+; up to 10 s, then leaves what's left. It deletes only what the template's own RMDir /r $INSTDIR does.
+; The hook: the template inserts unregisterFileAssociations after that delete and the shortcuts', before it deletes
+; the uninstall entry, in a silent uninstall and in the old version's uninstaller a newer installer runs (there the
+; template has moved every file out first, and fails the uninstall if one won't move, which the installer runs again).
+; customUnInstallSection would never run: the one-click uninstaller's section ends in Quit. electron-builder defines
+; unregisterFileAssociations itself only for build.fileAssociations, which Typose doesn't use (see the top of this
+; file); adding them would fail the build on the macro defined twice.
+!macro unregisterFileAssociations
+  Push $R0
+  ${For} $R0 1 20
+    ${IfNot} ${FileExists} "$INSTDIR\*.*"
+      ${Break}
+    ${EndIf}
+    Sleep 500
+    RMDir /r $INSTDIR
+  ${Next}
+  Pop $R0
+!macroend
