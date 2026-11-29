@@ -483,7 +483,7 @@ Every opened file is untrusted, including files written by your own agents.
   - `reasoning` items with a summary are assistant turns, each `summary_text` collapsed behind a "Thinking" disclosure.
   - `function_call` and `custom_tool_call` items render as `▸ name(args summary)`; a `function_call`'s `arguments` parse from their JSON string.
   - `function_call_output` and `custom_tool_call_output` items **nest under the call with the matching `call_id`**. One with no match renders as its own "Tool" turn.
-- **Non-message records** (`session_meta`, `turn_context`, `event_msg`, token records, a `reasoning` item without a summary, and the other `response_item` types, such as `compaction`, `agent_message` and web searches) are session events, behind the same toggle as for Claude Code sessions.
+- **Non-message records** (every record that isn't a `response_item`, such as `session_meta`, `turn_context` and `event_msg`; a `reasoning` item without a summary; and every other `response_item` type, such as `compaction`) are session events, behind the same toggle as for Claude Code sessions.
 - **Lines that fail to parse:** the same chip as for Claude Code sessions.
 
 *All schemas*
