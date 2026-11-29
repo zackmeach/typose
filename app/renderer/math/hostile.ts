@@ -6,6 +6,7 @@ export const HOSTILE_TEX: string[] = [
   String.raw`\href{https://example.invalid/h}{x}\url{https://example.invalid/u}`,
   String.raw`\includegraphics{https://example.invalid/i.png}\includegraphics[height=1em]{file:///C:/Windows/win.ini}`,
   String.raw`\htmlData{onload=alert(1), x=y}{a}\htmlId{evil}{b}\htmlClass{x" onmouseover="alert(1)}{c}\htmlStyle{background:url(https://example.invalid/s)}{d}`,
+  String.raw`\htmlStyle{width:50%;background:url(https://example.invalid/p)}{d}`, // a % in a raw argument: KaTeX 0.19.1 refuses the command instead of a parse error
   String.raw`\def\a{\a\a}\a`,
   String.raw`\def\b#1{#1#1}\b{\b{\b{\b{\b{\b{\b{\b{\b{\b{\b{\b{x}}}}}}}}}}}}`,
   String.raw`\newcommand{\zz}{\zz\zz}\zz`,
@@ -46,7 +47,7 @@ const H =
   "<style>@import url(https://example.invalid/s.css)</style><iframe src=https://example.invalid/f></iframe>"
 
 /**
- * Mermaid: every diagram type mermaid 12.2.0 registers, with hostile text wherever the type's grammar accepts text,
+ * Mermaid: every diagram type mermaid 12.3.0 registers, with hostile text wherever the type's grammar accepts text,
  * plus directives, front-matter, click/href/link, classDef/style CSS and the image shape.
  */
 export const HOSTILE_MERMAID: { name: string; source: string }[] = [
@@ -76,6 +77,10 @@ flowchart LR
   },
   { name: 'flowchart: classDef url(', source: 'flowchart LR\n  A --> B\n  classDef evil fill:url(https://example.invalid/c.png)\n  class A evil' },
   { name: 'flowchart: style url(', source: 'flowchart LR\n  A --> B\n  style A fill:url(https://example.invalid/s.png)' },
+  {
+    name: 'flowchart: BPMN shape and step edge',
+    source: `flowchart LR\n  A@{ shape: bpmn-activity, label: "${H}" }\n  B@{ shape: bpmn-event, label: "${H}", icon: "<img src=https://example.invalid/b.png>" }\n  A e1@--> B\n  e1@{ step: 1, label: "${H}" }`
+  },
   {
     name: 'sequence',
     source: `sequenceDiagram\n  participant A as ${H}\n  A->>B: ${H}\n  Note right of A: ${H}\n  link A: Evil @ javascript:alert(1)\n  links B: {"Web": "https://example.invalid/w"}`
