@@ -18,11 +18,11 @@ napi-derive = "=3.6.12"
 # Not used directly: napi-derive's codegen. 6.1.6 emits calls that only napi 3.15 has.
 napi-derive-backend = "=6.1.5"
 typose-core = { path = "../typose-core" }
-toml_edit = "=0.25.19"
+toml_edit = "=0.25.21"
 serde_json = "=1.0.154"
 
 [build-dependencies]
-napi-build = "=2.6.0"
+napi-build = "=2.7.0"
 
 [features]
 # Plan m8: builds the test-hooks addon (`npm run build:addon:hooks`), with a per-read delay and debug stats.
