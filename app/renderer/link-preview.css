@@ -5,6 +5,7 @@
 .preview-reader .card { inset: 0; box-shadow: 0 12px 40px rgb(0 0 0 / 35%); }
 .preview-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .preview-actions button { display: inline-flex; gap: 4px; align-items: center; padding: 4px 6px; color: var(--text2); background: transparent; border: 0; border-radius: 4px; font: 12px/20px var(--font-ui); }
+.preview-actions svg { display: block; }
 .preview-actions button:hover { background: var(--surface-raised); color: var(--text); }
 .preview-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 @container (max-width: 560px) { .preview-action-label { display: none; } }

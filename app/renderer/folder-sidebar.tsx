@@ -2,6 +2,7 @@ import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { Button, Menu, MenuItem, MenuTrigger, Popover } from 'react-aria-components'
 import { FileIcon } from './file-icon'
 import { type HandoffKind, SHOW_IN_FOLDER } from './handoff'
+import { Icon } from './icons'
 import './folder-sidebar.css'
 
 export interface FolderNodeView {
@@ -111,13 +112,13 @@ export function FolderSidebar(props: FolderSidebarProps) {
           if (node.kind === 'directory') props.onToggle(root.id, node.id)
           else props.onOpen(root.id, node.id)
         }}>
-        <span className="folder-disclosure" aria-hidden="true">{node.kind === 'directory' ? node.expanded ? '⌄' : '›' : ''}</span>
-        {node.kind === 'directory' ? <svg className="folder-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true"><path d="M1.5 4V2.5h5l1.5 2h6.5v9h-13z" /></svg> : <FileIcon path={node.name} />}
+        <span className="folder-disclosure" aria-hidden="true">{node.kind === 'directory' ? <Icon name={node.expanded ? 'chevron-down' : 'chevron-right'} /> : null}</span>
+        {node.kind === 'directory' ? <Icon name="folder" className="folder-icon" /> : <FileIcon path={node.name} />}
         <span className="folder-name">{node.name}</span>
         {level === 1 ? <span className="folder-actions" onClick={event => event.stopPropagation()}>
-          <Button className="folder-action" aria-label={'Refresh ' + node.name} onPress={() => props.onRefresh(root.id, node.id)}>⟳</Button>
+          <Button className="folder-action" aria-label={'Refresh ' + node.name} onPress={() => props.onRefresh(root.id, node.id)}><Icon name="refresh" /></Button>
           <MenuTrigger>
-            <Button className="folder-action" aria-label={'Folder actions for ' + node.name}>⋯</Button>
+            <Button className="folder-action" aria-label={'Folder actions for ' + node.name}><Icon name="ellipsis" /></Button>
             <Popover className="menu-popover" placement="bottom end">
               <Menu className="menu" onAction={action => {
                 if (action === 'refresh') props.onRefresh(root.id, node.id)
@@ -149,7 +150,7 @@ export function FolderSidebar(props: FolderSidebarProps) {
     {props.overlay ? <button type="button" className="folder-scrim" aria-label="Close files overlay" onClick={props.onCollapse} /> : null}
     <aside className="folder-sidebar" style={{ width: props.width }} data-overlay={props.overlay || undefined} aria-label="Files sidebar"
       onKeyDown={event => { if (event.key === 'Escape' && props.overlay) { event.stopPropagation(); props.onCollapse() } }}>
-      <div className="folder-heading"><span>FILES</span><Button className="folder-action" aria-label="Collapse sidebar" onPress={props.onCollapse}>«</Button></div>
+      <div className="folder-heading"><span>FILES</span><Button className="folder-action" aria-label="Collapse sidebar" onPress={props.onCollapse}><Icon name="layout-sidebar-left" /></Button></div>
       <div className="folder-tree" role="tree" aria-label="Files" ref={tree}>
         {props.roots.map(root => nodeView(root, root.node, 1))}
       </div>

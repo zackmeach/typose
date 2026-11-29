@@ -170,7 +170,7 @@ test('a second-instance open while Settings shows switches the card back to the 
   const { win, app } = l
   await waitOpen(win)
   await win.keyboard.press('ControlOrMeta+,')
-  const settings = win.getByRole('tab', { name: '⚙ Settings', exact: true })
+  const settings = win.getByRole('tab', { name: 'Settings', exact: true })
   await expect(settings).toHaveAttribute('aria-selected', 'true')
   // main's second-instance handler sends exactly this for a path named on a later command line.
   await app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), second)

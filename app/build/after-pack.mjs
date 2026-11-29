@@ -82,7 +82,7 @@ function notices(version) {
     `Third-party notices for Typose ${version}`,
     'Typose includes the third-party software below, generated at package time from package-lock.json and core/Cargo.lock. ' +
       "Electron's and Chromium's notices are LICENSE.electron.txt and LICENSES.chromium.html, beside the Typose executable. " +
-      "The bundled fonts' licenses are in app.asar, under third-party/fonts.",
+      "The bundled fonts' and icons' licenses are in app.asar, under third-party/fonts and third-party/icons.",
     section('npm packages, bundled into the app', npmPackages()),
     section('Rust crates, linked into the core addon', crates())
   ].join('\n\n') + '\n'

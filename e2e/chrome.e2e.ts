@@ -211,6 +211,8 @@ test('☰ is a menu of Open file…, Reload and Exit, each wired to its command;
 
   const trigger = win.getByRole('button', { name: 'Menu', exact: true })
   const exit = process.platform === 'linux' ? 'Quit' : 'Exit' // brief §3.2
+  // An icon is an svg hidden from the accessibility tree: the button's name stays its own aria-label.
+  await expect(trigger.locator('svg[aria-hidden="true"]')).toHaveCount(1)
   const opened = async () => {
     await trigger.click()
     await expect(win.getByRole('menu')).toBeVisible()

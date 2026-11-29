@@ -6,7 +6,8 @@
 .tree-row .text { unicode-bidi:isolate; }
 .tree-row[aria-selected=true], .jsonl-row[aria-selected=true], .jsonl-table tr[aria-selected=true] { background:var(--surface-raised,#29292d); outline:1px solid var(--accent,#a3a3ef); }
 .tree-children { margin-left:18px; padding-left:8px; border-left:1px solid var(--guide,#434348); }
-.tree-fold { width:20px; background:none; border:none; color:inherit; padding:0; cursor:pointer; flex:none; }
+.tree-fold { display:flex; align-items:center; justify-content:center; align-self:flex-start; height:calc(var(--mono-size,13px) * 1.55); width:20px; background:none; border:none; color:inherit; padding:0; cursor:pointer; flex:none; }
+.tree-fold svg, .jsonl-expand svg { display:block; }
 .tree-fold:disabled { opacity:.35; cursor:default; }
 .tree-string { color:var(--data-string,#80bc92); }
 .tree-number { color:var(--data-number,#d9bc75); }
@@ -24,7 +25,7 @@
 .jsonl-list .jsonl-row { height:32px; box-sizing:border-box; padding:0 12px; align-items:center; white-space:nowrap; overflow:hidden; }
 .jsonl-list .jsonl-row .text { flex:1 1 auto; min-width:0; max-width:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .jsonl-row:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.jsonl-expand { flex:none; width:20px; height:20px; padding:0; border:none; border-radius:4px; background:none; color:var(--text2); font:inherit; line-height:20px; cursor:pointer; }
+.jsonl-expand { display:flex; align-items:center; justify-content:center; align-self:center; flex:none; width:20px; height:20px; padding:0; border:none; border-radius:4px; background:none; color:var(--text2); font:inherit; line-height:20px; cursor:pointer; }
 .jsonl-expand:hover:not(:disabled) { background:var(--surface-raised); color:var(--text); }
 .jsonl-expand:focus-visible { outline:2px solid var(--accent); outline-offset:-1px; }
 .jsonl-expand:disabled { opacity:.35; cursor:default; }

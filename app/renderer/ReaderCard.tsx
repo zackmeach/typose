@@ -22,6 +22,7 @@ import { FileTabs } from './file-tabs'
 import { entryView, folderNode, nodePath } from './folders'
 import type { LocalGesture, ReaderHandle, ReaderWindow } from './reader-window'
 import { FindBar } from './FindBar'
+import { Icon } from './icons'
 import type { FindController } from './find'
 import type { SessionCard, SessionTab } from '../shared/session'
 import type { FolderEntry, FolderRef } from '../shared/protocol'
@@ -1353,7 +1354,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
 
   const header = (
     <div className="card-header">
-      <Button className="back-button" aria-label="Back" isDisabled={navigationBusy || !snapshot.ready || !snapshot.tabs.find(tab => tab.id === snapshot.selected)?.back?.length} onPress={() => void back()}><span title="Back">←</span></Button>
+      <Button className="back-button" aria-label="Back" isDisabled={navigationBusy || !snapshot.ready || !snapshot.tabs.find(tab => tab.id === snapshot.selected)?.back?.length} onPress={() => void back()}><span title="Back"><Icon name="arrow-left" /></span></Button>
       <span className="card-identity" title={path}>
         {path ? <FileIcon path={path} markdown={openedNow?.format === 'markdown'} /> : null}
         <span className="card-breadcrumb">
@@ -1368,7 +1369,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         </TabList>
         <MenuTrigger>
           <Button className="lens-dropdown" aria-label={`Lens: ${lensOptions.find(option => option.id === shown.lenses?.showing)?.label ?? 'Raw'}`}>
-            {lensOptions.find(option => option.id === shown.lenses?.showing)?.label ?? 'Raw'} <span aria-hidden="true">⌄</span>
+            {lensOptions.find(option => option.id === shown.lenses?.showing)?.label ?? 'Raw'} <span aria-hidden="true"><Icon name="chevron-down" /></span>
           </Button>
           <Popover className="menu-popover" placement="bottom end">
             <Menu className="menu" aria-label="Lens" onAction={onLens} disabledKeys={lensOptions.filter(option => option.off).map(option => option.id)}>
@@ -1379,7 +1380,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         </>
       ) : null}
       {card.kind === 'open' && card.opened.format === 'csv' ? <DialogTrigger>
-        <Button className="csv-info-button" aria-label="File info">ⓘ{card.csv?.problems?.length ? <span className="structured-problem" aria-label="File has problems"> ●</span> : null}</Button>
+        <Button className="csv-info-button" aria-label="File info"><Icon name="info" />{card.csv?.problems?.length ? <span className="structured-problem" aria-label="File has problems"> <Icon name="circle-filled" size={8} /></span> : null}</Button>
         <Popover className="csv-info-popover" placement="bottom end">
           <Dialog aria-label="CSV file info">
             <p>{card.csv ? `${Math.max(0, card.csv.sourceRecords - (card.csv.header ? 1 : 0))} rows${card.csv.done ? '' : '…'} · ${card.csv.expectedColumns} columns · ${card.csv.encoding}` : 'Preparing CSV…'}</p>
@@ -1397,7 +1398,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         </Popover>
       </DialogTrigger> : null}
       {card.kind === 'open' && ['json', 'jsonl', 'yaml'].includes(card.opened.format) ? <DialogTrigger>
-        <Button className="csv-info-button" aria-label="File info">ⓘ{card.structured?.problems.length ? <span className="structured-problem" aria-label="File has problems"> ●</span> : null}</Button>
+        <Button className="csv-info-button" aria-label="File info"><Icon name="info" />{card.structured?.problems.length ? <span className="structured-problem" aria-label="File has problems"> <Icon name="circle-filled" size={8} /></span> : null}</Button>
         <Popover className="csv-info-popover" placement="bottom end"><Dialog aria-label="File info">
           <p>{card.path}</p><p>{card.opened.size.toLocaleString()} bytes · {card.opened.encoding} · {card.lines.toLocaleString()} lines</p>
           {card.structured?.parsedAs ? <p>Parsed as {card.structured.parsedAs === 'jsonc' ? 'JSONC' : 'JSON'}</p> : null}
@@ -1410,7 +1411,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       <span className="card-status" title={shown.status} tabIndex={shown.status ? 0 : undefined}>{shown.status}</span>
       <span className="card-status-tooltip" aria-hidden="true">{shown.status}</span>
       {card.kind === 'open' || card.kind === 'failed' && !card.localOnly ? <MenuTrigger>
-        <Button className="file-actions-button" aria-label="File actions"><span aria-hidden="true" title="File actions">⋯</span></Button>
+        <Button className="file-actions-button" aria-label="File actions"><span aria-hidden="true" title="File actions"><Icon name="ellipsis" /></span></Button>
         <Popover className="menu-popover" placement="bottom end">
           <Menu className="menu" aria-label="File actions" onAction={key => cardHandOff(key as HandoffKind)}>
             <MenuItem id="copy" className="menu-item">Copy path</MenuItem>
@@ -1420,10 +1421,10 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         </Popover>
       </MenuTrigger> : null}
       {preview ? <span className="preview-actions">
-        <Button aria-label="Open as tab" isDisabled={preview.busy || navigationBusy} onPress={preview.onTab}><span aria-hidden="true" title="Open as tab">↗</span><span className="preview-action-label">Open as tab</span></Button>
-        <Button aria-label="Open to side" isDisabled={preview.busy || navigationBusy} onPress={preview.onSide}><span aria-hidden="true" title="Open to side">▥</span><span className="preview-action-label">Open to side</span></Button>
-        <Button aria-label="Close preview" onPress={preview.onClose}><span aria-hidden="true" title="Close preview">×</span></Button>
-      </span> : <Button className="close-card-button" aria-label="Close card" onPress={onCloseCard}>×</Button>}
+        <Button aria-label="Open as tab" isDisabled={preview.busy || navigationBusy} onPress={preview.onTab}><span aria-hidden="true" title="Open as tab"><Icon name="link-external" /></span><span className="preview-action-label">Open as tab</span></Button>
+        <Button aria-label="Open to side" isDisabled={preview.busy || navigationBusy} onPress={preview.onSide}><span aria-hidden="true" title="Open to side"><Icon name="split-horizontal" /></span><span className="preview-action-label">Open to side</span></Button>
+        <Button aria-label="Close preview" onPress={preview.onClose}><span aria-hidden="true" title="Close preview"><Icon name="close" /></span></Button>
+      </span> : <Button className="close-card-button" aria-label="Close card" onPress={onCloseCard}><Icon name="close" /></Button>}
     </div>
   )
   const progress = shown.progress === null ? null : <ProgressLine value={shown.progress} />
@@ -1727,7 +1728,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
             <label htmlFor={`go-to-${id}`}>Go to {card.kind === 'open' && card.csv ? 'row' : 'line'}</label>
             <input ref={goToInput} id={`go-to-${id}`} type="number" min="1" step="1" inputMode="numeric" value={goToValue} onChange={event => setGoToValue(event.target.value)} />
             <button type="submit">Go</button>
-            <button type="button" aria-label="Close go to" onClick={() => { setGoToOpen(false); lens.current?.focus() }}>×</button>
+            <button type="button" aria-label="Close go to" onClick={() => { setGoToOpen(false); lens.current?.focus() }}><Icon name="close" /></button>
           </form>
         ) : null}
         {printPlan ? (() => {

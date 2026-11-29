@@ -55,9 +55,9 @@
   color: var(--text2);
 }
 .folder-disclosure {
-  width: 12px;
+  width: 16px;
+  height: 16px;
   flex: none;
-  text-align: center;
   color: var(--text2);
 }
 .folder-icon {
@@ -91,6 +91,9 @@
   cursor: pointer;
 }
 .folder-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 24px;
   height: 24px;
   padding: 0;
@@ -99,6 +102,10 @@
 .folder-action[data-hovered] {
   color: var(--text);
   background: var(--surface-raised);
+}
+.folder-action svg,
+.folder-disclosure svg {
+  display: block;
 }
 .folder-add {
   flex: none;

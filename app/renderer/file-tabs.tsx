@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Button, Menu, MenuItem, MenuTrigger, Popover } from 'react-aria-components'
 import { fileName, parentName } from './card'
 import { FileIcon } from './file-icon'
+import { Icon } from './icons'
 import type { TabId, WorkspaceTab } from './workspace'
 import './file-tabs.css'
 
@@ -64,18 +65,18 @@ export function FileTabs({ tabs, selected, onSelect, onClose, panelId = 'file-ca
               </span>
             </button>
             <button type="button" className="file-tab-close" aria-label={`Close ${fileName(tab.path)}`} title="Close tab"
-              onClick={(event) => { event.stopPropagation(); onClose(tab.id) }}>×</button>
+              onClick={(event) => { event.stopPropagation(); onClose(tab.id) }}><Icon name="close" /></button>
           </div>
         ))}
-        {settings ? <div className="file-pill" data-selected={settings.active || undefined}><button type="button" className="file-tab" role="tab" id={'settings-tab-' + panelId} aria-selected={settings.active} tabIndex={settings.active ? 0 : -1} onClick={settings.onSelect}>⚙ Settings</button><button type="button" className="file-tab-close" aria-label="Close Settings" onClick={settings.onClose}>×</button></div> : null}
+        {settings ? <div className="file-pill" data-selected={settings.active || undefined}><button type="button" className="file-tab" role="tab" id={'settings-tab-' + panelId} aria-selected={settings.active} tabIndex={settings.active ? 0 : -1} onClick={settings.onSelect}><span className="file-tab-label"><Icon name="settings-gear" className="file-icon" />Settings</span></button><button type="button" className="file-tab-close" aria-label="Close Settings" onClick={settings.onClose}><Icon name="close" /></button></div> : null}
       </div>
       {overflow ? (
         <MenuTrigger>
-          <Button className="file-tab-chooser" aria-label="All open files">⌄</Button>
+          <Button className="file-tab-chooser" aria-label="All open files"><Icon name="chevron-down" /></Button>
           <Popover className="menu-popover" placement="bottom end">
             <Menu className="menu" aria-label="Open files" onAction={(key) => onSelect(String(key))}>
-              {tabs.map((tab) => <MenuItem id={tab.id} key={tab.id} className="menu-item" textValue={tab.path}>
-                {tab.id === selected ? '✓ ' : ''}{fileName(tab.path)} · {parentName(tab.path)}
+              {tabs.map((tab) => <MenuItem id={tab.id} key={tab.id} className="menu-item" textValue={tab.path} aria-label={(tab.id === selected ? 'Current file, ' : '') + fileName(tab.path) + ' · ' + parentName(tab.path)}>
+                {tab.id === selected ? <Icon name="check" className="menu-check" /> : null}{fileName(tab.path)} · {parentName(tab.path)}
               </MenuItem>)}
             </Menu>
           </Popover>
