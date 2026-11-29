@@ -79,7 +79,7 @@ flowchart LR
   { name: 'flowchart: style url(', source: 'flowchart LR\n  A --> B\n  style A fill:url(https://example.invalid/s.png)' },
   {
     name: 'flowchart: BPMN shape and step edge',
-    source: `flowchart LR\n  A@{ shape: bpmn-activity, label: "${H}" }\n  B@{ shape: bpmn-event, label: "${H}", icon: "<img src=https://example.invalid/b.png>" }\n  A e1@--> B\n  e1@{ step: 1, label: "${H}" }`
+    source: `flowchart LR\n  A@{ shape: bpmn-activity, label: "${H}" }\n  B@{ shape: bpmn-intermediate, label: "${H}", icon: "<img src=https://example.invalid/b.png>" }\n  A e1@--> B\n  e1@{ step: 1, label: "${H}" }`
   },
   {
     name: 'sequence',
