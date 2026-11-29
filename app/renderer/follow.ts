@@ -10,11 +10,12 @@ type OpenCard = Extract<Card, { kind: 'open' }>
 /** What a refresh told a card: the document's length now, that the budget couldn't hold the growth, or a freeze. */
 export type Told = { size: number } | { memory: true } | { frozen: string }
 
-/** Whether the card follows its file: Raw on screen, the first index done, not frozen, and not stopped for memory,
- *  which only the banner's Retry (`retry`) asks about. Rendered, Grid and the structured lenses keep what they have. */
+/** Whether the card follows its file: Raw, or a JSONL file's Rows or Table, on screen, the first index done, not
+ *  frozen, and not stopped for memory, which only the banner's Retry (`retry`) asks about. Rendered, Grid, Tree and
+ *  Transcript keep what they have. */
 export function follows(card: Card, retry = false): card is OpenCard {
   return card.kind === 'open' && !card.frozen && !card.opened.blank && (card.indexed || !!card.indexedOnce) &&
-    (card.lens ?? 'raw') === 'raw' && !!card.cantFollow === retry
+    ['raw', 'rows', 'table'].includes(card.lens ?? 'raw') && !!card.cantFollow === retry
 }
 
 /** The card after an answer, or the same card when nothing changed: a file that doesn't grow re-renders nothing. */

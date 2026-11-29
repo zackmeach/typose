@@ -13,14 +13,15 @@ const card = (over: Partial<OpenCard> = {}): OpenCard => ({ kind: 'open', path: 
   bytes: 10, indexed: true, lens: 'raw', ...over })
 const VIEW: ViewRef = { session: 1, surface: 1, id: 1, doc: 1, gen: 1 }
 
-it('follows Raw once the first index is done, unless frozen, empty, in another lens, or stopped for memory (that is Retry’s)', () => {
+it('follows Raw, Rows or Table once the first index is done, unless frozen, empty, in another lens, or stopped for memory (that is Retry’s)', () => {
   expect(follows(card())).toBe(true)
   expect(follows(card({ lens: undefined }))).toBe(true)
   expect(follows(card({ indexed: false, indexedOnce: true })), 'a continuation runs').toBe(true)
   expect(follows(card({ indexed: false })), 'the first index runs').toBe(false)
   expect(follows(card({ frozen: 'changed on disk' }))).toBe(false)
   expect(follows(card({ opened: opened({ blank: true, size: 0 }) }))).toBe(false)
-  for (const lens of ['rendered', 'grid', 'tree', 'rows', 'table', 'transcript'] as const) expect(follows(card({ lens })), lens).toBe(false)
+  for (const lens of ['rows', 'table'] as const) expect(follows(card({ lens })), lens).toBe(true)
+  for (const lens of ['rendered', 'grid', 'tree', 'transcript'] as const) expect(follows(card({ lens })), lens).toBe(false)
   expect(follows(card({ cantFollow: true }))).toBe(false)
   expect(follows(card({ cantFollow: true }), true)).toBe(true)
   expect(follows(card(), true), 'Retry only answers the memory banner').toBe(false)

@@ -542,7 +542,8 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         // A Transcript pick (a restored tab's, say) waits in Rows until its graph is ready, which may be never.
         const pick = picked.current === 'transcript' && !info.transcript?.ready ? 'rows' : picked.current
         const chosen = ['tree', 'rows', 'table', 'transcript'].includes(pick ?? '') ? pick! : already && lens.current?.readerMoved() ? current.lens! : preferred
-        setCard(c => c.kind === 'open' && c.opened === opened ? { ...c, structured: info, structuredOff: off, transcriptOff: info.transcript && !info.transcript.ready ? info.transcript.reason ?? 'Transcript graph is indexing…' : undefined, lens: go ? chosen : 'raw' } : c)
+        // Z95: a continuation the budget refused stops following until Retry, as a Raw one does.
+        setCard(c => c.kind === 'open' && c.opened === opened ? { ...c, structured: info, structuredOff: off, transcriptOff: info.transcript && !info.transcript.ready ? info.transcript.reason ?? 'Transcript graph is indexing…' : undefined, lens: go ? chosen : 'raw', ...(info.memory ? { cantFollow: true as const } : {}) } : c)
       }
       update(); unsubscribe = source.subscribe?.(update)
     }).catch(error => {
@@ -550,6 +551,9 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     })
     return () => { active = false; unsubscribe?.(); ac.abort(); prepared?.dispose(); if (structuredSource.current === prepared) structuredSource.current = null }
   }, [openedNow, core])
+  // Z95: a JSONL file that grew, or a Retry once it can't follow, reads its structured counts as the core goes on.
+  const grownTo = card.kind === 'open' && !card.cantFollow && (card.size ?? 0) > card.opened.size ? card.size : undefined
+  useEffect(() => { if (grownTo !== undefined) structuredSource.current?.grew?.() }, [grownTo])
 
   async function configureCsv(options: CsvOptions): Promise<void> {
     const c = latest.current.card
@@ -1756,8 +1760,11 @@ function LensHost({ core, onFind, session, budget, retained, lens, jumpTo, place
     const onFrozenHere = (why: string) => handlers.current.onFrozen(why)
     let view: ShownLens
     if (structured && (mode === 'tree' || mode === 'rows' || mode === 'table' || mode === 'transcript')) {
-      view = new StructuredLens(host.current!, core, opened, structured, mode, { budget, atLine: at, notice, onFrozen: onFrozenHere, onShowRaw: line => handlers.current.onShowRaw(line), onRows: line => onRows?.(line),
+      const made = new StructuredLens(host.current!, core, opened, structured, mode, { budget, atLine: at, notice, onFrozen: onFrozenHere, onShowRaw: line => handlers.current.onShowRaw(line), onRows: line => onRows?.(line),
         onOpenLocal: (target, path, gesture) => handlers.current.onOpenLocal(target, path, gesture) })
+      made.extended(live.current.size) // over a grown card, as Raw below
+      made.setLineCount(live.current.lines)
+      view = made
     } else if (mode === 'grid' && csv) {
       view = new GridLens(host.current!, core, opened, csv, limits, { atLine: at, options: csvOptions ?? CSV_OPTIONS,
         onFrozen: onFrozenHere, budget, onInfo: info => handlers.current.onCsvInfo?.(info),

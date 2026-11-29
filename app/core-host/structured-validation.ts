@@ -60,6 +60,7 @@ export function structuredInfo(value: unknown, base: Omit<StructuredRef, 'revisi
   if (value.tableOff != null) info.tableOff = text(value.tableOff, 2048)
   if (value.schema != null) info.schema = text(value.schema, 64)
   if (value.transcript != null) info.transcript = transcriptInfo(value.transcript)
+  if (value.memory === true) info.memory = true
   return info
 }
 

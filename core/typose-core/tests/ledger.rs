@@ -818,6 +818,61 @@ fn extend_consumers_shape(step: usize, path: &Path, twin_path: &Path) {
     assert!(leaked.unsigned_abs() < 64 << 10, "live tail consumers: {leaked} bytes still live");
 }
 
+/// Live tail (Z95), checked throughout: a JSONL index built to a file whose last record has no newline yet, a valid
+/// object that adds two columns, then gone on with, as the host's run does (an index slot and the build's temporaries),
+/// after an append makes that record invalid and adds another: its columns and their charge are taken back. It ends
+/// with the counts, columns and charge of a build of the whole file. Then both close: the ledger is back.
+fn extend_jsonl_shape(step: usize, path: &Path, twin_path: &Path) {
+    let records: String = (0..20_000).map(|i| format!("{{\"n\":{i},\"k{}\":\"v\"}}\n", i % 50)).collect();
+    let (head, tail) = ("{\"late\":1,\"x\":\"done\"}", "x\n{\"after\":2}\n");
+    fs::write(path, format!("{records}{head}")).unwrap();
+    fs::write(twin_path, format!("{records}{head}{tail}")).unwrap();
+    drop(records);
+    let mut appender = fs::OpenOptions::new().append(true).open(path).unwrap();
+    let before = budget::totals();
+    STEP.store(step, SeqCst);
+    ARMED.store(true, SeqCst);
+    let (raw, twin) = (Raw::open(path).unwrap(), Raw::open(twin_path).unwrap());
+    let indexes = [&raw, &twin].map(|raw| jsonl::Index::with_encoding(raw.source_encoding()).unwrap());
+    let job = |run: &dyn Fn(Reservation) -> Result<(), DocError>| {
+        let _slot = budget::slot(Work::Index, &|| false).unwrap();
+        run(Reservation::new(typose_core::structured::TEMP_BYTES).unwrap()).is_ok()
+    };
+    let built = [
+        job(&|temp| indexes[0].build_reserved(raw.document(), 1, temp)),
+        job(&|temp| indexes[1].build_reserved(twin.document(), 1, temp)),
+    ];
+    let columns = indexes[0].column_count();
+    ARMED.store(false, SeqCst);
+    appender.write_all(tail.as_bytes()).unwrap();
+    ARMED.store(true, SeqCst);
+    let grew = in_slot(|| raw.document().extend()).is_ok_and(|r| r.is_some());
+    let went = job(&|temp| indexes[0].go_on_reserved(raw.document(), 1, temp));
+    let state = |index: &jsonl::Index| {
+        let p = index.progress.read().unwrap();
+        (p.lines, p.parsed, p.failed, p.blank, p.bytes, p.done, index.column_count(), index.charged())
+    };
+    let (gone, whole) = (state(&indexes[0]), state(&indexes[1]));
+    drop(indexes);
+    drop(raw);
+    drop(twin);
+    ARMED.store(false, SeqCst);
+    drop(appender);
+    let leaked = LIVE.load(SeqCst) as i64 - BASELINE.load(SeqCst) as i64;
+    println!(
+        "{:>24}: {} records, the last without its newline: {columns} columns; gone on with after {} bytes more: \
+         {gone:?}, as the whole file's build; live past baseline after close: {leaked}",
+        "live tail JSONL",
+        whole.0 - 1,
+        tail.len()
+    );
+    assert_eq!((built, grew, went), ([true; 2], true, true), "the builds, the extend, the continuation");
+    assert_eq!(columns, 53, "the unterminated last record's columns");
+    assert_eq!(gone, whole, "the continuation, as the whole file's build");
+    assert_eq!(budget::totals().used, before.used, "live tail JSONL: the ledger isn't back to its baseline");
+    assert!(leaked.unsigned_abs() < 64 << 10, "live tail JSONL: {leaked} bytes still live");
+}
+
 /// A charge-release negative control: the elastic vectors still exist, but the comparison withholds their charge.
 /// The allocator normally runs only on allocations, so an explicit checkpoint is needed to make a shrink-before-free
 /// mistake observable even when no allocation would occur between those operations. Production state stays intact.
@@ -1446,6 +1501,7 @@ fn main() {
     extend_index_shape(4 * shapes.len() + 4 + markdown.len() + transcripts.len(), &at("tail-index.txt"));
     let step = 4 * shapes.len() + 5 + markdown.len() + transcripts.len();
     extend_consumers_shape(step, &at("consumers.csv"), &at("consumers-twin.csv"));
+    extend_jsonl_shape(step + 1, &at("tail.jsonl"), &at("tail-twin.jsonl"));
 
     JOB.store(0, SeqCst);
     ROUND.fetch_add(1, SeqCst);
@@ -1459,7 +1515,7 @@ fn main() {
         .chain(markdown.iter().map(|m| m.0))
         .chain(["a Markdown build refused"])
         .chain(transcripts.iter().map(|t| t.0))
-        .chain(["live tail", "live tail index", "live tail consumers"])
+        .chain(["live tail", "live tail index", "live tail consumers", "live tail JSONL"])
         .collect();
     let place = match shapes.get(at / 4) {
         Some(s) => format!("{}: {}", s.name, ["open", "fill the cache", "index", "8 pages"][at % 4]),

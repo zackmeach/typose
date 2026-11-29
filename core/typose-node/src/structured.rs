@@ -20,6 +20,13 @@ pub struct Entry {
     tree: Option<core_structured::JsonTree>,
     jsonl: Option<Arc<jsonl::Index>>,
     cancel: Arc<AtomicBool>,
+    run: Mutex<Run>,
+}
+/// Live tail (Z95): a JSONL index's run (`follow`) is going, or the budget refused its last continuation.
+#[derive(Default)]
+struct Run {
+    going: bool,
+    refused: bool,
 }
 #[derive(Default)]
 pub(super) struct Owner {
@@ -96,6 +103,8 @@ pub struct StructuredInfo {
     pub table_off: Option<String>,
     pub schema: Option<String>,
     pub transcript: Option<transcript::TranscriptInfo>,
+    /// Z95: the budget refused the JSONL index's last continuation, which stays as far as it got, unfrozen.
+    pub memory: Option<bool>,
 }
 #[napi(object)]
 pub struct StructuredChildren {
@@ -172,6 +181,7 @@ fn describe(raw: &Raw, entry: &Entry) -> std::result::Result<StructuredInfo, Doc
         table_off: None,
         schema: None,
         transcript: None,
+        memory: None,
     };
     if let Some(tree) = &entry.tree {
         let index = &tree.index;
@@ -250,8 +260,10 @@ fn describe(raw: &Raw, entry: &Entry) -> std::result::Result<StructuredInfo, Doc
         info.parsed = Some(progress.parsed as f64);
         info.failed = Some(progress.failed as f64);
         info.blank = Some(progress.blank as f64);
-        info.done = progress.done;
-        info.status = if progress.done { "ready" } else { "indexing" }.into();
+        // Z95: done at the document's length, which an extend moves on until a continuation has taken it in.
+        info.done = progress.done && progress.bytes >= raw.document().len();
+        info.status = if info.done { "ready" } else { "indexing" }.into();
+        info.memory = entry.run.lock().unwrap().refused.then_some(true);
         info.columns = Some(index.column_count() as f64);
         info.table_off = progress.table_off;
         info.schema = Some(
@@ -324,6 +336,7 @@ impl Task for Build {
                 revision: self.revision,
                 format: self.format,
                 tree,
+                run: Mutex::new(Run { going: jsonl.is_some(), refused: false }), // its build's, from `resolve`
                 jsonl,
                 cancel: Arc::new(AtomicBool::new(false)),
             });
@@ -349,6 +362,7 @@ impl Task for Build {
             if let Some(index) = &entry.jsonl {
                 let index = index.clone();
                 let raw = self.raw.clone();
+                let run = entry.clone();
                 let flag = entry.cancel.clone();
                 let slot = self.slot.take().expect("JSONL candidate owns an index slot");
                 let temp = self.index_temp.take().expect("JSONL candidate owns its temporary reservation");
@@ -367,6 +381,7 @@ impl Task for Build {
                         {
                             index.progress.write().unwrap().error = Some(error.to_string());
                         }
+                        follow(&raw, &run, &index);
                     })
                     .map_err(DocError::Io)?;
             }
@@ -374,6 +389,31 @@ impl Task for Build {
             Ok(info)
         });
         result.map_err(|e| err(env, e))
+    }
+}
+/// Live tail (Z95): while the document has grown past what the JSONL index covers, a continuation takes it in, in the
+/// caller's index slot, each with a temporary reservation of its own. The run ends under its lock, after reading the
+/// length, so an extend that lands as it ends is either taken in here or finds the run over, and its host starts the
+/// next (`structured_continue`). One the budget refuses leaves the index as far as it got, unfrozen, and `refused`. A
+/// cancel, a freeze or a Reload ends the run as it ends a build.
+fn follow(raw: &Raw, entry: &Entry, index: &jsonl::Index) {
+    loop {
+        {
+            let mut run = entry.run.lock().unwrap();
+            let progress = index.progress.read().unwrap();
+            if !progress.done || progress.bytes >= raw.document().len() || entry.cancel.load(Ordering::Relaxed) {
+                run.going = false;
+                return;
+            }
+        }
+        let went = cancellable(&entry.cancel, || {
+            let temp = Reservation::new(core_structured::TEMP_BYTES).map_err(DocError::Memory)?;
+            index.go_on_reserved(raw.document(), entry.generation, temp)
+        });
+        if let Err(error) = went {
+            *entry.run.lock().unwrap() = Run { going: false, refused: matches!(error, DocError::Memory(_)) };
+            return;
+        }
     }
 }
 pub struct Children {
@@ -521,6 +561,47 @@ impl Doc {
             #[cfg(feature = "test-hooks")]
             _task: hooks::Live::new(&hooks::TASKS),
         }))
+    }
+    /// Live tail (Z95): after an extend, generation `gen`'s JSONL index goes on to the document's length, on a thread
+    /// of its own once it has an index slot, unless its run is going, its build isn't done, it covers the document
+    /// already, or the budget refused its last continuation and `retry` is false. Whether it started one. The core
+    /// host's, after each extend; `structuredBuild` reads how far it got.
+    #[napi]
+    pub fn structured_continue(&self, generation: f64, retry: bool) -> std::result::Result<bool, Error<Code>> {
+        let (raw, generation) = self.at_generation(generation)?;
+        let entry = self.structured.state.lock().unwrap().as_ref().filter(|e| e.generation == generation).cloned();
+        let Some((entry, index)) = entry.and_then(|entry| entry.jsonl.clone().map(|index| (entry, index))) else {
+            return Ok(false);
+        };
+        {
+            let mut run = entry.run.lock().unwrap();
+            let progress = index.progress.read().unwrap();
+            if run.going || !progress.done || progress.bytes >= raw.document().len() || run.refused && !retry {
+                return Ok(false);
+            }
+            *run = Run { going: true, refused: false };
+        }
+        let (raw, started) = (raw.clone(), entry.clone());
+        #[cfg(feature = "test-hooks")]
+        let job = hooks::Live::new(&hooks::JOBS);
+        let spawned = std::thread::Builder::new().name("typose-jsonl".into()).spawn(move || {
+            #[cfg(feature = "test-hooks")]
+            let _job = job; // dropped last, after the run's hold on the document (`raw`, below)
+            let (raw, entry, index) = (raw, started, index);
+            match cancellable(&entry.cancel, || slot(Work::Index, &store::cancelled)) {
+                Ok(slot) => {
+                    let _slot = slot;
+                    follow(&raw, &entry, &index);
+                }
+                Err(error) => {
+                    *entry.run.lock().unwrap() = Run { going: false, refused: matches!(error, DocError::Memory(_)) }
+                }
+            }
+        });
+        if spawned.is_err() {
+            *entry.run.lock().unwrap() = Run { going: false, refused: true }; // out of threads: as the budget's refusal
+        }
+        Ok(spawned.is_ok())
     }
     #[napi(ts_return_type = "Promise<StructuredChildren>")]
     #[allow(clippy::too_many_arguments, reason = "napi page request carries exact owner, range, cancel and record")]

@@ -58,6 +58,53 @@ it('propagates a changed verified source as Frozen and releases the model reserv
   await expect(prepareStructured(core, opened(), budget, new AbortController().signal)).rejects.toMatchObject({ code: 'Frozen' })
   expect(budget.snapshot().total).toBe(10)
 })
+const jsonl = { ...opened(), format: 'jsonl' } as Opened
+const info = (parsed: number, done: boolean) => ({ ref: { session: 1, doc: 1, gen: 1, revision: 1 }, format: 'jsonl', status: done ? 'ready' : 'indexing', parsed, done, problems: [] })
+it('Z95: a built JSONL source reads its counts again when the file grows, until done; a read the budget refuses waits, unlocked, for the next ask', async () => {
+  vi.useFakeTimers()
+  try {
+    const answers: unknown[] = [info(2, true), info(3, false), info(4, true), new CoreCallError('Memory', 'the memory budget is full'), info(5, true)]
+    const call = vi.fn(async () => { const next = answers.shift(); if (next instanceof Error) throw next; return next })
+    const source = await prepareStructured({ call } as unknown as CoreClient, jsonl, null, new AbortController().signal)
+    const heard = vi.fn()
+    source.subscribe!(heard)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(call).toHaveBeenCalledTimes(1) // built: nothing more to read
+    source.grew!()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(call).toHaveBeenCalledTimes(3) // indexing, then done
+    expect(source.info).toMatchObject({ parsed: 4, done: true })
+    source.grew!()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(source.info).toMatchObject({ parsed: 4, status: 'ready', memory: true }) // the counts stay, and nothing is locked
+    expect(call).toHaveBeenCalledTimes(4)
+    source.grew!() // Retry
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(source.info).toMatchObject({ parsed: 5, done: true })
+    expect(source.info.memory).toBeUndefined()
+    expect(heard).toHaveBeenCalledTimes(4)
+    const tree = vi.fn(async () => ({ ...info(0, true), format: 'json' }))
+    const json = await prepareStructured({ call: tree } as unknown as CoreClient, { ...opened(), format: 'json' } as Opened, null, new AbortController().signal)
+    json.grew!()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(tree).toHaveBeenCalledOnce() // a Tree doesn't follow
+  } finally { vi.useRealTimers() }
+})
+it('Z95: a growth heard while a read is out asks again once that read is answered', async () => {
+  vi.useFakeTimers()
+  try {
+    let answer!: (value: unknown) => void
+    const answers: unknown[] = [info(2, true), new Promise(resolve => { answer = resolve }), info(4, true)]
+    const call = vi.fn(() => Promise.resolve(answers.shift()))
+    const source = await prepareStructured({ call } as unknown as CoreClient, jsonl, null, new AbortController().signal)
+    source.grew!()
+    source.grew!() // while that read is out
+    answer(info(3, true)) // answered as of before the growth
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(call).toHaveBeenCalledTimes(3)
+    expect(source.info).toMatchObject({ parsed: 4, done: true })
+  } finally { vi.useRealTimers() }
+})
 it('terminates a YAML build that runs past its watchdog and locks the Tree with the reason', async () => {
   vi.useFakeTimers()
   try {

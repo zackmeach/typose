@@ -9,7 +9,7 @@ import { tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, expect, it } from 'vitest'
 import type * as Core from 'typose-node'
-import type { Charges, DebugStats, Opened, ProgressEvent } from '../shared/protocol'
+import type { Charges, DebugStats, Opened, ProgressEvent, StructuredInfo } from '../shared/protocol'
 import { makeDispatcher } from './dispatch'
 
 interface Hooks {
@@ -437,6 +437,55 @@ it('Z95, through the core host: a refresh continues the index to the new lines a
   const refreshing = value('refresh', { view: second.opened.view }).catch((e: { code?: string }) => e.code)
   expect(await value('close', { doc: second.opened.doc })).toBe(true)
   expect(await refreshing).toBe('Cancelled')
+  await expect.poll(() => alive()).toEqual({ jobs: 0, tasks: 0, handles: 0 })
+  core.reserveCache(0) // this dispatcher's share: its view and lease tables
+  expect(core.debugStats().ledger.used).toBe(base)
+})
+
+it("Z95, through the core host: a JSONL index follows its file and takes back a half-written last line; a continuation the budget refuses keeps its counts, unfrozen, until a refresh asks again", async () => {
+  const { used: base, limit } = core.debugStats().ledger
+  const dispatch = makeDispatcher({ coreVersion: core.coreVersion, limits: core.limits, reserveCache: core.reserveCache,
+    cancelFlag: () => new core.Cancel(), openDoc: (path) => core.Doc.open(path) }, 12, () => {})
+  let next = 1
+  const value = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+    const response = await dispatch({ id: next++, method, params })
+    if ('error' in response) throw Object.assign(new Error(response.error.message), response.error)
+    return response.result as T
+  }
+  const path = join(dir, 'follow.jsonl')
+  writeFileSync(path, '{"a":1}\n{"b":2}\n')
+  const opened = await value<Opened>('open', { path, count: 1, bytes: 0 })
+  const info = () => value<StructuredInfo>('structuredBuild', { view: opened.view })
+  const done = async () => {
+    let last: StructuredInfo | undefined
+    await expect.poll(async () => (last = await info()).done).toBe(true)
+    return last!
+  }
+  const grow = async (bytes: string, retry?: true) => {
+    appendFileSync(path, bytes)
+    return value('refresh', { view: opened.view, ...(retry ? { retry } : {}) })
+  }
+  expect(await done()).toMatchObject({ rows: 2, parsed: 2, failed: 0, columns: 2 })
+  expect(await grow('{"c":3}\n{"d":"half')).toEqual({ size: 34 })
+  expect(await done()).toMatchObject({ rows: 4, parsed: 3, failed: 1, columns: 3, problems: [{ kind: 'parse', line: 4 }] })
+  expect(await grow(' done"}\n')).toEqual({ size: 42 })
+  expect(await done()).toMatchObject({ rows: 4, parsed: 4, failed: 0, blank: 0, columns: 4, problems: [] })
+  await expect.poll(() => core.debugStats().jobs).toBe(0)
+  try {
+    core.setLimit(core.debugStats().ledger.used + (4 << 20)) // the extend and its line index, not the 16 MiB temporaries
+    expect(await grow('{"e":5}\n')).toEqual({ size: 50 })
+    await expect.poll(() => core.debugStats().jobs).toBe(0) // the continuation has ended, refused
+  } finally {
+    core.setLimit(limit)
+  }
+  expect(await info()).toMatchObject({ parsed: 4, done: false, memory: true })
+  expect(await value('refresh', { view: opened.view })).toEqual({ size: 50 }) // neither grown nor asked: no new run
+  expect(await info()).toMatchObject({ parsed: 4, done: false, memory: true })
+  expect(await grow('', true)).toEqual({ size: 50 })
+  const after = await done()
+  expect(after).toMatchObject({ rows: 5, parsed: 5, columns: 5 })
+  expect(after.memory).toBeUndefined()
+  expect(await value('close', { doc: opened.doc })).toBe(true)
   await expect.poll(() => alive()).toEqual({ jobs: 0, tasks: 0, handles: 0 })
   core.reserveCache(0) // this dispatcher's share: its view and lease tables
   expect(core.debugStats().ledger.used).toBe(base)
