@@ -10,7 +10,7 @@ import { RenderedImages } from './images'
 import type { LocalGesture } from '../reader-window'
 import { printLines } from './raw'
 import { PRINT_LINES_PER_PAGE, type PrintPayload, type PrintPlan } from '../print'
-import { spacerHeight, toLogical, toNative } from '../virtual/scrollmath'
+import { atEnd, spacerHeight, toLogical, toNative } from '../virtual/scrollmath'
 
 export type StructuredMode = 'tree' | 'rows' | 'table' | 'transcript'
 /** Rows (Z79): fixed 32 px lines, plus each expanded line's measured detail. Mounted: the viewport and OVERSCAN each way.
@@ -77,10 +77,19 @@ export class StructuredLens {
   private focusLine = 0
   private anchor?: number
   private readonly transcript?: TranscriptView
+  /** Z95: the document's length as this lens last heard it (`extended`); `opened.size` until it grows. Rows: the line
+   *  count it last drew, to follow from the end. Table: whether its page reaches the end of what's indexed. */
+  private size: number
+  private drawn = 0
+  private lastPage = false
+  /** Table: where its page starts, set only by `page()` (a row click sets `line`), and the columns and `done` it was
+   *  asked with. */
+  private pageStart = 0
+  private shown = { columns: 0, done: false }
 
   constructor(host: HTMLElement, private readonly core: CoreClient, private readonly opened: Opened,
     private readonly source: StructuredSource, private readonly mode: StructuredMode, private readonly options: Options) {
-    this.lines = opened.lines; this.indexed = opened.indexed
+    this.lines = opened.lines; this.indexed = opened.indexed; this.size = opened.size
     this.element.tabIndex = 0; this.element.dataset.mode = mode; this.element.setAttribute('aria-label', `${mode === 'tree' ? 'Tree' : mode === 'rows' ? 'Rows' : mode === 'table' ? 'Table' : 'Transcript'} view`)
     this.element.append(this.content); host.append(this.element)
     this.find = new SourceFind(host, this.element, core, opened, options.budget ?? undefined, (line, hit) => this.reveal(line, hit?.start), options.onFrozen)
@@ -99,7 +108,10 @@ export class StructuredLens {
     this.unsubscribe = source.subscribe?.(() => {
       if (this.stopped || !this.paid || this.mode === 'tree') return
       if (this.mode === 'rows') this.schedule()
-      else void (this.transcript ? this.transcript.show() : this.page(this.line)).catch(error => this.error(error))
+      else if (this.transcript) void this.transcript.show().catch(error => this.error(error))
+      // Z95: Table pages again from its own start, and only when what it shows can change: the rows of its last page,
+      // its columns, or their "discovering keys…" once the build is done.
+      else if (this.lastPage || (this.source.info.columns ?? 0) !== this.shown.columns || this.source.info.done && !this.shown.done) void this.page(this.pageStart, true).catch(error => this.error(error))
     })
     void this.start(options.atLine ?? 0)
   }
@@ -141,6 +153,7 @@ export class StructuredLens {
     })
     this.resize.observe(this.element)
     this.focusLine = this.anchor = Math.max(0, at)
+    this.drawn = this.total()
     this.renderRows()
   }
   private schedule(): void {
@@ -199,8 +212,14 @@ export class StructuredLens {
       this.scrollToLine(at, 0)
       return
     }
-    const total = this.total(), geometry = this.geometry(), native = this.element.scrollTop
-    const y = toLogical(native, geometry), shift = native - y
+    const total = this.total(), geometry = this.geometry(), was = { total: this.top(this.drawn), viewport: geometry.viewport }
+    // Z95: lines an append added are followed from the end, as Raw follows them; scrolled up, the view stays put.
+    if (this.size > this.opened.size && this.anchor === undefined && total > this.drawn && atEnd({ top: toLogical(this.element.scrollTop, was), geometry: was }, ROW)) {
+      this.content.style.height = `${spacerHeight(geometry.total)}px`
+      this.element.scrollTop = toNative(Math.max(0, geometry.total - geometry.viewport), geometry)
+    }
+    this.drawn = total
+    const native = this.element.scrollTop, y = toLogical(native, geometry), shift = native - y
     this.content.style.height = `${spacerHeight(geometry.total)}px`
     this.content.style.setProperty('--jsonl-digits', String(String(total).length))
     const first = Math.max(0, this.lineAt(y) - OVERSCAN), last = Math.min(total, this.lineAt(y + geometry.viewport) + 1 + OVERSCAN)
@@ -384,12 +403,17 @@ export class StructuredLens {
     }
     return wrapper
   }
-  private async page(start: number): Promise<void> {
+  /** Table: a page of records from `start`. `follow`: the file grew (Z95), and a page that reached the end turns to the
+   *  next once appended records fill it, as Raw follows from the end. */
+  private async page(start: number, follow = false): Promise<void> {
     if (!this.paid) return
-    const epoch = ++this.serial
+    const epoch = ++this.serial, end = follow && this.lastPage && this.size > this.opened.size
+    this.shown = { columns: this.source.info.columns ?? 0, done: this.source.info.done }
     const result = await this.core.call('structuredRows', { ref: this.source.info.ref, start, count: 100 }, this.abort.signal)
     if (this.stopped || epoch !== this.serial) return
-    this.line = result.rows[0]?.line ?? start; this.mounted = 0
+    if (end && result.nextLine !== undefined && result.rows.length >= 100) { this.history.push(start); return this.page(result.nextLine, true) }
+    this.lastPage = result.done || result.rows.length < 100
+    this.line = result.rows[0]?.line ?? start; this.pageStart = start; this.mounted = 0
     const pageBody = el('div')
     if (this.mode === 'table') await this.table(result.rows, pageBody)
     else for (const row of result.rows) pageBody.append(this.row(row))
@@ -397,7 +421,11 @@ export class StructuredLens {
     const nav = el('div', undefined, 'structured-pagination')
     if (this.history.length) { const previous = el('button', 'Previous rows'); previous.onclick = () => { const back = this.history.pop()!; void this.page(back).catch(e => this.error(e)) }; nav.append(previous) }
     if (result.nextLine !== undefined) { const next = el('button', 'Next rows'); next.onclick = () => { this.history.push(start); void this.page(result.nextLine!).catch(e => this.error(e)) }; nav.append(next) }
-    nav.append(el('span', `Source lines ${result.rows[0] ? result.rows[0].line + 1 : start + 1}–${result.rows.at(-1) ? result.rows.at(-1)!.line + 1 : start + 1}${result.done ? '' : ' · indexing…'}`)); pageBody.append(nav); this.content.replaceChildren(pageBody)
+    nav.append(el('span', `Source lines ${result.rows[0] ? result.rows[0].line + 1 : start + 1}–${result.rows.at(-1) ? result.rows.at(-1)!.line + 1 : start + 1}${result.done ? '' : ' · indexing…'}`)); pageBody.append(nav)
+    // Z95: drawn again as the file grows, the keyboard stays on its row, or in the lens once the row is off the page.
+    const focused = this.content.contains(document.activeElement) ? document.activeElement!.closest<HTMLElement>('tr[data-line]') : null
+    this.content.replaceChildren(pageBody)
+    if (focused) (pageBody.querySelector<HTMLElement>(`tr[data-line="${focused.dataset.line}"]`) ?? this.element).focus({ preventScroll: true })
   }
   private row(record: StructuredRow): HTMLElement {
     const wrapper = el('div', undefined, 'jsonl-entry'), line = el('div', undefined, `jsonl-row ${record.status === 'failed' ? 'structured-problem' : ''}`)
@@ -447,6 +475,8 @@ export class StructuredLens {
     const body = el('tbody')
     for (const { row, fields } of projections) {
       const line = el('tr'); line.tabIndex = 0; line.onclick = () => { this.select(line, row.span); this.line = row.line }; line.append(el('th', String(row.line + 1)))
+      line.dataset.line = String(row.line)
+      if (this.selected?.start === row.span.start && this.selected.end === row.span.end) line.setAttribute('aria-selected', 'true')
       for (const key of keys) {
         const values = fields.filter(node => (node.key ?? String(node.ordinal)) === key)
         line.append(el('td', values.map(node => node.text + (node.more ? ' … (preview)' : '')).join(' · ')))
@@ -524,7 +554,23 @@ export class StructuredLens {
   floorBytes(): number { return 32 << 20 }
   focus(): void { this.element.focus() }
   setLineCount(lines: number): void { this.lines = lines; if (this.mode === 'rows') this.schedule() }
-  indexDone(): void { this.indexed = true; if (this.mode === 'rows') this.schedule() }
+  indexDone(): void {
+    this.indexed = true
+    if (this.mode === 'rows') this.schedule()
+    else if (this.mode === 'table' && this.lastPage) void this.page(this.pageStart, true).catch(error => this.error(error)) // the rows Raw indexed since
+  }
+  /** Z95: the document grew to `size`. Rows: the last line may have been unterminated, so its record, and any read past
+   *  Raw's count, is dropped, closed and read again; its row shows what it had until then. */
+  extended(size: number): void {
+    if (size <= this.size || this.stopped) return
+    this.size = size
+    if (this.mode !== 'rows') return
+    const last = this.lines - 1
+    for (const line of this.records.keys()) if (line >= last) this.records.delete(line)
+    for (const [line, wrapper] of this.expanded) if (line >= last) this.collapse(line, wrapper)
+    for (const [line, node] of this.mountedRows) if (line >= last) node.dataset.state = 'pending'
+    this.schedule()
+  }
   freeze(): void { this.stopped = true; this.abort.abort(); this.copies.cancel(); this.find.freeze('source changed') }
   yieldReservation(): void { this.copies.cancel() }
   resumeReservation(): void { if (this.waiting && !this.stopped) { this.waiting = false; void this.start(this.options.atLine ?? 0) } }

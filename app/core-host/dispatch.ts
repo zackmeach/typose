@@ -723,10 +723,13 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
   }
   /** Z95: a run that continues generation `gen`'s index after an extend, unless the index is done or a run of it is
    *  going. One run at a time per document: a second would wait its turn (`Raw::index`), and can't be cancelled while
-   *  the one ahead of it waits for an index slot. After a run the ledger refused, only when `retry`. */
+   *  the one ahead of it waits for an index slot. After a run the ledger refused, only when `retry`. A JSONL document's
+   *  structured index goes on too, under the same rules, which the addon keeps (`structuredContinue`). */
   const continueIndex = (id: number, doc: Doc, gen: number, retry = false): void => {
+    if (docs.get(id) !== doc || doc.generation !== gen) return
+    doc.structuredContinue(gen, retry)
     const job = jobs.get(id)
-    if (docs.get(id) !== doc || doc.generation !== gen || (job && (!ended.has(job) || (refused.has(job) && !retry))) || doc.indexed) return
+    if ((job && (!ended.has(job) || (refused.has(job) && !retry))) || doc.indexed) return
     startJob(id, doc, gen, addon.cancelFlag(), true)
   }
   /** Z95: the first extend of generation `gen` that starts after this call: a new one, or the one queued behind the

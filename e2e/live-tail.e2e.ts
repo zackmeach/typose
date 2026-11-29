@@ -188,3 +188,95 @@ test('an old end rewritten along with an append is a change on disk: the banner 
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })
+
+test('JSONL Rows shows appended records without Reload, and a half-written last line, once finished, counts as parsed', async () => {
+  const record = (n: number, msg = `record ${n}`) => JSON.stringify({ ts: `2026-11-28T12:00:0${n}.000Z`, type: 'info', msg })
+  const file = fixture('live-tail-rows.jsonl', `${record(1)}\n${record(2)}\n`)
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  const rows = win.locator('[data-lens="rows"]'), row = (line: number) => rows.locator(`.jsonl-entry[data-line="${line}"]`)
+  await expect(rows).toBeVisible({ timeout: 30_000 })
+  await expect(win.locator('.card-status')).toHaveText('2 lines · 2 parsed · 0 failed · 0 blank')
+  await settled(win)
+
+  // The last line is cut off inside a string: counted as failed, for now.
+  const half = record(4, 'record 4, written in two parts')
+  appendFileSync(file, `${record(3)}\n${half.slice(0, 30)}`)
+  await expect(row(2).locator('.text')).toHaveText('record 3')
+  await expect(win.locator('.card-status')).toHaveText('4 lines · 3 parsed · 1 failed · 0 blank')
+  await expect(row(3).locator('.jsonl-row')).toHaveClass(/structured-problem/)
+  await settled(win)
+  appendFileSync(file, `${half.slice(30)}\n`)
+  await expect(row(3).locator('.text')).toHaveText('record 4, written in two parts')
+  await expect(win.locator('.card-status')).toHaveText('4 lines · 4 parsed · 0 failed · 0 blank')
+  await expect(row(3).locator('.jsonl-row')).not.toHaveClass(/structured-problem/)
+  await expect(rows).toHaveAttribute('data-gen', '1')
+  await expect(win.locator('.banner')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('JSONL Rows not at the end stays put while the count grows; at the end, it follows, and so does the last page of Table', async () => {
+  const record = (n: number) => JSON.stringify({ type: 'info', msg: `record ${n}` }) + '\n'
+  const file = fixture('live-tail-rows-long.jsonl', Array.from({ length: 300 }, (_, n) => record(n + 1)).join(''))
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  const rows = win.locator('[data-lens="rows"]'), row = (line: number) => rows.locator(`.jsonl-entry[data-line="${line}"]`)
+  await expect(rows).toBeVisible({ timeout: 30_000 })
+  await expect(win.locator('.card-status')).toHaveText('300 lines · 300 parsed · 0 failed · 0 blank')
+  await settled(win)
+
+  appendFileSync(file, record(301))
+  await expect(win.locator('.card-status')).toHaveText('301 lines · 301 parsed · 0 failed · 0 blank')
+  await expect(row(0)).toBeInViewport()
+
+  // To the end (a scroll, not a key, so nothing else moves it), and the reads there end before the next append.
+  await rows.locator('.structured-view').evaluate((el) => { el.scrollTop = el.scrollHeight })
+  await expect(row(300).locator('.text')).toHaveText('record 301')
+  await settled(win)
+  appendFileSync(file, record(302) + record(303))
+  await expect(row(302).locator('.text')).toHaveText('record 303')
+  await expect(row(302)).toBeInViewport()
+  await expect(win.locator('.card-status')).toHaveText('303 lines · 303 parsed · 0 failed · 0 blank')
+
+  await win.getByRole('tab', { name: 'Table', exact: true }).click()
+  await expect(win.getByRole('cell', { name: '"record 303"', exact: true })).toBeVisible() // the source text
+  await settled(win)
+  appendFileSync(file, record(304))
+  await expect(win.getByRole('cell', { name: '"record 304"', exact: true })).toBeVisible()
+  // Records past a full page turn it, as the end is followed.
+  await settled(win)
+  appendFileSync(file, Array.from({ length: 100 }, (_, n) => record(305 + n)).join(''))
+  await expect(win.getByRole('cell', { name: '"record 404"', exact: true })).toBeVisible()
+  await expect(win.getByRole('button', { name: 'Previous rows', exact: true })).toBeVisible()
+  await expect(win.locator('.banner')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('JSONL Table not at the end, drawn again as its file grows: the same page, the focused row and the selected one', async () => {
+  const record = (n: number) => JSON.stringify({ type: 'info', msg: `record ${n}` }) + '\n'
+  const file = fixture('live-tail-table.jsonl', Array.from({ length: 300 }, (_, n) => record(n + 1)).join(''))
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  await expect(win.locator('[data-lens="rows"]')).toBeVisible({ timeout: 30_000 })
+  await expect(win.locator('.card-status')).toHaveText('300 lines · 300 parsed · 0 failed · 0 blank')
+  await win.getByRole('tab', { name: 'Table', exact: true }).click()
+  const range = win.locator('.structured-pagination span', { hasText: 'Source lines' })
+  const row = (line: number) => win.locator('table.jsonl-table tbody tr').filter({ has: win.locator(`th:text-is("${line}")`) })
+  await expect(range).toHaveText(/^Source lines 1–100/)
+  await row(50).click()
+  await row(10).focus()
+  await settled(win)
+
+  // A record with a key of its own: the columns change, so the page is drawn again.
+  appendFileSync(file, JSON.stringify({ type: 'info', msg: 'record 301', extra: 1 }) + '\n')
+  await expect(win.locator('table.jsonl-table thead th:text-is("extra")')).toBeVisible()
+  await expect(win.locator('.card-status')).toHaveText('301 lines · 301 parsed · 0 failed · 0 blank')
+  await expect(range).toHaveText(/^Source lines 1–100/)
+  await expect(row(10)).toBeFocused()
+  await expect(row(50)).toHaveAttribute('aria-selected', 'true')
+  await expect(win.locator('.banner')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})

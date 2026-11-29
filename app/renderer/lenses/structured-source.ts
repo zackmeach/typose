@@ -10,6 +10,8 @@ export interface StructuredSource {
   /** A container's children; of a value parsed from a JSON string, with its `scope`. */
   children(container: number, start: number, record?: number, scope?: SourceSpan): Promise<StructuredChildren>
   subscribe?(listener: () => void): () => void
+  /** Z95: the file grew, or Retry asked again: a JSONL index goes on in the core, and is read until it's done. */
+  grew?(): void
   dispose(): void
 }
 export async function prepareStructured(core: CoreClient, opened: Opened, budget: LensBudget | null, signal: AbortSignal): Promise<StructuredSource> {
@@ -17,23 +19,33 @@ export async function prepareStructured(core: CoreClient, opened: Opened, budget
   if (!view) throw new Error('No active view')
   if (opened.format !== 'yaml') {
     const info = await core.call('structuredBuild', { view }, signal)
-    let stopped = false, timer: ReturnType<typeof setTimeout> | undefined
+    let stopped = false, timer: ReturnType<typeof setTimeout> | undefined, asking = false, again = false, built = info.done
     const listeners = new Set<() => void>()
+    // A locked source, or a build that stopped short (`partial`, with its reason), never goes on.
+    const over = (info: StructuredInfo) => info.status === 'locked' || info.status === 'partial' && !!info.reason
     const source: StructuredSource = { info, children: (container, start, record, scope) => core.call('structuredChildren', { ref: source.info.ref, container, start, count: 128, record, scope }, signal),
-      subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener) }, dispose() { stopped = true; clearTimeout(timer); listeners.clear() } }
+      subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener) },
+      // One asked while a read is out is asked again after it: that read may have been answered before the growth.
+      grew() { if (info.format !== 'jsonl' || over(source.info)) return; if (asking) again = true; else if (timer === undefined) void poll() },
+      dispose() { stopped = true; clearTimeout(timer); listeners.clear() } }
     const poll = async () => {
-      if (stopped || signal.aborted || source.info.done || source.info.status === 'locked' || source.info.status === 'partial' && source.info.reason) return
+      timer = undefined; again = false
+      if (stopped || signal.aborted) return
+      asking = true
       try {
         const updated = await core.call('structuredBuild', { view }, signal)
         if (stopped || signal.aborted) return
-        source.info = updated; for (const listener of listeners) listener()
+        source.info = updated; built ||= updated.done; for (const listener of listeners) listener()
       } catch (error) {
-        if (!stopped && !signal.aborted) { source.info = { ...source.info, status: 'locked', reason: String(error) }; for (const listener of listeners) listener() }
-      }
-      if (!stopped && !signal.aborted && !source.info.done && source.info.status !== 'locked' && !(source.info.status === 'partial' && source.info.reason)) timer = setTimeout(() => { void poll() }, 200)
+        if (stopped || signal.aborted) return
+        // Z95: once built, a read the budget refuses is a growth it can't follow: the counts stay, and Retry asks again.
+        source.info = built && error instanceof CoreCallError && error.code === 'Memory' ? { ...source.info, memory: true } : { ...source.info, status: 'locked', reason: String(error) }
+        for (const listener of listeners) listener()
+      } finally { asking = false }
+      if (!stopped && !signal.aborted && !over(source.info) && (again || !source.info.done && !source.info.memory)) timer = setTimeout(() => { void poll() }, 200)
     }
     signal.addEventListener('abort', () => source.dispose(), { once: true })
-    if (!info.done && info.status !== 'locked' && !(info.status === 'partial' && info.reason)) timer = setTimeout(() => { void poll() }, 200)
+    if (!info.done && !over(info)) timer = setTimeout(() => { void poll() }, 200)
     return source
   }
   const ref = { session: view.session, doc: opened.doc, gen: opened.gen, revision: 1 }

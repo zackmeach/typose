@@ -25,6 +25,7 @@ const reload = vi.fn()
 const close = vi.fn()
 const startIndex = vi.fn((_cancel: Cancel, _onProgress: (p: IndexProgress) => void) => {})
 const refresh = vi.fn(async (_gen: number, _cancel: Cancel): Promise<{ start: number; end: number } | null> => null)
+const structuredContinue = vi.fn((_gen: number, _retry: boolean) => false)
 const sourceFindStart = vi.fn((_gen: number, _query: string, _matchCase: boolean) => 1)
 const sourceFindClose = vi.fn((_gen: number, _id: number) => {})
 const doc = {
@@ -51,6 +52,7 @@ const doc = {
   close,
   startIndex,
   refresh,
+  structuredContinue,
   sourceFindStart,
   sourceFindClose
 } as unknown as Doc
@@ -1666,6 +1668,26 @@ describe('live tail: refresh (Z95)', () => {
     startIndex.mock.calls[2]![1]({ lines: 5, bytes: 9, size: 9, done: false, error: full, memory: true })
     expect(await call('refresh', { view })).toHaveProperty('result')
     expect(startIndex).toHaveBeenCalledTimes(3)
+  })
+
+  it("asks the addon to continue a structured index wherever the line index goes on, with the same retry, and not after a freeze", async () => {
+    const { view, progress } = await opened()
+    state.indexed = true
+    progress({ lines: 3, bytes: 3, size: 3, done: true }) // a run's end
+    expect(structuredContinue.mock.calls).toEqual([[1, false]])
+    expect(await call('refresh', { view })).toHaveProperty('result') // nothing grew
+    expect(structuredContinue.mock.calls.at(-1)).toEqual([1, false])
+    const held = heldRefresh()
+    const grown = dispatch({ id: 40, method: 'refresh', params: { view } })
+    held.grow(9)
+    expect(await grown).toMatchObject({ result: { size: 9 } })
+    expect(structuredContinue.mock.calls.at(-1)).toEqual([1, true]) // it grew: a refused continuation goes on too
+    expect(await call('refresh', { view, retry: true })).toHaveProperty('result')
+    expect(structuredContinue.mock.calls.at(-1)).toEqual([1, true]) // asked
+    expect(structuredContinue).toHaveBeenCalledTimes(4)
+    refresh.mockRejectedValueOnce(Object.assign(new Error('frozen: changed on disk (chunk 0)'), { code: 'Frozen' }))
+    expect(await call('refresh', { view })).toMatchObject({ error: { code: 'Frozen' } })
+    expect(structuredContinue).toHaveBeenCalledTimes(4)
   })
 
   it('close cancels the extend and the run that continues the index, and ends a refresh at once; an extend that ends after it starts nothing', async () => {

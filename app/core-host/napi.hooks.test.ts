@@ -9,7 +9,7 @@ import { tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, expect, it } from 'vitest'
 import type * as Core from 'typose-node'
-import type { Charges, DebugStats, Opened, ProgressEvent } from '../shared/protocol'
+import type { Charges, DebugStats, Opened, ProgressEvent, StructuredInfo } from '../shared/protocol'
 import { makeDispatcher } from './dispatch'
 
 interface Hooks {
@@ -439,6 +439,124 @@ it('Z95, through the core host: a refresh continues the index to the new lines a
   expect(await refreshing).toBe('Cancelled')
   await expect.poll(() => alive()).toEqual({ jobs: 0, tasks: 0, handles: 0 })
   core.reserveCache(0) // this dispatcher's share: its view and lease tables
+  expect(core.debugStats().ledger.used).toBe(base)
+})
+
+it("Z95, through the core host: a JSONL index follows its file and takes back a half-written last line; a continuation the budget refuses keeps its counts, unfrozen, until a refresh asks again", async () => {
+  const { used: base, limit } = core.debugStats().ledger
+  const dispatch = makeDispatcher({ coreVersion: core.coreVersion, limits: core.limits, reserveCache: core.reserveCache,
+    cancelFlag: () => new core.Cancel(), openDoc: (path) => core.Doc.open(path) }, 12, () => {})
+  let next = 1
+  const value = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+    const response = await dispatch({ id: next++, method, params })
+    if ('error' in response) throw Object.assign(new Error(response.error.message), response.error)
+    return response.result as T
+  }
+  const path = join(dir, 'follow.jsonl')
+  writeFileSync(path, '{"a":1}\n{"b":2}\n')
+  const opened = await value<Opened>('open', { path, count: 1, bytes: 0 })
+  const info = () => value<StructuredInfo>('structuredBuild', { view: opened.view })
+  const done = async () => {
+    let last: StructuredInfo | undefined
+    await expect.poll(async () => (last = await info()).done).toBe(true)
+    return last!
+  }
+  const grow = async (bytes: string, retry?: true) => {
+    appendFileSync(path, bytes)
+    return value('refresh', { view: opened.view, ...(retry ? { retry } : {}) })
+  }
+  expect(await done()).toMatchObject({ rows: 2, parsed: 2, failed: 0, columns: 2 })
+  expect(await grow('{"c":3}\n{"d":"half')).toEqual({ size: 34 })
+  expect(await done()).toMatchObject({ rows: 4, parsed: 3, failed: 1, columns: 3, problems: [{ kind: 'parse', line: 4 }] })
+  expect(await grow(' done"}\n')).toEqual({ size: 42 })
+  expect(await done()).toMatchObject({ rows: 4, parsed: 4, failed: 0, blank: 0, columns: 4, problems: [] })
+  await expect.poll(() => core.debugStats().jobs).toBe(0)
+  try {
+    core.setLimit(core.debugStats().ledger.used + (4 << 20)) // the extend and its line index, not the 16 MiB temporaries
+    expect(await grow('{"e":5}\n')).toEqual({ size: 50 })
+    await expect.poll(() => core.debugStats().jobs).toBe(0) // the continuation has ended, refused
+  } finally {
+    core.setLimit(limit)
+  }
+  expect(await info()).toMatchObject({ parsed: 4, done: false, memory: true })
+  expect(await value('refresh', { view: opened.view })).toEqual({ size: 50 }) // neither grown nor asked: no new run
+  expect(await info()).toMatchObject({ parsed: 4, done: false, memory: true })
+  expect(await grow('', true)).toEqual({ size: 50 })
+  const after = await done()
+  expect(after).toMatchObject({ rows: 5, parsed: 5, columns: 5 })
+  expect(after.memory).toBeUndefined()
+  expect(await value('close', { doc: opened.doc })).toBe(true)
+  await expect.poll(() => alive()).toEqual({ jobs: 0, tasks: 0, handles: 0 })
+  core.reserveCache(0) // this dispatcher's share: its view and lease tables
+  expect(core.debugStats().ledger.used).toBe(base)
+})
+
+/** A JSONL document built, with `bytes` appended and taken in by an extend. */
+const grownJsonl = async (name: string, bytes: string) => {
+  const path = join(dir, name)
+  writeFileSync(path, '{"a":1}\n')
+  const doc = core.Doc.open(path)
+  await structuredDone(doc)
+  await expect.poll(() => core.debugStats().jobs).toBe(0)
+  appendFileSync(path, bytes)
+  await doc.refresh(1, new core.Cancel())
+  return doc
+}
+const counts = ({ rows, parsed, failed, done, memory }: Core.StructuredInfo) => ({ rows, parsed, failed, done, memory })
+
+it('Z95: a JSONL continuation is done only once its last record, still without its newline, is counted', async () => {
+  const { used: base } = core.debugStats().ledger
+  // 64 MiB of a last record: its scan is the window a `done` read before it was counted would show in.
+  const doc = await grownJsonl('tail-done.jsonl', '{"b":2}\n{"big":"' + 'x'.repeat(64 << 20))
+  try {
+    expect(doc.structuredContinue(doc.generation, false)).toBe(true)
+    let first = await doc.structuredBuild(doc.generation, new core.Cancel())
+    while (!first.done) first = await doc.structuredBuild(doc.generation, new core.Cancel())
+    expect(counts(first)).toEqual({ rows: 3, parsed: 2, failed: 1, done: true, memory: undefined }) // the first done answer
+  } finally {
+    doc.close()
+  }
+  await expect.poll(() => alive()).toEqual({ jobs: 0, tasks: 0, handles: 0 })
+  expect(core.debugStats().ledger.used).toBe(base)
+})
+
+it("Z95: a JSONL continuation the budget refuses at its last record isn't done, and Retry goes on", async () => {
+  const { used: base, limit } = core.debugStats().ledger
+  const doc = await grownJsonl('tail-refused.jsonl', '{"c":3}\n{"many":[' + Array(1_000_000).fill('{}').join(','))
+  try {
+    try {
+      core.setLimit(core.debugStats().ledger.used + (17 << 20)) // its 16 MiB temporary and the record before, not the scan of a million objects
+      expect(doc.structuredContinue(doc.generation, false)).toBe(true)
+      await expect.poll(() => core.debugStats().jobs).toBe(0)
+    } finally {
+      core.setLimit(limit)
+    }
+    const info = () => doc.structuredBuild(doc.generation, new core.Cancel())
+    expect(counts(await info())).toEqual({ rows: 2, parsed: 2, failed: 0, done: false, memory: true })
+    expect(doc.structuredContinue(doc.generation, false)).toBe(false) // neither grown nor asked
+    expect(doc.structuredContinue(doc.generation, true)).toBe(true) // Retry
+    await expect.poll(async () => counts(await info())).toEqual({ rows: 3, parsed: 2, failed: 1, done: true, memory: undefined })
+  } finally {
+    doc.close()
+  }
+  await expect.poll(() => alive()).toEqual({ jobs: 0, tasks: 0, handles: 0 })
+  expect(core.debugStats().ledger.used).toBe(base)
+})
+
+it('Z95: one JSONL continuation goes at a time: a start while one goes starts nothing', async () => {
+  const { used: base } = core.debugStats().ledger
+  const doc = await grownJsonl('continue-once.jsonl', '{"b":2}\n{"big":"' + 'x'.repeat(64 << 20))
+  try {
+    expect(doc.structuredContinue(doc.generation, false)).toBe(true)
+    // Unguarded, each would start a run of its own, and each run, ending, would find the length not reached from
+    // another's rescan of the last record, and go again.
+    expect([doc.structuredContinue(doc.generation, false), doc.structuredContinue(doc.generation, true)]).toEqual([false, false])
+    expect(core.debugStats().jobs).toBe(1)
+    expect(counts(await structuredDone(doc))).toEqual({ rows: 3, parsed: 2, failed: 1, done: true, memory: undefined })
+  } finally {
+    doc.close()
+  }
+  await expect.poll(() => alive()).toEqual({ jobs: 0, tasks: 0, handles: 0 })
   expect(core.debugStats().ledger.used).toBe(base)
 })
 
