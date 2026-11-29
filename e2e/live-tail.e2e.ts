@@ -2,8 +2,8 @@
 // Reload. Nothing is read between an append and the refresh that finds it: until the after-check tolerates growth, a
 // page read then still freezes the document. So each append waits for the reads before it to end, and nothing scrolls.
 import { type Page, expect } from '@playwright/test'
-import { appendFileSync } from 'node:fs'
-import { debugStats, finish, fixture, launch, test, visibleRows, waitIndexed, waitOpen } from './app'
+import { appendFileSync, closeSync, openSync, writeSync } from 'node:fs'
+import { debugStats, finish, fixture, holdReply, launch, test, visibleRows, waitIndexed, waitOpen } from './app'
 
 /** What the card's status said at each change from here on, with " +bar" while the progress line showed. */
 async function watchStatus(win: Page): Promise<() => Promise<string[]>> {
@@ -104,6 +104,87 @@ test("a growth the memory budget can't hold says so, unfrozen, and Retry follows
   await expect(win.locator('.card-status')).toHaveText('2 lines · UTF-8')
   await expect(win.locator('.vl-scroller')).toBeFocused() // the button went with the banner
   await expect(win.locator('.raw-host')).toHaveAttribute('data-gen', '1')
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+const line = (n: number) => `line ${n}
+`
+const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => line(from + i)).join('')
+
+test('reads alone extend: with the poll held, scrolling finds the growth, and no banner ever shows', async () => {
+  const file = fixture('live-tail-reads.log', lines(1, 5000))
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  await waitOpen(win)
+  expect(await waitIndexed(win)).toBe(5000)
+  await settled(win)
+  // The poll's first refresh answer is held, so it is busy and asks no more: only a read can find the growth.
+  await holdReply(win, 'refresh', 'releasePoll', true)
+  await expect.poll(() => win.evaluate(() => typeof (window as unknown as Record<string, unknown>).releasePoll), { timeout: 10_000 }).toBe('function')
+  await win.evaluate(() => {
+    const seen: string[] = []
+    Object.assign(window, { bannersSeen: seen })
+    new MutationObserver(() => { for (const b of document.querySelectorAll('.banner')) seen.push(b.textContent ?? '') })
+      .observe(document.body, { childList: true, characterData: true, subtree: true })
+  })
+  appendFileSync(file, lines(5001, 5200))
+  for (const f of [0.5, 0, 0.25, 0.75, 0.1, 0.9]) {
+    await win.locator('.vl-scroller').evaluate((el, f) => { el.scrollTop = f * el.scrollHeight }, f)
+    await expect.poll(async () => (await visibleRows(win)).length).toBeGreaterThan(0)
+    await settled(win)
+  }
+  // The growth is found by a read; scrolling to the end shows it.
+  await expect.poll(async () => {
+    await win.locator('.vl-scroller').evaluate((el) => { el.scrollTop = el.scrollHeight })
+    return (await visibleRows(win)).at(-1)
+  }).toEqual({ line: 5200, text: 'line 5200' })
+  await expect(win.locator('.card-status')).toHaveText('5,200 lines · UTF-8')
+  expect(await win.evaluate(() => (window as unknown as { bannersSeen: string[] }).bannersSeen)).toEqual([])
+  await expect(win.locator('.raw-host')).toHaveAttribute('data-gen', '1')
+  await win.evaluate(() => (window as unknown as { releasePoll: () => void }).releasePoll())
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('a tab that grew while another was shown, shown again: the new lines and count, no banner', async () => {
+  const a = fixture('live-tail-inactive-a.log', 'one\ntwo\n')
+  const b = fixture('live-tail-inactive-b.txt', 'B\n')
+  const l = await launch({ hooks: true, file: a })
+  const { win } = l
+  await waitOpen(win)
+  expect(await waitIndexed(win)).toBe(2)
+  await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), b)
+  await expect(win.locator('.card-name')).toHaveText('live-tail-inactive-b.txt')
+  await waitOpen(win)
+  appendFileSync(a, 'three\nfour\n')
+  await win.getByRole('tab', { name: 'live-tail-inactive-a.log', exact: true }).click()
+  await expect(win.locator('.card-name')).toHaveText('live-tail-inactive-a.log')
+  await waitOpen(win)
+  await expect.poll(async () => (await visibleRows(win)).map((r) => r.text)).toEqual(['one', 'two', 'three', 'four'])
+  await expect(win.locator('.card-status')).toHaveText('4 lines · UTF-8')
+  await expect(win.locator('.banner')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('an old end rewritten along with an append is a change on disk: the banner over the first-read rows, and Reload shows the new file', async () => {
+  const file = fixture('live-tail-rewrite.log', 'alpha\nbravo\n')
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  await waitOpen(win)
+  expect(await waitIndexed(win)).toBe(2)
+  await settled(win)
+  const fd = openSync(file, 'r+') // `bravo` (bytes 6 to 11) becomes `BRAVO`, in place
+  writeSync(fd, 'BRAVO', 6)
+  closeSync(fd)
+  appendFileSync(file, 'charlie\n')
+  await expect(win.locator('.banner')).toHaveText('Changed on disk · Reload (Ctrl+R)')
+  expect((await visibleRows(win)).map((r) => r.text)).toEqual(['alpha', 'bravo'])
+  await win.locator('.banner').getByRole('button', { name: 'Reload (Ctrl+R)' }).click()
+  await expect.poll(async () => (await visibleRows(win)).map((r) => r.text)).toEqual(['alpha', 'BRAVO', 'charlie'])
+  await expect(win.locator('.raw-host')).toHaveAttribute('data-gen', '2')
+  await expect(win.locator('.banner')).toHaveCount(0)
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })

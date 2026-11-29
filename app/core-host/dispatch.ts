@@ -764,6 +764,10 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
           emit({ event: 'progress', session, doc: id, gen, lines: doc.lines, bytes: 0, size: doc.size, done: doc.indexed,
             error: e instanceof Error ? e.message : String(e) })
         }
+        // A refusal nobody waits on has no answer to carry it to the page: tell it, as a continuation's refusal does. A
+        // waiting request's own `Memory` answer tells it.
+        if (codeOf(e) === 'Memory' && !ext.waiters && docs.get(id) === doc && doc.generation === gen)
+          emit({ event: 'progress', session, doc: id, gen, lines: doc.lines, bytes: 0, size: doc.size, done: doc.indexed, memory: true })
         throw e
       } finally {
         if (extending.get(id) === ext && !ext.next) extending.delete(id)
