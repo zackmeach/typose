@@ -11,6 +11,7 @@
 #     copies the installer for an auto-updater Typose doesn't have (installer.nsh's customInstall deletes it);
 #   - the open command the registration names launches Typose, which opens the .jsonl it names;
 #   - installing again over the install (the upgrade path: the old uninstaller runs first) leaves the same registration;
+#   - an uninstall removes the install directory even when Typose.exe is held open through the uninstaller's first delete;
 #   - an uninstall removes the registration, and leaves each type's key exactly as it was before the install.
 # Every check prints ok or FAIL, and any FAIL exits 1. Keep this file ASCII: Windows PowerShell 5.1 reads it as ANSI.
 param([string]$Installer = (Resolve-Path "$PSScriptRoot/../../app/dist/Typose-*-setup.exe").Path)
@@ -142,6 +143,24 @@ Check-Registration 'after the reinstall'
 
 # Uninstall
 $exe, $arguments = Split-Command $entry.QuietUninstallString ''
+# Something can still hold Typose.exe when the uninstaller deletes it: an app process still exiting, or a scanner (issue
+# 115). So the check holds it open without FILE_SHARE_DELETE, which fails its delete, until the uninstaller's removal has
+# deleted everything else and a second more, then lets go. The directory must still go: installer.nsh deletes it again.
+Add-Type -Namespace Win32 -Name Hold -UsingNamespace System.IO, System.Threading -MemberDefinition @'
+public static void UntilAlone(string path, int ms) {
+  var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+  var thread = new Thread(() => {
+    try {
+      var until = DateTime.UtcNow.AddMilliseconds(ms);
+      while (DateTime.UtcNow < until && Directory.GetFileSystemEntries(Path.GetDirectoryName(path)).Length > 1) Thread.Sleep(100);
+      Thread.Sleep(1000);
+    } catch { } finally { file.Dispose(); }
+  });
+  thread.IsBackground = true;
+  thread.Start();
+}
+'@
+[Win32.Hold]::UntilAlone("$dir\Typose.exe", 60000)
 Start-Process $exe -ArgumentList $arguments -Wait
 # The uninstaller re-runs itself from a temporary copy, so the wait above can end first: its last step deletes the entry.
 $until = (Get-Date).AddSeconds(120)
@@ -153,14 +172,8 @@ Check (-not (Test-Path -LiteralPath "$classes\$progId")) "after the uninstall HK
 $changed = @($types | Where-Object { (TypeKey $_) -ne $key[$_] -or (UserChoice $_) -ne $choice[$_] } |
   ForEach-Object { ".$_ was '$($key[$_])' (user choice '$($choice[$_])'), is '$(TypeKey $_)' (user choice '$(UserChoice $_)')" })
 Check ($changed.Count -eq 0) "after the uninstall each type's HKCU\Software\Classes key and user choice are exactly as before the install$(if ($changed) { ': ' + ($changed -join '; ') })"
-# Twice on hosted Windows the directory still held Typose.exe at this point, seconds after the app was closed (issue 115).
-# Give it 30 s, and if it stays, name the Typose processes still alive: a file an exiting process holds is removed late
-# or not at all.
-$until = (Get-Date).AddSeconds(30)
-while ((Test-Path -LiteralPath $dir) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 500 }
 $leftover = if (Test-Path -LiteralPath $dir) { @(Get-ChildItem -LiteralPath $dir -Recurse -Name | Select-Object -First 10) -join ', ' }
-$alive = if ($leftover) { @(Get-Process -Name Typose -ErrorAction SilentlyContinue | ForEach-Object { "pid $($_.Id)" }) -join ', ' }
-Check (-not (Test-Path -LiteralPath $dir)) "after the uninstall the install directory is gone$(if ($leftover) { " (left after 30 s: $leftover; Typose processes alive: $(if ($alive) { $alive } else { 'none' }))" })"
+Check (-not (Test-Path -LiteralPath $dir)) "after the uninstall the install directory is gone$(if ($leftover) { " (left: $leftover)" })"
 $cached = if (Test-Path -LiteralPath $updater) { @(Get-ChildItem -LiteralPath $updater -Recurse -Name) -join ', ' }
 Check (-not (Test-Path -LiteralPath $updater)) "after the uninstall there's no $updater, nor the installer.exe in it$(if ($cached) { " (left: $cached)" })"
 
