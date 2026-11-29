@@ -3,7 +3,7 @@
 // page read then still freezes the document. So each append waits for the reads before it to end, and nothing scrolls.
 import { type Page, expect } from '@playwright/test'
 import { appendFileSync, closeSync, openSync, writeSync } from 'node:fs'
-import { debugStats, finish, fixture, holdReply, launch, test, visibleRows, waitIndexed, waitOpen } from './app'
+import { type TestHooks, debugStats, finish, fixture, holdReply, launch, test, visibleRows, waitIndexed, waitOpen } from './app'
 
 /** What the card's status said at each change from here on, with " +bar" while the progress line showed. */
 async function watchStatus(win: Page): Promise<() => Promise<string[]>> {
@@ -372,6 +372,54 @@ test('Transcript follows a growing Claude Code session: scrolled up it stays put
   await win.getByRole('tab', { name: 'Transcript', exact: true }).click()
   await expect(transcript.locator('.transcript-turn')).toHaveCount(3)
   await expect(transcript.getByText('A third record', { exact: true })).toBeVisible()
+  await expect(win.locator('.banner')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('Transcript shown over a session that grew in Rows: a first page a re-finish made Stale is asked again, and follows', async () => {
+  const record = (n: number) => {
+    const role = n % 2 ? 'assistant' : 'user'
+    return JSON.stringify({ type: role, uuid: `m${n}`, parentUuid: n ? `m${n - 1}` : null, message: { role, content: `Turn ${n}` } }) + '\n'
+  }
+  const records = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => record(from + i)).join('')
+  const file = fixture('live-tail-transcript-stale.jsonl', records(0, 2_000))
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  const transcript = win.locator('[data-lens="transcript"]'), range = transcript.locator('.structured-pagination span')
+  await expect(range).toHaveText('1–20 of 2000', { timeout: 30_000 })
+  await win.getByRole('tab', { name: 'Rows', exact: true }).click()
+  await expect(win.locator('[data-lens="rows"]')).toBeVisible()
+  await settled(win)
+  appendFileSync(file, records(2_000, 2_004))
+  await expect(win.locator('.card-status')).toHaveText('2,004 lines · 2,004 parsed · 0 failed · 0 blank')
+  await settled(win)
+  // Picking Transcript asks for a re-finish, whose reply is held. The first page is asked once the core has the new
+  // order, so it's answered `Stale` before the finish's reply lands.
+  await holdReply(win, 'structuredTranscriptFinish', 'releaseFinish', true)
+  await win.evaluate(() => {
+    const w = window as unknown as Record<string, unknown> & { typoseTest: TestHooks }
+    const core = w.typoseTest.core, call = core.call.bind(core)
+    let first = true
+    core.call = async (method, params) => {
+      if (method !== 'structuredTranscript' || !first) return call(method, params)
+      first = false
+      while (typeof w.releaseFinish !== 'function') await new Promise((done) => setTimeout(done, 10))
+      return call(method, params).catch((error: { code?: string }) => {
+        w.firstPage = error.code
+        throw error
+      })
+    }
+  })
+  await win.getByRole('tab', { name: 'Transcript', exact: true }).click()
+  await expect.poll(() => win.evaluate(() => (window as unknown as { firstPage?: string }).firstPage)).toBe('Stale')
+  await win.evaluate(() => (window as unknown as { releaseFinish: () => void }).releaseFinish())
+  await expect(range).toHaveText('1–20 of 2004')
+  await expect(transcript.locator('.transcript-turn')).toHaveCount(20)
+  // And it follows the file from there.
+  await settled(win)
+  appendFileSync(file, record(2_004))
+  await expect(range).toHaveText('1–20 of 2005')
   await expect(win.locator('.banner')).toHaveCount(0)
   expect(l.pageErrors).toEqual([])
   await finish(l)

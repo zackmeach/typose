@@ -716,6 +716,37 @@ mod tests {
             0
         );
     }
+    /// Live tail (Z95): at the graph's entry limit, following ends as a build of the whole file does, both ways. Each
+    /// counts the records observed: a last record read again counts once, and the copies `finish` left out still
+    /// count. So `MAX_ENTRIES` records whose last had no newline are still a Transcript once it comes, and 501 more
+    /// with 1,000 copies are not, though without the copies they would fit.
+    #[test]
+    fn a_transcript_followed_at_its_entry_limit_ends_as_the_whole_files_build() {
+        use crate::transcript::MAX_ENTRIES;
+        // Too many entries to print: whether it's ready and why not, and its sizes.
+        let sizes = |index: Index| {
+            let g = index.transcript.lock().unwrap();
+            format!("{} {:?} {} {} {}", g.ready, g.reason, g.entries.len(), g.items.len(), g.main.len())
+        };
+        let claude = |i: usize| {
+            format!(
+                "{{\"type\":\"user\",\"uuid\":\"u{i}\",\"parentUuid\":{},\"message\":{{\"role\":\"user\",\"content\":\"q\"}}}}\n",
+                if i == 0 { "null".into() } else { format!("\"u{}\"", i - 1) }
+            )
+        };
+        let head: String = (0..3).map(claude).collect();
+        let at = format!("{head}{}", "0\n".repeat(MAX_ENTRIES - 3));
+        let whole = sizes(grown("jsonl-limit-whole", at.as_bytes(), &[at.len()]));
+        assert!(whole.starts_with(&format!("true None {MAX_ENTRIES} ")), "{whole}");
+        assert_eq!(sizes(followed("jsonl-limit-newline", at.as_bytes(), &[at.len() - 1], false)), whole);
+        let copies = format!("{head}{}{}", claude(2).repeat(1_000), "0\n".repeat(MAX_ENTRIES + 501 - 1_003));
+        let whole = sizes(grown("jsonl-limit-copies-whole", copies.as_bytes(), &[copies.len()]));
+        assert!(whole.starts_with("false Some(\"Transcript graph exceeds its memory or record limit"), "{whole}");
+        // Built 1,000 records short, its copies dropped, then gone on with them, finished again between.
+        let cuts = [copies.len() - 2_000, copies.len() - 1_600];
+        let index = followed("jsonl-limit-copies", copies.as_bytes(), &cuts, true);
+        assert_eq!(sizes(index), whole);
+    }
     /// Live tail (Z95): a continuation's `bytes` reaches the length, where `describe` reads `done`, only once its last
     /// record, without a newline, is counted. After its last block that record isn't yet.
     #[test]

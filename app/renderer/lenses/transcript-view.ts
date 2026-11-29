@@ -90,6 +90,8 @@ export class TranscriptView {
   /** The shown page's order and failed count, and whether it reaches the end (Z95). */
   private drawn?: { revision: number; failed: number }
   private last = false
+  /** Z95: the first page was asked under an order a re-finish replaced, so nothing shows: the next update asks again. */
+  private again = false
   constructor(
     private readonly host: HTMLElement,
     private readonly core: CoreClient,
@@ -137,6 +139,7 @@ export class TranscriptView {
     } catch (error) {
       // Z95: asked under an order a re-finish replaced; the new order's info draws the page again (`update`).
       if (!abort.signal.aborted && !stale(error)) throw error
+      if (!abort.signal.aborted && !this.shown) this.again = true
     } finally {
       // The page this one replaced is released, or this one, if a newer page replaced it first.
       if (this.building === pane) this.building = undefined
@@ -155,7 +158,15 @@ export class TranscriptView {
   async update(): Promise<void> {
     const pane = this.building ?? this.shown,
       transcript = this.source.info.transcript
-    if (!pane || !transcript?.ready) return // a first page not yet asked asks under the new order
+    if (!transcript?.ready) return
+    // A first page not yet asked asks under the new order; one that ended `Stale` is asked again now.
+    if (!pane) {
+      if (this.again) {
+        this.again = false
+        await this.show(this.start)
+      }
+      return
+    }
     // A page under way to this order is the one to show: drawing it again on every source update could never end.
     if (pane === this.building ? transcript.revision === pane.revision : !redraws(this.drawn, this.source.info)) return
     await this.show(this.start, undefined, this.shown ? this.place() : undefined)

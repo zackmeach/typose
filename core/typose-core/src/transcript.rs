@@ -132,6 +132,9 @@ pub struct Graph {
     retracted: Option<usize>,
     /// What would turn the graph off for that last record, kept until the record is read again or the graph finishes.
     tail_off: Option<&'static str>,
+    /// The records observed now, which `MAX_ENTRIES` bounds: each entry `commit` added, less each `take_back` took
+    /// back. The copies `finish` drops still count, so a continuation counts what a build of the whole file counts.
+    records: usize,
     charge: Reservation,
 }
 /// A record's entry, made before the record is counted (`Graph::prepare`), and added once it is (`Graph::commit`).
@@ -165,6 +168,7 @@ impl Graph {
             shown: 0,
             retracted: None,
             tail_off: None,
+            records: 0,
             charge: Reservation::none(),
         }
     }
@@ -204,6 +208,7 @@ impl Graph {
                 self.charge.absorb(charge);
                 self.entries.push(entry); // its slot, `prepare` made room for
                 self.stale = true;
+                self.records += 1;
             }
             Some(Observed::Off(reason)) if tail => (self.tail_off, self.stale) = (Some(reason), true),
             Some(Observed::Off(reason)) => self.disable(reason),
@@ -232,6 +237,7 @@ impl Graph {
             self.charge.shrink(bytes);
         }
         self.stale = true;
+        self.records -= 1;
     }
     /// A record's entry, with what it holds reserved: `None` for a record that adds none.
     pub fn prepare(
@@ -355,7 +361,11 @@ impl Graph {
         if let Some(over) = refused {
             return Ok(Some(Observed::Refused(over)));
         }
-        if self.entries.len() >= MAX_ENTRIES {
+        // Counted as a build of the whole file counts it: a last record read again (`line`) is taken back before it's
+        // added (`take_back`), so it counts once.
+        let again = self.entries.last().is_some_and(|entry| entry.line == line)
+            && self.retracted != Some(self.entries.len() - 1);
+        if self.records - usize::from(again) >= MAX_ENTRIES {
             return Ok(Some(Observed::Off(LIMIT)));
         }
         // The entry's heap is reserved beside what its turns were, and the room for its slot, before `held` goes.
@@ -419,7 +429,8 @@ impl Graph {
         if self.off || !self.stale {
             return Ok(false);
         }
-        let mut next = Graph { revision: self.revision, tail_off: self.tail_off, ..Graph::new() };
+        let mut next =
+            Graph { revision: self.revision, tail_off: self.tail_off, records: self.records, ..Graph::new() };
         let count = self.entries.len() - usize::from(self.retracted.is_some());
         next.charge.grow((count * size_of::<Entry>()) as u64).map_err(DocError::Memory)?;
         next.entries.reserve_exact(count);
