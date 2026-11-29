@@ -1,5 +1,6 @@
 // Mermaid (spec §4.6, §14 D7): lazy-loaded on the first diagram, at securityLevel 'sandbox' — the diagram is drawn
 // inside an iframe whose data: document can run no script. maxTextSize and maxEdges stay at Mermaid's defaults.
+import { iconElement } from '../icons'
 type Mermaid = (typeof import('mermaid'))['default']
 let loading: Promise<Mermaid> | undefined
 let nextId = 0
@@ -13,7 +14,8 @@ function showSource(el: HTMLElement, source: string, problem?: string): void {
   const marker = document.createElement('span')
   marker.className = 'problem'
   marker.title = problem
-  marker.textContent = '⚠'
+  marker.setAttribute('role', 'img'); marker.setAttribute('aria-label', 'Problem')
+  marker.append(iconElement('warning'))
   el.replaceChildren(marker, pre)
 }
 
