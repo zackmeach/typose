@@ -563,7 +563,7 @@ export class RenderedLens {
       // Enhancements keep native source-map ancestors intact. Every asynchronous result belongs to this lens.
       requestAnimationFrame(() => {
         this.extras = this.extras.then(async () => {
-          if (!this.stopped) await markdownExtras(el, () => !this.stopped, bytes => this.options.budget?.growRendered(this.opened.gen, bytes) ?? Promise.resolve(false))
+          if (!this.stopped) await markdownExtras(el, () => !this.stopped, bytes => this.stopped ? Promise.resolve(false) : this.options.budget?.growRendered(this.opened.gen, bytes) ?? Promise.resolve(false))
         }).catch(error => { console.error('Markdown enhancement failed', error) })
       })
       for (const image of el.querySelectorAll<HTMLElement>('.tp-img')) this.images.add(image)

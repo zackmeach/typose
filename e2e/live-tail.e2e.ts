@@ -681,3 +681,31 @@ test('Rendered charges a diagram once however often Refresh builds it again: aft
   expect(refreshed, 'a fresh open of the same file').toBe(await charged(fresh.win))
   await finish(fresh)
 })
+
+test('Rendered Refresh while code fences are still highlighting: the late give-backs of the replaced lens change nothing, and the share is a fresh open of the final file', async () => {
+  const js = (n: number) => Array.from({ length: 150 }, (_, i) => `const v${n}_${i} = call(${i}, "s${i}", [${i}, ${i + 1}]) // c\n`).join('')
+  const file = fixture('live-tail-rendered-inflight.md', '# Doc\n\n' + Array.from({ length: 60 }, (_, n) => '```js\n' + js(n) + '```\n\n').join(''))
+  const lit = (win: Page) => win.locator('code[data-highlighted="1"]').count()
+  const share = (win: Page) => win.evaluate(() => (window as unknown as { typoseTest: TestHooks }).typoseTest.client.rendered!().reserved)
+  const allLit = async (win: Page) => {
+    await expect.poll(() => lit(win), { timeout: 120_000 }).toBe(60)
+    await settled(win)
+    return share(win)
+  }
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  await expect(win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 60_000 })
+  await expect.poll(() => lit(win)).toBeGreaterThan(0) // jobs have started, charged and are giving back as they finish
+  appendFileSync(file, '\nline\n')
+  await expect(grew(win)).toBeVisible()
+  expect(await lit(win), 'some blocks are still waiting when Refresh is pressed').toBeLessThan(60)
+  await win.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(win.locator('.md-scroller')).toContainText('line')
+  const refreshed = await allLit(win)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+  const fresh = await launch({ hooks: true, file })
+  await expect(fresh.win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 60_000 })
+  expect(refreshed, 'a fresh open of the same file').toBe(await allLit(fresh.win))
+  await finish(fresh)
+})
