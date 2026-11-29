@@ -291,17 +291,17 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
   type Extend = { gen: number; cancel: Cancel; retry: boolean; waiters: number; settled: Promise<void>; next?: Extend }
   const extending = new Map<number, Extend>()
   /** Page reads in flight, by request id (plan C5). `cancelledAt` is the test-hooks build's. `onStop` runs when the read
-   *  is stopped: a refresh's rejects at once (Z95). */
+   *  is stopped, with the freeze that stopped it when there is one: a refresh's rejects at once (Z95). */
   type ReadEntry = {
-    doc?: number; cancel: Cancel; retainOnLeave: boolean; cancelled: boolean; cancelledAt?: number; onStop?: () => void
+    doc?: number; cancel: Cancel; retainOnLeave: boolean; cancelled: boolean; cancelledAt?: number; onStop?: (reason?: unknown) => void
     candidate?: true; saved?: SavedRoute; folder?: NativeFolderRoot; surface?: number; csv?: true; csvConfig?: true
     findView?: number; findId?: number; findKind?: 'source' | 'csv'; findOp?: 'scan' | 'seek'; csvSort?: true
   }
   const reads = new Map<number, ReadEntry>()
   /** Marks a read cancelled, then cancels its native flag and runs its `onStop`. */
-  const stop = (entry?: ReadEntry): void => { if (entry) { entry.cancelled = true; entry.cancel.cancel(); entry.onStop?.() } }
-  const stopReads = (match: (entry: ReadEntry, req: number) => boolean | undefined): void => {
-    for (const [req, entry] of reads) if (match(entry, req)) stop(entry)
+  const stop = (entry?: ReadEntry, reason?: unknown): void => { if (entry) { entry.cancelled = true; entry.cancel.cancel(); entry.onStop?.(reason) } }
+  const stopReads = (match: (entry: ReadEntry, req: number) => boolean | undefined, reason?: unknown): void => {
+    for (const [req, entry] of reads) if (match(entry, req)) stop(entry, reason)
   }
   const saved = new Map<string, SavedRoute>()
   let savedPeak = 0
@@ -432,7 +432,8 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
     if (!transferred) account()
   }
   /** Leaving a view retains Reload's first page for its new metadata/index. */
-  const cancelReads = (doc: number, leaving = false) => stopReads((read) => read.doc === doc && (!leaving || !read.retainOnLeave))
+  /** `freeze`: the Frozen answer of the read that froze the document, which the waiting refreshes and verifications give. */
+  const cancelReads = (doc: number, leaving = false, freeze?: unknown) => stopReads((read) => read.doc === doc && (!leaving || !read.retainOnLeave), freeze)
   const reclaimInactive = (): void => {
     for (const [id, doc] of docs) if (!viewed(id, doc.generation) && ![...pendingViews.values()].some((pending) => pending.doc === id)) {
       doc.setCacheActive(doc.generation, false)
@@ -662,7 +663,7 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
       if (codeOf(e) === 'Frozen' && docs.get(doc) === source && source.generation === gen) {
         closeDocumentFind(doc)
         closeDocumentCsvInteractions(doc)
-        cancelReads(doc)
+        cancelReads(doc, false, e)
       }
       if (__TEST_HOOKS__ && codeOf(e) === 'Cancelled' && entry.cancelledAt !== undefined) {
         cancels.cancelled++
@@ -704,7 +705,7 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
         if (e.error !== undefined && !refusal && jobs.get(id) === cancel && docs.get(id) === doc && doc.generation === gen) {
           closeDocumentFind(id)
           closeDocumentCsvInteractions(id)
-          cancelReads(id)
+          cancelReads(id, false, new Refusal('Frozen', e.error))
         }
         // An error says 0 bytes, as it always has; a refusal says how far the index got.
         const bytes = e.error === undefined || refusal ? e.bytes : 0
@@ -761,7 +762,7 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
           if (!ext.waiters) {
             closeDocumentFind(id)
             closeDocumentCsvInteractions(id)
-            cancelReads(id)
+            cancelReads(id, false, e)
           }
           // An error says 0 bytes, as an index run's does.
           emit({ event: 'progress', session, doc: id, gen, lines: doc.lines, bytes: 0, size: doc.size, done: doc.indexed,
@@ -953,7 +954,7 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
           ext.waiters++ // a freeze's cleanup is then this read's (`extend`)
           try {
             await new Promise((ok, fail) => {
-              reads.get(req)!.onStop = () => fail(new Refusal('Cancelled', 'the verification was cancelled'))
+              reads.get(req)!.onStop = (freeze) => fail(freeze ?? new Refusal('Cancelled', 'the verification was cancelled'))
               ext.settled.then(ok, fail)
             })
           } catch (e) {
@@ -1432,7 +1433,7 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
         giveBack(pending) // the source lens remains mounted when navigation fails
         if (codeOf(e) === 'Frozen') {
           if (doc) throw new Refusal('Refused', 'local target changed while opening')
-          cancelReads(id) // only the source can be Frozen before its openLocal call returns
+          cancelReads(id, false, e) // only the source can be Frozen before its openLocal call returns
         }
         throw e
       }
@@ -1602,7 +1603,7 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
           return { kind: 'local', target, path: doc.localPath(gen, target) }
         }
         catch (e) {
-          if (codeOf(e) === 'Frozen') cancelReads(id)
+          if (codeOf(e) === 'Frozen') cancelReads(id, false, e)
           throw e
         }
       }
@@ -1659,7 +1660,7 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
         ext.waiters++ // a freeze's cleanup is then this read's (`extend`)
         try {
           await new Promise((ok, fail) => {
-            reads.get(req)!.onStop = () => fail(new Refusal('Cancelled', 'the refresh was cancelled'))
+            reads.get(req)!.onStop = (freeze) => fail(freeze ?? new Refusal('Cancelled', 'the refresh was cancelled'))
             ext.settled.then(ok, fail)
           })
         } finally {

@@ -167,6 +167,7 @@ test('print over an append whose extend the budget refuses still sends what was 
   await expect(l.win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 60_000 })
   await waitIndexed(l.win)
   await holdAsks(l.win)
+  await expect.poll(() => asked(l.win)).toBeGreaterThan(0) // the follow timer's ask is parked: only print's counts below
   const card = l.win.getByRole('region', { name: 'Reader card 1' })
   await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('command', 'print'))
   const sheet = card.getByRole('dialog', { name: /^Print / })

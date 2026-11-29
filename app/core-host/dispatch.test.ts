@@ -1990,6 +1990,31 @@ describe('live tail: refresh (Z95)', () => {
     await settled()
   })
 
+  it('a refresh or a verify waiting on an extend answers the Frozen of the read that froze the document, not Cancelled; a cancel still answers Cancelled', async () => {
+    const { view } = await opened()
+    const why = 'frozen: changed on disk (chunk 0)'
+    const frozen = () => Object.assign(new Error(why), { code: 'Frozen' })
+    for (const method of ['refresh', 'sourceVerify'] as const) {
+      const params = method === 'refresh' ? { view } : { view, start: 0, end: 3 }
+      state.grown = method === 'sourceVerify'
+      const held = heldRefresh()
+      const waiting = dispatch({ id: 40, method, params })
+      await settled()
+      page.mockRejectedValueOnce(frozen())
+      expect(await rawPage(41)).toMatchObject({ error: { code: 'Frozen', message: why } })
+      expect(await waiting, method).toMatchObject({ id: 40, error: { code: 'Frozen', message: why } })
+      held.grow(3)
+      await settled()
+      const next = heldRefresh()
+      const cancelled = dispatch({ id: 42, method, params })
+      await settled()
+      expect(await call('cancel', { id: 42 })).toMatchObject({ result: true })
+      expect(await cancelled, method).toMatchObject({ id: 42, error: { code: 'Cancelled' } })
+      next.grow(3)
+      await settled()
+    }
+  })
+
   it('a read that ends frozen, or after its document closed, starts no extend', async () => {
     await opened()
     state.grown = true
