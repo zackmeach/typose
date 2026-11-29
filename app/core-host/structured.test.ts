@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { Cancel, Doc, coreVersion, limits, reserveCache, setBudget } from 'typose-node'
-import type { Opened, StructuredChildren, StructuredColumns, StructuredInfo, StructuredRows, SurfaceRef } from '../shared/protocol'
+import type { CsvInfo, Opened, StructuredChildren, StructuredColumns, StructuredInfo, StructuredRows, SurfaceRef } from '../shared/protocol'
 import { makeDispatcher } from './dispatch'
 
 const cleanup: Array<() => Promise<void>> = []
@@ -36,7 +36,7 @@ async function client() {
     docs.push(opened.doc)
     return { opened, path }
   }
-  return { open, value, call }
+  return { open, value, call, surface }
 }
 
 describe.skipIf(process.platform !== 'win32')('verified structured native bridge', () => {
@@ -123,6 +123,32 @@ describe.skipIf(process.platform !== 'win32')('verified structured native bridge
     expect(await c.value('sourceLineRange', { view: opened.view, startLine: 2, count: 1 })).toEqual({ start, end: start + 5 })
     await c.open('replacement.txt', 'next')
     expect(await c.call('structuredRows', { ref: info.ref, start: 0, count: 1 })).toMatchObject({ error: { code: 'Stale' } })
+  })
+
+  it('Z95: a fresh build, structured or CSV, is a new revision over the grown document; without it the one held answers; the old one is stale', async () => {
+    const c = await client()
+    const json = await c.open('grow.json', '{"a":1}')
+    const first = await c.value<StructuredInfo>('structuredBuild', { view: json.opened.view })
+    appendFileSync(json.path, '\n\n')
+    expect(await c.value('refresh', { view: json.opened.view })).toEqual({ size: 9 })
+    expect((await c.value<StructuredInfo>('structuredBuild', { view: json.opened.view })).ref).toEqual(first.ref)
+    expect(await c.call('structuredBuild', { view: json.opened.view, fresh: 'yes' })).toMatchObject({ error: { code: 'InvalidParams', field: 'fresh' } })
+    const fresh = await c.value<StructuredInfo>('structuredBuild', { view: json.opened.view, fresh: true })
+    expect(fresh.ref.revision).toBeGreaterThan(first.ref.revision)
+    expect(fresh.root).toBeDefined()
+    expect(await c.call('structuredChildren', { ref: first.ref, container: 0, start: 0, count: 1 })).toMatchObject({ error: { code: 'Stale' } })
+    expect(await c.call('structuredChildren', { ref: fresh.ref, container: 0, start: 0, count: 1 })).toHaveProperty('result')
+
+    const csv = await c.open('grow.csv', 'a,b\n1,2\n')
+    const options = { delimiter: ',', header: true }
+    const held = await c.value<CsvInfo>('csvConfigure', { surface: c.surface, doc: csv.opened.doc, gen: csv.opened.gen, options })
+    appendFileSync(csv.path, '3,4\n5,6\n')
+    expect(await c.value('refresh', { view: csv.opened.view })).toEqual({ size: 16 })
+    expect((await c.value<CsvInfo>('csvConfigure', { surface: c.surface, doc: csv.opened.doc, gen: csv.opened.gen, options })).ref.revision).toBe(held.ref.revision)
+    expect(await c.call('csvConfigure', { surface: c.surface, doc: csv.opened.doc, gen: csv.opened.gen, options, fresh: 1 })).toMatchObject({ error: { code: 'InvalidParams', field: 'fresh' } })
+    const again = await c.value<CsvInfo>('csvConfigure', { surface: c.surface, doc: csv.opened.doc, gen: csv.opened.gen, options, fresh: true })
+    expect(again.ref.revision).toBeGreaterThan(held.ref.revision)
+    await expect.poll(async () => (await c.value<CsvInfo>('csvConfigure', { surface: c.surface, doc: csv.opened.doc, gen: csv.opened.gen, options })).sourceRecords).toBe(4)
   })
 
   it('keeps UTF-16 JSONL available as Raw without advertising a structured preview', async () => {

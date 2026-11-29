@@ -553,6 +553,8 @@ fn count(value: f64, max: usize, name: &str) -> std::result::Result<usize, Error
 }
 #[napi]
 impl Doc {
+    /// `fresh` (Z95, a lens that shows a snapshot) builds a new revision for options already held, over the document as
+    /// it is now; the held one stays if the build fails.
     #[napi(ts_return_type = "Promise<CsvInfo>")]
     pub fn csv_configure(
         &self,
@@ -560,6 +562,7 @@ impl Doc {
         delimiter: String,
         header: f64,
         cancel: &Cancel,
+        fresh: Option<bool>,
     ) -> std::result::Result<AsyncTask<Configure>, Error<Code>> {
         let delimiter = match delimiter.as_str() {
             "auto" => None,
@@ -580,7 +583,14 @@ impl Doc {
             return Err(Error::new(Code::Refused, "Grid is available for CSV/TSV files"));
         }
         let options = core_csv::Options { delimiter, header };
-        let existing = self.csv.state.lock().unwrap().as_ref().filter(|s| s.csv.requested == options).cloned();
+        let existing = self
+            .csv
+            .state
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|s| fresh != Some(true) && s.csv.requested == options)
+            .cloned();
         let charge = Reservation::new(if existing.is_some() { 4096 } else { core_csv::TEMP_BYTES })
             .map_err(|e| doc_error(DocError::Memory(e)))?;
         let (revision, epoch) = if let Some(state) = &existing {

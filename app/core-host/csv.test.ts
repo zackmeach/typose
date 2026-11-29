@@ -84,6 +84,18 @@ describe('CSV core-host bridge', () => {
     expect(info).not.toHaveProperty('revision')
   })
 
+  it('Z95: fresh is a boolean, and only a true one reaches the native build', async () => {
+    const s = setup()
+    const doc = await openCsv(s)
+    const options = { delimiter: ';', header: true }
+    for (const fresh of ['yes', 1, null]) expect(await s.call('csvConfigure', { doc, gen: 1, options, fresh }), String(fresh)).toMatchObject({ error: { code: 'InvalidParams', field: 'fresh' } })
+    expect(s.doc.csvConfigure).not.toHaveBeenCalled()
+    await s.value(s.call('csvConfigure', { doc, gen: 1, options, fresh: false }))
+    expect(s.doc.csvConfigure).toHaveBeenLastCalledWith(1, ';', 1, expect.anything())
+    await s.value(s.call('csvConfigure', { doc, gen: 1, options, fresh: true }))
+    expect(s.doc.csvConfigure).toHaveBeenLastCalledWith(1, ';', 1, expect.anything(), true)
+  })
+
   it('refuses forged, stale-generation, stale-revision, and oversized rectangles before native calls', async () => {
     const s = setup()
     const doc = await openCsv(s)

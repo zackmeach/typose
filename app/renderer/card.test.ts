@@ -84,15 +84,36 @@ it('Z95: a run that continues the index after an append keeps the settled status
   expect(view(open({ bytes: 500, size: 2000 })).progress).toBe(0.25)
   expect(view(open({ indexed: true, cantFollow: true }))).toMatchObject({ status: '1,234,567 lines · UTF-8',
     banner: { text: "Can't follow · memory budget is full", action: 'Retry' }, body: { raw: true } })
-  // Retry only works where the card follows (Raw, and a JSONL file's Rows, Table and Transcript): another lens shows no banner for it.
-  expect(view(open({ opened: opened({ format: 'markdown' }), indexed: true, cantFollow: true, lens: 'rendered' })).banner).toBeNull()
-  for (const lens of ['rows', 'table', 'transcript'] as const)
-    expect(view(open({ opened: opened({ format: 'jsonl' }), indexed: true, cantFollow: true, lens })).banner?.action, lens).toBe('Retry')
+  // Every lens says it: Grid, Tree and Rendered are asked about their file too, and Retry asks for them, or they would
+  // never hear of a growth again.
+  for (const [lens, format] of [['rendered', 'markdown'], ['grid', 'csv'], ['tree', 'json'], ['rows', 'jsonl'], ['table', 'jsonl'], ['transcript', 'jsonl']] as const)
+    expect(view(open({ opened: opened({ format }), indexed: true, cantFollow: true, lens })).banner?.action, lens).toBe('Retry')
   // A freeze is the stronger news.
   expect(view(open({ indexed: true, cantFollow: true, frozen: 'changed on disk' })).banner).toEqual({ text: 'Changed on disk', action: 'Reload (Ctrl+R)' })
   // A JSONL card keeps its counts while Raw's index continues.
   const info = { ref: { session: 1, doc: 1, gen: 1, revision: 1 }, format: 'jsonl' as const, status: 'ready' as const, parsed: 3, failed: 0, blank: 0, done: true, problems: [] }
   expect(view(open({ opened: opened({ format: 'jsonl' }), lines: 4, indexedOnce: true, structured: info })).status).toBe('4 lines · 3 parsed · 0 failed · 0 blank')
+})
+
+it('Z95: Grid, Tree and Rendered say the file grew once it is longer than they were built from, below the freeze, never over a lens that follows', () => {
+  const grew = { text: 'File grew', action: 'Refresh' }
+  const md = (over: Partial<Extract<Card, { kind: 'open' }>>) => open({ opened: opened({ format: 'markdown', size: 100 }), indexed: true, ...over })
+  for (const [lens, format] of [['rendered', 'markdown'], ['grid', 'csv'], ['tree', 'json']] as const) {
+    const card = open({ opened: opened({ format, size: 100 }), indexed: true, lens })
+    expect(view(card).banner, lens + ', not grown').toBeNull()
+    expect(view({ ...card, size: 100 }).banner, lens + ', the same length').toBeNull()
+    expect(view({ ...card, size: 101 }).banner, lens).toEqual(grew)
+    expect(view({ ...card, size: 101, builtAt: 101 }).banner, lens + ', built from that length').toBeNull()
+    expect(view({ ...card, size: 150, builtAt: 101 }).banner, lens + ', grown again').toEqual(grew)
+    expect(view({ ...card, size: 101, cantFollow: true }).banner, lens + ', grown, then a growth refused: Refresh shows what was had').toEqual(grew)
+    expect(view({ ...card, size: 101, frozen: 'changed on disk' }).banner, lens + ', the freeze wins').toEqual({ text: 'Changed on disk', action: 'Reload (Ctrl+R)' })
+    expect(view({ ...card, size: 101, refused: true }).banner?.text, lens + ', so does a refused reload').toBe("Can't reload: Typose's memory budget is full")
+  }
+  // A lens that follows never says it: Raw, and the others the file's format has.
+  expect(view(md({ lens: 'raw', size: 150 })).banner).toBeNull()
+  for (const lens of ['rows', 'table', 'transcript'] as const) expect(view(open({ opened: opened({ format: 'jsonl', size: 100 }), indexed: true, lens, size: 150 })).banner, lens).toBeNull()
+  // Rendered and Raw of the same card: the banner follows what is showing.
+  expect(view(md({ lens: 'rendered', size: 150 })).banner).toEqual(grew)
 })
 
 it('counts every JSONL source line once, blank and failed lines included', () => {

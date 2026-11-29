@@ -81,8 +81,9 @@ export class LensBudget {
   reserveCopy(generation: number, bytes: number): Promise<boolean> {
     return this.change(generation, 'copy', bytes)
   }
-  /** Worker-owned CST/source maps have a separate lifetime from mounted/retired lens DOM. */
-  reserveModel(generation: number, bytes: number): Promise<boolean> { return this.change(generation, 'model', bytes) }
+  /** Worker-owned CST/source maps have a separate lifetime from mounted/retired lens DOM. Each worker adds its own and
+   *  gives it back (negative `bytes`): a Tree's rebuild (Z95) is charged beside the one it replaces until the swap. */
+  growModel(generation: number, bytes: number): Promise<boolean> { return this.change(generation, 'model-add', bytes) }
 
   /** A retained tree keeps its image leases when the lens switch asks for its base allowance again. */
   ensureRendered(generation: number, bytes: number): Promise<boolean> {
@@ -133,7 +134,7 @@ export class LensBudget {
     this.epoch++
   }
 
-  private change(generation: number, share: 'raw' | 'rendered' | 'rendered-min' | 'rendered-add' | 'grid' | 'search' | 'copy' | 'model', bytes: number): Promise<boolean> {
+  private change(generation: number, share: 'raw' | 'rendered' | 'rendered-min' | 'rendered-add' | 'grid' | 'search' | 'copy' | 'model-add', bytes: number): Promise<boolean> {
     const epoch = this.epoch
     const changed = this.serial.then(async () => {
       if (this.transitioning || !this.current(generation) || epoch !== this.epoch) return false
@@ -142,7 +143,7 @@ export class LensBudget {
       const grid = share === 'grid' ? Math.max(this.grid, bytes) : this.grid
       const search = share === 'search' ? bytes : this.search
       const copy = share === 'copy' ? bytes : this.copy
-      const model = share === 'model' ? bytes : this.model
+      const model = share === 'model-add' ? this.model + bytes : this.model
       const total = raw + rendered + grid + search + copy + model + 2 * this.treeMax
       const granted = total === this.held || await this.core.call('reserve', this.view ? { view: this.view, bytes: total } : { doc: this.doc, gen: generation, bytes: total }).catch(() => false)
       if (!granted || this.transitioning || !this.current(generation) || epoch !== this.epoch) return false

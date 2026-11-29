@@ -36,6 +36,8 @@ export interface RenderedOptions {
   /** A link to a program or script, by its `data-href`: never opened, only shown where it is (Z79). */
   onExecutable?(href: string, path: string): void
   budget?: LensBudget
+  /** Z95: the length the build was made from, once a Refresh made it; `opened.size` until then. Copy all ends there. */
+  size?: number
 }
 
 /**
@@ -216,12 +218,12 @@ export class RenderedLens {
     this.copies.cancel()
     const token = window.typose.beginClipboardWrite()
     if (!token) { this.copyStatus.textContent = 'Copy unavailable · use the reader Copy command'; return false }
-    const all = this.copyAll
-    const selection = all ? { start: 0, end: this.opened.size } : renderedSelection(this.column, window.getSelection())
+    const all = this.copyAll, size = this.options.size ?? this.opened.size
+    const selection = all ? { start: 0, end: size } : renderedSelection(this.column, window.getSelection())
     if (!selection) { window.typose.cancelClipboardWrite(token); this.copyStatus.textContent = 'Copy refused · select mapped source text or press Ctrl+A'; return false }
     const { start, end } = selection
     const view = this.opened.view, owner = this.options.budget, generation = this.opened.gen
-    if (!view || !owner || this.opened.size > MAX_CLIPBOARD_BYTES) {
+    if (!view || !owner || size > MAX_CLIPBOARD_BYTES) {
       window.typose.cancelClipboardWrite(token)
       this.copyStatus.textContent = 'Copy refused · source is unavailable or exceeds the 16 MiB limit'
       return false
@@ -561,7 +563,7 @@ export class RenderedLens {
       // Enhancements keep native source-map ancestors intact. Every asynchronous result belongs to this lens.
       requestAnimationFrame(() => {
         this.extras = this.extras.then(async () => {
-          if (!this.stopped) await markdownExtras(el, () => !this.stopped, bytes => this.options.budget?.growRendered(this.opened.gen, bytes) ?? Promise.resolve(false))
+          if (!this.stopped) await markdownExtras(el, () => !this.stopped, bytes => this.stopped ? Promise.resolve(false) : this.options.budget?.growRendered(this.opened.gen, bytes) ?? Promise.resolve(false))
         }).catch(error => { console.error('Markdown enhancement failed', error) })
       })
       for (const image of el.querySelectorAll<HTMLElement>('.tp-img')) this.images.add(image)

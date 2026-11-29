@@ -509,11 +509,14 @@ impl Task for Children {
 }
 #[napi]
 impl Doc {
+    /// `fresh` (Z95, a lens that shows a snapshot) builds a new revision over the document as it is now, replacing the
+    /// one held, which stays if the build fails; without it a build of this generation is the one held.
     #[napi(ts_return_type = "Promise<StructuredInfo>")]
     pub fn structured_build(
         &self,
         generation: f64,
         cancel: &Cancel,
+        fresh: Option<bool>,
     ) -> std::result::Result<AsyncTask<Build>, Error<Code>> {
         let (raw, generation) = self.at_generation(generation)?;
         let format = format(raw.document().path())
@@ -525,7 +528,7 @@ impl Doc {
             .lock()
             .unwrap()
             .as_ref()
-            .filter(|entry| entry.generation == generation && entry.format == format)
+            .filter(|entry| fresh != Some(true) && entry.generation == generation && entry.format == format)
             .cloned();
         let revision = if let Some(entry) = &existing {
             entry.revision

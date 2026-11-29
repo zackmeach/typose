@@ -168,7 +168,7 @@ export interface Methods {
   sourceLineRange: { params: { view: ViewRef; startLine: number; count: number }; result: SourceSpan }
   sourceLineAt: { params: { view: ViewRef; offset: number }; result: { line: number } }
   sourceVerify: { params: { view: ViewRef; start: number; end: number }; result: boolean }
-  structuredBuild: { params: { view: ViewRef }; result: StructuredInfo }
+  structuredBuild: { params: { view: ViewRef; fresh?: boolean }; result: StructuredInfo }
   structuredChildren: { params: { ref: StructuredRef; record?: number; container: number; start: number; count: number; scope?: SourceSpan }; result: StructuredChildren }
   structuredRows: { params: { ref: StructuredRef; start: number; count: number }; result: StructuredRows }
   structuredColumns: { params: { ref: StructuredRef; start: number; count: number }; result: StructuredColumns }
@@ -192,7 +192,7 @@ export interface Methods {
   csvFindScan: { params: { ref: CsvFindRef }; result: CsvFindPage }
   csvFindSeek: { params: { ref: CsvFindRef; from?: CsvFindHit; direction: 'next' | 'previous' }; result: CsvFindSeek }
   csvFindClose: { params: { ref: CsvFindRef }; result: boolean }
-  csvConfigure: { params: { surface?: SurfaceRef; doc: number; gen: number; options: CsvOptions }; result: CsvInfo }
+  csvConfigure: { params: { surface?: SurfaceRef; doc: number; gen: number; options: CsvOptions; fresh?: boolean }; result: CsvInfo }
   csvPage: { params: { ref: CsvRef; rowStart: number; rowCount: number; columnStart: number; columnCount: number }; result: CsvPage }
   csvPiece: { params: { continuation: CsvContinuation }; result: CsvCellPiece }
   csvCell: { params: { ref: CsvRef; sourceRecord: number; column: number }; result: CsvCell }
