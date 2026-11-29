@@ -476,14 +476,14 @@ Every opened file is untrusted, including files written by your own agents.
 - **Lines that fail to parse:** the same chip as for Claude Code sessions.
 
 *Codex sessions*
-- **Detection:** among the first 200 lines that parse, at least 3 lines must have `type: "response_item"`, a `timestamp`, and a `payload` object with a string `type`. A file that the two schemas above detect is theirs.
+- **Detection:** among the first 200 lines that parse, at least 3 lines must have `type: "response_item"`, a `timestamp`, and a `payload` object whose `type` is one the turns below are made from (`message`, `reasoning`, `function_call`, `custom_tool_call`, `function_call_output` or `custom_tool_call_output`). A file that the two schemas above detect is theirs.
 - **Order:** the items, in line order.
 - **Turns:**
   - `message` items: `user` and `assistant` get role labels; `developer` messages collapse behind a "System prompt" disclosure. `input_text` and `output_text` parts render as markdown, and `input_image` parts as the OpenAI chat format's `image_url` parts do.
   - `reasoning` items with a summary are assistant turns, each `summary_text` collapsed behind a "Thinking" disclosure.
-  - `function_call` and `custom_tool_call` items render as `▸ name(args summary)`; a `function_call`'s `arguments` parse from their JSON string.
+  - `function_call` and `custom_tool_call` items render as `▸ name(args summary)`; a call's string input (a `function_call`'s `arguments`, or a `custom_tool_call`'s `input`) shows parsed when it holds JSON, so a `custom_tool_call` whose `input` happens to be JSON shows as an object; any other string shows as the string.
   - `function_call_output` and `custom_tool_call_output` items **nest under the call with the matching `call_id`**. One with no match renders as its own "Tool" turn.
-- **Non-message records** (every record that isn't a `response_item`, such as `session_meta`, `turn_context` and `event_msg`; a `reasoning` item without a summary; and every other `response_item` type, such as `compaction`) are session events, behind the same toggle as for Claude Code sessions.
+- **Non-message records** (every record that isn't a `response_item`, such as `session_meta`, `turn_context` and `event_msg`; a `reasoning` item without a summary, a `message` without `content` and an output without `output`; and every other `response_item` type, such as `compaction`) are session events, behind the same toggle as for Claude Code sessions.
 - **Lines that fail to parse:** the same chip as for Claude Code sessions.
 
 *All schemas*
