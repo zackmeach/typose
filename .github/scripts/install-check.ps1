@@ -153,8 +153,14 @@ Check (-not (Test-Path -LiteralPath "$classes\$progId")) "after the uninstall HK
 $changed = @($types | Where-Object { (TypeKey $_) -ne $key[$_] -or (UserChoice $_) -ne $choice[$_] } |
   ForEach-Object { ".$_ was '$($key[$_])' (user choice '$($choice[$_])'), is '$(TypeKey $_)' (user choice '$(UserChoice $_)')" })
 Check ($changed.Count -eq 0) "after the uninstall each type's HKCU\Software\Classes key and user choice are exactly as before the install$(if ($changed) { ': ' + ($changed -join '; ') })"
+# Twice on hosted Windows the directory still held Typose.exe at this point, seconds after the app was closed (issue 115).
+# Give it 30 s, and if it stays, name the Typose processes still alive: a file an exiting process holds is removed late
+# or not at all.
+$until = (Get-Date).AddSeconds(30)
+while ((Test-Path -LiteralPath $dir) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 500 }
 $leftover = if (Test-Path -LiteralPath $dir) { @(Get-ChildItem -LiteralPath $dir -Recurse -Name | Select-Object -First 10) -join ', ' }
-Check (-not (Test-Path -LiteralPath $dir)) "after the uninstall the install directory is gone$(if ($leftover) { " (left: $leftover)" })"
+$alive = if ($leftover) { @(Get-Process -Name Typose -ErrorAction SilentlyContinue | ForEach-Object { "pid $($_.Id)" }) -join ', ' }
+Check (-not (Test-Path -LiteralPath $dir)) "after the uninstall the install directory is gone$(if ($leftover) { " (left after 30 s: $leftover; Typose processes alive: $(if ($alive) { $alive } else { 'none' }))" })"
 $cached = if (Test-Path -LiteralPath $updater) { @(Get-ChildItem -LiteralPath $updater -Recurse -Name) -join ', ' }
 Check (-not (Test-Path -LiteralPath $updater)) "after the uninstall there's no $updater, nor the installer.exe in it$(if ($cached) { " (left: $cached)" })"
 
