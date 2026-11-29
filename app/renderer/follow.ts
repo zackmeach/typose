@@ -1,7 +1,7 @@
 // Live tail (Z95, brief §7.9 "File still being written"): the card on screen asks the core, about once a second, to
 // grow its document to the file's length. The core host's `refresh` does the work; this is when to ask, and what the
 // answer changes on the card.
-import type { Card } from './card'
+import { type Card, SNAPSHOT_LENSES } from './card'
 import { type CoreClient, CoreCallError } from './core'
 import type { Opened, ViewRef } from '../shared/protocol'
 
@@ -10,12 +10,12 @@ type OpenCard = Extract<Card, { kind: 'open' }>
 /** What a refresh told a card: the document's length now, that the budget couldn't hold the growth, or a freeze. */
 export type Told = { size: number } | { memory: true } | { frozen: string }
 
-/** Whether the card follows its file: Raw, or a JSONL file's Rows, Table or Transcript, on screen, the first index
+/** Whether the card is asked about its file: Raw, or a JSONL file's Rows, Table or Transcript, on screen, the first index
  *  done, not frozen, and not stopped for memory, which only the banner's Retry (`retry`) asks about. Rendered, Grid and
- *  Tree keep what they have. */
+ *  Tree are asked too, only to learn that the file grew: they keep what they have until Refresh. */
 export function follows(card: Card, retry = false): card is OpenCard {
   return card.kind === 'open' && !card.frozen && !card.opened.blank && (card.indexed || !!card.indexedOnce) &&
-    ['raw', 'rows', 'table', 'transcript'].includes(card.lens ?? 'raw') && !!card.cantFollow === retry
+    (['raw', 'rows', 'table', 'transcript'].includes(card.lens ?? 'raw') || !retry && SNAPSHOT_LENSES.includes(card.lens ?? 'raw')) && !!card.cantFollow === retry
 }
 
 /** The card after an answer, or the same card when nothing changed: a file that doesn't grow re-renders nothing. */

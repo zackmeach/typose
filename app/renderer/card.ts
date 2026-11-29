@@ -13,6 +13,11 @@ export type RenderedOff = keyof typeof RENDERED_OFF
 /** The "Can't follow" banner's button (Z95): it asks the core again, with `retry`. */
 export const FOLLOW_RETRY = 'Retry'
 
+/** The lenses that show what they built, and say "File grew · Refresh" when the file has grown since (Z95, plan §2). */
+export const SNAPSHOT_LENSES: readonly LensName[] = ['grid', 'tree', 'rendered']
+/** The banner's button for them: it builds the lens again over the file as it is now. */
+export const GREW_REFRESH = 'Refresh'
+
 /** The card's state: brief §7.9's file states, plus what M1 needs around them. */
 export type Card =
   | { kind: 'connecting' }
@@ -32,6 +37,8 @@ export type Card =
       /** Live tail (Z95): the document's length now, once a progress event or a refresh has said; `opened.size` (the
        *  length at open, which never changes) until then. */
       size?: number
+      /** The length the snapshot lenses (Grid, Tree, Rendered) were last built from: `opened.size` until Refresh. */
+      builtAt?: number
       /** The index has reached the end once. A run that continues it after an append keeps the settled status. */
       indexedOnce?: boolean
       /** Z95: the memory budget couldn't hold the file's growth. Following waits for Retry. */
@@ -146,6 +153,7 @@ export function view(card: DisplayCard): CardView {
           ? { text: "Can't reload: Typose's memory budget is full", action: 'Retry (Ctrl+R)' }
           : frozen
             ? { text: 'Changed on disk', action: 'Reload (Ctrl+R)' }
+            : SNAPSHOT_LENSES.includes(showing) && size > (card.builtAt ?? opened.size) ? { text: 'File grew', action: GREW_REFRESH }
             : card.cantFollow && ['raw', 'rows', 'table', 'transcript'].includes(showing) ? { text: "Can't follow · memory budget is full", action: FOLLOW_RETRY }
             : parseFailure ? { text: `Couldn’t parse as ${opened.format.toUpperCase()} · showing Raw · ${parseProblem.line ? `line ${parseProblem.line}${parseProblem.column ? `, col ${parseProblem.column}` : ''}` : `byte ${parseProblem.first.start}`}`, action: 'View problem in Raw' } : null,
         body: opened.blank ? { message: 'Empty file', actions: [] } : showing === 'rendered' ? { rendered: true } : showing === 'grid' ? { grid: true } : showing !== 'raw' ? { structured: true } : { raw: true },

@@ -169,3 +169,39 @@ it('terminates a YAML build that runs past its watchdog and locks the Tree with 
     expect(budget.snapshot().total).toBe(10)
   } finally { vi.useRealTimers() }
 })
+it('Z95: a rebuild reads the document as it is now, not the length at open, and leaves the charge to the one it replaces until the swap', async () => {
+  vi.stubGlobal('Worker', WorkerStub)
+  const budget = new LensBudget({ call: async () => true }, 1, 1, 1, 10, 10)
+  const calls: [string, Record<string, unknown>][] = []
+  const core = { call: async (method: string, params: Record<string, unknown>) => { calls.push([method, params]); return method === 'sourceBytes' ? new Uint8Array(params.count as number).fill(97) : true } } as unknown as CoreClient
+  const old = await prepareStructured(core, opened(), budget, new AbortController().signal)
+  expect(budget.snapshot().total).toBe(10 + (64 << 20) + 4 * 128)
+  calls.length = 0
+  const next = await prepareStructured(core, opened(), budget, new AbortController().signal, 100_000)
+  expect(calls.filter(([m]) => m === 'sourceVerify').map(([, p]) => p.end)).toEqual([100_000, 100_000, 100_000])
+  expect(calls.filter(([m]) => m === 'sourceBytes').map(([, p]) => [p.start, p.count])).toEqual([[0, 65536], [65536, 34464]])
+  expect(budget.snapshot().total).toBe(10 + (64 << 20) + 100_000 * 128)
+  old.handOver?.(); old.dispose(); await budget.reserveGrid(1, 0)
+  expect(budget.snapshot().total, 'the old one let go of nothing').toBe(10 + (64 << 20) + 100_000 * 128)
+  next.dispose(); await budget.reserveRaw(1, 10)
+  expect(budget.snapshot().total, 'the new one is the live one: its disposal releases').toBe(10)
+})
+it('Z95: a rebuild that is refused leaves the charge of the Tree still showing; a JSON one asks for a fresh revision, a first build does not', async () => {
+  vi.stubGlobal('Worker', WorkerStub)
+  const budget = new LensBudget({ call: async () => true }, 1, 1, 1, 10, 10)
+  const core = { call: async (method: string) => method === 'sourceBytes' ? new TextEncoder().encode('a: 1') : true } as unknown as CoreClient
+  const old = await prepareStructured(core, opened(), budget, new AbortController().signal)
+  const held = budget.snapshot().total
+  const refused = await prepareStructured(core, opened(), budget, new AbortController().signal, (8 << 20) + 1)
+  expect(refused.info.status).toBe('locked')
+  expect(budget.snapshot().total).toBe(held)
+  const failing = { call: async () => { throw new CoreCallError('Frozen', 'Changed on disk') } } as unknown as CoreClient
+  await expect(prepareStructured(failing, opened(), budget, new AbortController().signal, 100)).rejects.toMatchObject({ code: 'Frozen' })
+  expect(budget.snapshot().total, 'a failed rebuild leaves the old one its charge').toBeGreaterThanOrEqual(10 + (64 << 20))
+  old.dispose()
+  const json = vi.fn(async () => ({ ref: { session: 1, doc: 1, gen: 1, revision: 1 }, format: 'json', status: 'ready', done: true, problems: [] }))
+  const jsonOpened = { ...opened(), format: 'json' } as Opened
+  await prepareStructured({ call: json } as unknown as CoreClient, jsonOpened, null, new AbortController().signal)
+  await prepareStructured({ call: json } as unknown as CoreClient, jsonOpened, null, new AbortController().signal, 50)
+  expect(json.mock.calls.map(c => c.slice(0, 2))).toEqual([['structuredBuild', { view: jsonOpened.view }], ['structuredBuild', { view: jsonOpened.view, fresh: true }]])
+})

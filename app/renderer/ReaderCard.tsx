@@ -4,7 +4,7 @@ import { Button, Dialog, DialogTrigger, Heading, Menu, MenuItem, MenuTrigger, Mo
 import { MAX_PRINT_PAGES, type CapturedLocation, type CsvInfo, type CsvOptions, type HandoffSubject, type Hello, type Limits, type MdBuild, type Methods, type Opened, type SurfaceRef, type ViewRef } from '../shared/protocol'
 import { canOpen, extension, isExecutable } from '../shared/handoff'
 import { type HandoffKind, SHOW_IN_FOLDER, handOff, useHandOffNotice } from './handoff'
-import { type Action, type Card, FOLLOW_RETRY, type LensName, fileName, jsonlCounts, parentName, view } from './card'
+import { type Action, type Card, FOLLOW_RETRY, GREW_REFRESH, type LensName, SNAPSHOT_LENSES, fileName, jsonlCounts, parentName, view } from './card'
 import { followed, follower } from './follow'
 import { FileIcon } from './file-icon'
 import { type CoreClient, CoreCallError } from './core'
@@ -135,12 +135,18 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
   const findNow = useRef({ open: findOpen, query: findQuery, controller: findController })
   findNow.current = { open: findOpen, query: findQuery, controller: findController }
   const findDirection = useRef<1 | -1 | undefined>(undefined)
+  // Z95, plan decision 10: a query's results are of the file as it was when it ran; `foundAt` is that length, and the bar
+  // offers to run it again (`findRun`) once the card's is longer.
+  const [foundAt, setFoundAt] = useState<number | undefined>(undefined)
+  const [findRun, setFindRun] = useState(0)
   useEffect(() => {
     if (!findOpen || !findController) return
+    const c = latest.current.card
+    setFoundAt(c.kind === 'open' ? c.size ?? c.opened.size : undefined)
     findController.search({ text: findQuery, matchCase: findCase })
     if (findDirection.current) { findController.next(findDirection.current); findDirection.current = undefined }
     return () => findController.close()
-  }, [findOpen, findController, findQuery, findCase])
+  }, [findOpen, findController, findQuery, findCase, findRun])
 
   function findAction(action: 'open' | 'next' | 'previous' | 'close'): boolean {
     const state = findNow.current
@@ -227,6 +233,17 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       payload = await active.printRange(range.start, range.end, controller.signal)
       if (controller.signal.aborted || printAbort.current !== controller) return
       if (payload.pages !== range.pages) throw new Error('Page estimate changed; review the range and try again')
+      // Since a file rewritten in place with longer content counts as growth until the extend re-reads its old end, the
+      // verification below can pass on first-read bytes if it runs before the extend does. So the extend runs first.
+      // Answered with growth, the plan was built from the shorter file: Refresh first.
+      const view = live.current?.view, now = latest.current.card
+      if (view && now.kind === 'open') {
+        const snapshot = SNAPSHOT_LENSES.includes(now.lens ?? 'raw')
+        const built = snapshot ? now.builtAt ?? now.opened.size : now.size ?? now.opened.size
+        const told = await core.call('refresh', { view }, controller.signal).catch(error => { if (error instanceof CoreCallError && error.code === 'Memory') return { size: built }; throw error })
+        if (controller.signal.aborted || printAbort.current !== controller) return
+        if (told.size > built) throw new Error(`the file grew since this was laid out · ${snapshot ? 'Refresh, then print' : 'try again'}`)
+      }
       if (!await payload.verify(controller.signal) || controller.signal.aborted || printAbort.current !== controller)
         throw new Error('The source changed while preparing the print job; reload before printing')
       const printed = await window.typose.printDocument(path ? fileName(path) : 'Typose', payload.blocks, payload.pages, printConfirmed)
@@ -245,6 +262,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
   }
   const picked = useRef<LensName | null>(null)
   const structuredSource = useRef<StructuredSource | null>(null)
+  const rebuildTree = useRef<((size: number) => Promise<boolean>) | undefined>(undefined)
   const [csvChanging, setCsvChanging] = useState(false)
   const csvChangingNow = useRef(false)
   const jumpTo = useRef<number | undefined>(undefined)
@@ -529,8 +547,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     let active = true, prepared: StructuredSource | undefined, unsubscribe: (() => void) | undefined
     // Z95 (brief §7.9): a transcript recognised only after the build, as its file grew, adds its lens, never the view.
     let late = false
-    void prepareStructured(core, opened, budgetFor(opened), ac.signal).then(source => {
-      if (!active) { source.dispose(); return }
+    const adopt = (source: StructuredSource) => {
       prepared = source; structuredSource.current = source
       const update = () => {
         if (!active) return
@@ -549,35 +566,88 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         setCard(c => c.kind === 'open' && c.opened === opened ? { ...c, structured: info, structuredOff: off, transcriptOff: info.transcript && !info.transcript.ready ? info.transcript.reason ?? 'Transcript graph is indexing…' : undefined, lens: go ? chosen : 'raw', ...(info.memory ? { cantFollow: true as const } : {}) } : c)
       }
       update(); unsubscribe = source.subscribe?.(update)
+    }
+    void prepareStructured(core, opened, budgetFor(opened), ac.signal).then(source => {
+      if (!active) { source.dispose(); return }
+      adopt(source)
+      // Z95, Refresh: the Tree again over the file as it is now, a new revision. The old one shows until the new is ready,
+      // and stays if the new can't be had; the answer is whether it was swapped.
+      rebuildTree.current = async size => {
+        const next = await prepareStructured(core, opened, budgetFor(opened), ac.signal, size)
+        if (!active || next.info.status === 'locked') { next.dispose(); if (!active) return false; throw new Error(next.info.reason ?? 'Structured view unavailable') }
+        prepared?.handOver?.(); prepared?.dispose(); unsubscribe?.()
+        adopt(next)
+        return true
+      }
     }).catch(error => {
       if (active) setCard(c => c.kind === 'open' && c.opened === opened ? { ...c, structuredOff: String(error), lens: 'raw', ...(error instanceof CoreCallError && error.code === 'Frozen' ? { frozen: error.message } : {}) } : c)
     })
-    return () => { active = false; unsubscribe?.(); ac.abort(); prepared?.dispose(); if (structuredSource.current === prepared) structuredSource.current = null }
+    return () => { active = false; rebuildTree.current = undefined; unsubscribe?.(); ac.abort(); prepared?.dispose(); if (structuredSource.current === prepared) structuredSource.current = null }
   }, [openedNow, core])
   // Z95: a JSONL file that grew, or a Retry once it can't follow, reads its structured counts as the core goes on.
   const grownTo = card.kind === 'open' && !card.cantFollow && (card.size ?? 0) > card.opened.size ? card.size : undefined
   useEffect(() => { if (grownTo !== undefined) structuredSource.current?.grew?.() }, [grownTo])
 
-  async function configureCsv(options: CsvOptions): Promise<void> {
+  /** `fresh`: the same options again, as a new revision over the file as it is now (Refresh). Whether it was applied. */
+  async function configureCsv(options: CsvOptions, fresh = false): Promise<boolean> {
     const c = latest.current.card
-    if (c.kind !== 'open' || c.opened.format !== 'csv' || csvChangingNow.current) return
+    if (c.kind !== 'open' || c.opened.format !== 'csv' || csvChangingNow.current) return false
     csvChangingNow.current = true
     setCsvChanging(true)
     const before = lens.current
     before?.yieldReservation()
-    let changed = false
+    let changed = false, applied = false
     try {
-      const info = await core.call('csvConfigure', { surface: surface.current ?? undefined, doc: c.opened.doc, gen: c.opened.gen, options })
+      const info = await core.call('csvConfigure', { surface: surface.current ?? undefined, doc: c.opened.doc, gen: c.opened.gen, options, ...(fresh ? { fresh: true } : {}) })
       changed = latest.current.card.kind === 'open' && latest.current.card.opened === c.opened
+      applied = changed && info.status !== 'locked'
       setCard(d => d.kind === 'open' && d.opened === c.opened ? { ...d, csv: info, csvOptions: options,
         gridOff: info.status === 'locked' ? info.reason || 'Grid is unavailable' : undefined,
         lens: info.status === 'locked' ? 'raw' : d.lens } : d)
-    } catch (error) { setWorkspaceNotice('Cannot change CSV options · ' + String(error)) }
+    } catch (error) { setWorkspaceNotice(`Cannot ${fresh ? 'refresh Grid' : 'change CSV options'} · ` + String(error)) }
     finally {
       if (lens.current === before && (!changed || latest.current.card.kind === 'open' && latest.current.card.lens === 'raw')) before?.resumeReservation()
       csvChangingNow.current = false
       setCsvChanging(false)
     }
+    return applied
+  }
+
+  /**
+   * Z95, Refresh: the lens that shows a snapshot (Grid, Tree, Rendered), built again over the file as it is now, at the
+   * same generation: the core makes a new revision, the lens mounts over it where the reader was, and the banner goes.
+   * `target` is the lens to show after it, which a switch to one that is out of date (Raw to Grid, say) asks for. A build
+   * the budget or the file refuses leaves what is showing, and says so. Whether it was swapped.
+   */
+  const refreshing = useRef(false)
+  async function refreshLens(target: LensName): Promise<boolean> {
+    const c = latest.current.card
+    if (c.kind !== 'open' || c.frozen || c.refused || refreshing.current) return false
+    refreshing.current = true
+    const size = c.size ?? c.opened.size
+    let ok = false
+    try {
+      if (target === 'grid') ok = await configureCsv(c.csvOptions ?? CSV_OPTIONS, true)
+      else if (target === 'tree') ok = await rebuildTree.current?.(size) ?? false
+      else if (target === 'rendered') {
+        const build = await core.call('render', { doc: c.opened.doc, gen: c.opened.gen })
+        const held = await holdRendered(c.opened, build)
+        if (held === 'memory') throw new Error("Typose's memory budget is full")
+        if (held === 'ok') {
+          // The held lens is built from the old text: the next mount builds its own. One not on screen is let go here.
+          const kept = rendered.current
+          rendered.current = null
+          if (kept && kept.view !== lens.current) kept.view.dispose()
+          setCard(d => d.kind === 'open' && d.opened === c.opened ? { ...d, build } : d)
+          ok = true
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof CoreCallError && (error.code === 'Cancelled' || error.code === 'Stale' || error.code === 'CoreGone')))
+        shared.notice(`Cannot refresh · ${error instanceof Error ? error.message : String(error)}`)
+    } finally { refreshing.current = false }
+    if (ok) setCard(d => d.kind === 'open' && d.opened === c.opened ? { ...d, builtAt: Math.max(d.builtAt ?? 0, size), lens: target } : d)
+    return ok
   }
 
   /**
@@ -619,17 +689,22 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       setCard((d) => (d.kind === 'open' && d.opened === c.opened ? { ...d, lens: 'raw' } : d))
       return
     }
+    // A snapshot lens that is out of date is built again before it shows (a fresh build has no banner).
+    const grew = (c.size ?? c.opened.size) > (c.builtAt ?? c.opened.size)
     if (key === 'grid') {
       if (!c.csv || c.gridOff) return
+      if (grew) { void refreshLens('grid'); return }
       setCard(d => d.kind === 'open' && d.opened === c.opened ? { ...d, lens: 'grid' } : d)
       return
     }
     if (key === 'tree' || key === 'rows' || key === 'table' || key === 'transcript') {
       if (!c.structured || c.structuredOff || key === 'transcript' && (!c.structured.transcript || c.transcriptOff) || key === 'table' && c.structured.tableOff) return
+      if (key === 'tree' && grew) { void refreshLens('tree'); return }
       setCard(d => d.kind === 'open' && d.opened === c.opened ? { ...d, lens: key } : d)
       return
     }
     if (c.renderedOff || !c.build) return
+    if (grew) { void refreshLens('rendered'); return }
     const build = c.build
     void holdRendered(c.opened, build).then((held) => {
       if (held === 'stale') return
@@ -1357,6 +1432,12 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
             else if (problem && card.opened.view) void core.call('sourceLineAt', { view: card.opened.view, offset: problem.first.start }).then(result => lens.current?.goTo(result.line + 1)).catch(error => shared.notice(String(error)))
             return
           }
+          if (shown.banner?.action === GREW_REFRESH && card.kind === 'open') {
+            // The button goes with the banner: a swapped lens takes the focus on its mount, one that stays has it back here.
+            restoreFocus.current = true
+            void refreshLens(card.lens ?? 'raw').then(ok => { if (!ok) { restoreFocus.current = false; lens.current?.focus() } })
+            return
+          }
           if (shown.banner?.action === FOLLOW_RETRY) {
             // The button goes with the banner, so the focus goes back to the lens.
             void follow.current(true).then(() => { const c = latest.current.card; if (c.kind === 'open' && !c.cantFollow) lens.current?.focus() })
@@ -1628,7 +1709,8 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         {settings?.active ? <div className="settings-card-panel" role="tabpanel" aria-labelledby={'settings-tab-file-card-' + id}>{settings.content}</div> : null}
         <div className="file-card-panel" style={settings?.active ? { visibility: 'hidden' } : undefined} inert={settings?.active || undefined} aria-hidden={settings?.active || undefined} id={'file-card-' + id} role={snapshot.selected ? 'tabpanel' : undefined} aria-labelledby={snapshot.selected ? `file-label-${snapshot.selected}` : undefined}>
         {(workspaceNotice || focused && windowNotice) ? <div className="banner" role="status">{workspaceNotice || windowNotice}</div> : null}
-        {findOpen ? <FindBar controller={findController} query={findQuery} matchCase={findCase} onQuery={setFindQuery} onCase={setFindCase} onClose={() => findAction('close')} /> : null}
+        {findOpen ? <FindBar controller={findController} query={findQuery} matchCase={findCase} onQuery={setFindQuery} onCase={setFindCase} onClose={() => findAction('close')}
+          grew={!!findQuery && foundAt !== undefined && card.kind === 'open' && (card.size ?? card.opened.size) > foundAt} onRerun={() => setFindRun(n => n + 1)} /> : null}
         {goToOpen ? (
           <form className="go-to-bar" aria-label={`Go to ${card.kind === 'open' && card.csv ? 'row' : 'line'}`} onSubmit={submitGoTo}>
             <label htmlFor={`go-to-${id}`}>Go to {card.kind === 'open' && card.csv ? 'row' : 'line'}</label>

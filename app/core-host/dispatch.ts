@@ -825,8 +825,9 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
   const handlers: Record<string, (params: Params, id: number) => unknown> = {
     structuredBuild: (p, req) => {
       const lease = findLease(p.view), doc = getDoc(lease.ref.doc)
+      if (p.fresh !== undefined && typeof p.fresh !== 'boolean') throw new Refusal('InvalidParams', 'fresh must be a boolean', 'fresh')
       return read(req, lease.ref.doc, async (cancel) => {
-        const native = await doc.structuredBuild(lease.ref.gen, cancel)
+        const native = await (p.fresh ? doc.structuredBuild(lease.ref.gen, cancel, true) : doc.structuredBuild(lease.ref.gen, cancel))
         if (findLease(lease.ref) !== lease) throw new Refusal('Stale', 'the structured view was replaced while indexing')
         const info = structuredInfo(native, { session, doc: lease.ref.doc, gen: lease.ref.gen }, doc.size)
         lease.structured = info.ref
@@ -1234,12 +1235,13 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
       const options = csvOption(p.options)
       const surface = requestSurface(p)
       const doc = ownedDoc(surface, id)
+      if (p.fresh !== undefined && typeof p.fresh !== 'boolean') throw new Refusal('InvalidParams', 'fresh must be a boolean', 'fresh')
       if (doc.generation !== gen) throw new Refusal('Stale', 'the CSV document generation was replaced')
       if (!csvFormat(doc)) throw new Refusal('Unsupported', 'Grid is available for .csv and .tsv files')
       stopReads((entry) => entry.doc === id && entry.csvConfig)
       const configuration = nextCsvConfig(id)
       return read(req, id, async (cancel) => {
-        const native = await doc.csvConfigure(gen, options.delimiter, options.header, cancel)
+        const native = await (p.fresh ? doc.csvConfigure(gen, options.delimiter, options.header, cancel, true) : doc.csvConfigure(gen, options.delimiter, options.header, cancel))
         currentCsvRead(req, doc, id, gen, undefined, configuration)
         const info = stampCsvInfo(native, id, gen)
         const previous = csvRevisions.get(id)

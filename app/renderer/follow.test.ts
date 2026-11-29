@@ -13,7 +13,7 @@ const card = (over: Partial<OpenCard> = {}): OpenCard => ({ kind: 'open', path: 
   bytes: 10, indexed: true, lens: 'raw', ...over })
 const VIEW: ViewRef = { session: 1, surface: 1, id: 1, doc: 1, gen: 1 }
 
-it('follows Raw, Rows, Table or Transcript once the first index is done, unless frozen, empty, in another lens, or stopped for memory (that is Retry’s)', () => {
+it('asks about Raw, Rows, Table or Transcript once the first index is done, unless frozen, empty, in another lens, or stopped for memory (that is Retry’s); Grid, Tree and Rendered are asked too, but never for Retry', () => {
   expect(follows(card())).toBe(true)
   expect(follows(card({ lens: undefined }))).toBe(true)
   expect(follows(card({ indexed: false, indexedOnce: true })), 'a continuation runs').toBe(true)
@@ -21,7 +21,14 @@ it('follows Raw, Rows, Table or Transcript once the first index is done, unless 
   expect(follows(card({ frozen: 'changed on disk' }))).toBe(false)
   expect(follows(card({ opened: opened({ blank: true, size: 0 }) }))).toBe(false)
   for (const lens of ['rows', 'table', 'transcript'] as const) expect(follows(card({ lens })), lens).toBe(true)
-  for (const lens of ['rendered', 'grid', 'tree'] as const) expect(follows(card({ lens })), lens).toBe(false)
+  for (const lens of ['rendered', 'grid', 'tree'] as const) {
+    expect(follows(card({ lens })), lens).toBe(true)
+    expect(follows(card({ lens, indexed: false })), lens + ', the first index running').toBe(false)
+    expect(follows(card({ lens, frozen: 'changed on disk' })), lens + ', frozen').toBe(false)
+    expect(follows(card({ lens, cantFollow: true })), lens + ', stopped for memory').toBe(false)
+    expect(follows(card({ lens, cantFollow: true }), true), lens + ': Retry is not theirs').toBe(false)
+    expect(follows(card({ lens }), true), lens).toBe(false)
+  }
   expect(follows(card({ cantFollow: true }))).toBe(false)
   expect(follows(card({ cantFollow: true }), true)).toBe(true)
   expect(follows(card(), true), 'Retry only answers the memory banner').toBe(false)
@@ -119,4 +126,19 @@ it('Retry asks for a file on a network share, which the poll never does', async 
   share.answers[0].resolve(10)
   await retried
   expect(share.told).toHaveBeenCalledWith(expect.anything(), { size: 10 })
+})
+
+it('Z95: a card showing Grid, Tree or Rendered is asked the same way, so its size can say the file grew, and the lens is told nothing', async () => {
+  for (const lens of ['grid', 'tree', 'rendered'] as const) {
+    const shown = { card: card({ lens }), view: VIEW, visible: true }
+    const { tick, answers, refreshes, told } = setup(shown)
+    const asked = tick()
+    await vi.waitFor(() => expect(refreshes(), lens).toEqual([['refresh', { view: VIEW }]]))
+    answers[0].resolve(40)
+    await asked
+    expect(told, lens).toHaveBeenCalledWith(expect.anything(), { size: 40 })
+    const grown = followed(shown.card as OpenCard, { size: 40 })
+    expect(grown, lens).toMatchObject({ size: 40, opened: shown.card.kind === 'open' && shown.card.opened })
+    expect(grown, lens + ': the snapshot is untouched').not.toHaveProperty('builtAt')
+  }
 })

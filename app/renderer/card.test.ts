@@ -95,6 +95,26 @@ it('Z95: a run that continues the index after an append keeps the settled status
   expect(view(open({ opened: opened({ format: 'jsonl' }), lines: 4, indexedOnce: true, structured: info })).status).toBe('4 lines · 3 parsed · 0 failed · 0 blank')
 })
 
+it('Z95: Grid, Tree and Rendered say the file grew once it is longer than they were built from, below the freeze, never over a lens that follows', () => {
+  const grew = { text: 'File grew', action: 'Refresh' }
+  const md = (over: Partial<Extract<Card, { kind: 'open' }>>) => open({ opened: opened({ format: 'markdown', size: 100 }), indexed: true, ...over })
+  for (const [lens, format] of [['rendered', 'markdown'], ['grid', 'csv'], ['tree', 'json']] as const) {
+    const card = open({ opened: opened({ format, size: 100 }), indexed: true, lens })
+    expect(view(card).banner, lens + ', not grown').toBeNull()
+    expect(view({ ...card, size: 100 }).banner, lens + ', the same length').toBeNull()
+    expect(view({ ...card, size: 101 }).banner, lens).toEqual(grew)
+    expect(view({ ...card, size: 101, builtAt: 101 }).banner, lens + ', built from that length').toBeNull()
+    expect(view({ ...card, size: 150, builtAt: 101 }).banner, lens + ', grown again').toEqual(grew)
+    expect(view({ ...card, size: 101, frozen: 'changed on disk' }).banner, lens + ', the freeze wins').toEqual({ text: 'Changed on disk', action: 'Reload (Ctrl+R)' })
+    expect(view({ ...card, size: 101, refused: true }).banner?.text, lens + ', so does a refused reload').toBe("Can't reload: Typose's memory budget is full")
+  }
+  // A lens that follows never says it: Raw, and the others the file's format has.
+  expect(view(md({ lens: 'raw', size: 150 })).banner).toBeNull()
+  for (const lens of ['rows', 'table', 'transcript'] as const) expect(view(open({ opened: opened({ format: 'jsonl', size: 100 }), indexed: true, lens, size: 150 })).banner, lens).toBeNull()
+  // Rendered and Raw of the same card: the banner follows what is showing.
+  expect(view(md({ lens: 'rendered', size: 150 })).banner).toEqual(grew)
+})
+
 it('counts every JSONL source line once, blank and failed lines included', () => {
   const info = (done: boolean) => ({ ref: { session: 1, doc: 1, gen: 1, revision: 1 }, format: 'jsonl' as const, status: 'ready' as const, rows: 13, parsed: 11, failed: 2, blank: 1, done, problems: [] })
   const jsonl = open({ opened: opened({ format: 'jsonl' }), lines: 14, indexed: true, structured: info(true) })

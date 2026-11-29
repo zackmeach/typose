@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test'
+import { type Page, expect } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { FIXTURES, assertNetLog, finish, fixture, launch, test, waitIndexed, waitOpen } from './app'
@@ -113,3 +113,48 @@ test('print refuses a source that changes after its Markdown plan was built', as
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })
+
+// Since PR 128 a file rewritten in place with longer content is growth until the extend re-reads its old end, so print's
+// verification could pass on first-read bytes if it ran before the extend. It asks for the refresh first and waits for it.
+// Every refresh the page asks is held here until the test lets it through, so the order is the test's, not the machine's.
+const holdAsks = (win: Page) => win.evaluate(() => {
+  const core = (window as unknown as { typoseTest: { core: { call(m: string, p: object): Promise<unknown> } } }).typoseTest.core
+  const call = core.call.bind(core)
+  let release!: () => void
+  const gate = new Promise<void>((done) => { release = done })
+  const seen = { asked: 0 }
+  Object.assign(window, { releaseAsks: release, refreshAsks: seen })
+  core.call = async (m, params) => { if (m === 'refresh') { seen.asked++; await gate } return call(m, params) }
+})
+const asked = (win: Page) => win.evaluate(() => (window as unknown as { refreshAsks: { asked: number } }).refreshAsks.asked)
+const letThrough = (win: Page) => win.evaluate(() => (window as unknown as { releaseAsks: () => void }).releaseAsks())
+
+for (const [name, content, notice] of [
+  ['a rewrite', '# Changed source\n\nThe bytes changed before print verification, and the file is longer.\n', /Print failed · frozen: changed on disk/],
+  ['an append', '# Stable source\n\nThe original content.\n\nA paragraph written after the plan was built.\n', /Print failed · the file grew since this was laid out · Refresh, then print/]
+] as const) {
+  test(`print waits for the refresh before it verifies, and refuses ${name} of its source`, async () => {
+    const path = fixture(`print-race-${name.split(' ')[1]}.md`, '# Stable source\n\nThe original content.\n')
+    const l = await launch({ file: path, hooks: true, env: { TYPOSE_TEST_PRINT: '1' } })
+    await expect(l.win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 60_000 })
+    await waitIndexed(l.win)
+    await holdAsks(l.win)
+    fixture(`print-race-${name.split(' ')[1]}.md`, content)
+    const card = l.win.getByRole('region', { name: 'Reader card 1' })
+    await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('command', 'print'))
+    const sheet = card.getByRole('dialog', { name: /^Print / })
+    await expect(sheet).toBeVisible()
+    const before = await asked(l.win)
+    await sheet.getByRole('button', { name: 'Continue to print…' }).click()
+    // Print has asked, and nothing has verified or sent: it waits on the answer.
+    await expect.poll(() => asked(l.win)).toBeGreaterThan(before)
+    await expect(sheet.getByRole('status').filter({ hasText: 'Preparing print document' })).toBeVisible()
+    await expect(card.getByRole('status').filter({ hasText: /Print (failed|job sent)/ })).toHaveCount(0)
+    await letThrough(l.win)
+    await expect(card.getByRole('status').filter({ hasText: notice })).toBeVisible()
+    await expect(card.getByRole('status').filter({ hasText: 'Print job sent' })).toHaveCount(0)
+    expect(await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1)
+    expect(l.pageErrors).toEqual([])
+    await finish(l)
+  })
+}
