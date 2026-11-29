@@ -709,3 +709,39 @@ test('Rendered Refresh while code fences are still highlighting: the late give-b
   expect(refreshed, 'a fresh open of the same file').toBe(await allLit(fresh.win))
   await finish(fresh)
 })
+
+test("a transcript recognised late never takes the view, whichever way the first build's done and the growth reach the page", async () => {
+  const record = (type: string, uuid: string, parentUuid: string | null, content: unknown) =>
+    JSON.stringify({ type, uuid, parentUuid, timestamp: '2026-11-29T10:00:00.000Z', message: { role: type, content } }) + '\n'
+  const first = fixture('live-tail-late-open.jsonl', record('user', 'u0', null, 'Opened first'))
+  const short = fixture('live-tail-late.jsonl', record('user', 'v0', null, 'Only question') + record('assistant', 'v1', 'v0', 'Only answer'))
+  const l = await launch({ hooks: true, file: first })
+  const { win } = l
+  await expect(win.locator('[data-lens="rows"]')).toBeVisible({ timeout: 30_000 })
+  await settled(win)
+  // The build of the two-record file answers as a slow index would, not done; every read of it after that waits for the
+  // test, so no update has seen "done, and not a transcript" by the time the file has grown into one.
+  await win.evaluate(() => {
+    const core = (window as unknown as { typoseTest: TestHooks }).typoseTest.core, call = core.call.bind(core)
+    let builds = 0
+    core.call = async (method, params) => {
+      if (method !== 'structuredBuild') return call(method, params)
+      if (++builds === 1) return { ...(await call(method, params) as object), done: false, status: 'indexing' }
+      await new Promise<void>((done) => { (window as unknown as Record<string, () => void>).releaseBuild = done })
+      return call(method, params)
+    }
+  })
+  await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), short)
+  await expect(win.locator('.card-name')).toHaveText('live-tail-late.jsonl')
+  await expect(win.locator('[data-lens="rows"]')).toBeVisible({ timeout: 30_000 })
+  await expect.poll(() => win.evaluate(() => typeof (window as unknown as Record<string, unknown>).releaseBuild)).toBe('function')
+  appendFileSync(short, record('user', 'v2', 'v1', 'A third record'))
+  await expect(win.locator('.card-status')).toHaveText(/^3 lines/)
+  await win.evaluate(() => (window as unknown as { releaseBuild: () => void }).releaseBuild())
+  await expect(win.getByRole('tab', { name: 'Transcript', exact: true })).toBeEnabled()
+  await settled(win)
+  await expect(win.locator('[data-lens="rows"]')).toBeVisible()
+  await expect(win.locator('[data-lens="transcript"]')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})

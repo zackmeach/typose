@@ -546,13 +546,18 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     const opened = openedNow, ac = new AbortController()
     let active = true, prepared: StructuredSource | undefined, unsubscribe: (() => void) | undefined
     // Z95 (brief §7.9): a transcript recognised only after the build, as its file grew, adds its lens, never the view.
-    let late = false
+    // Until one has taken the view, a file seen to have grown, or to be done and no transcript, makes any later one late.
+    let late = false, took = false
     const adopt = (source: StructuredSource) => {
       prepared = source; structuredSource.current = source
       const update = () => {
         if (!active) return
         const info = source.info
-        late ||= info.done && !info.transcript
+        if (!took) {
+          const card = latest.current.card
+          late ||= card.kind === 'open' && card.opened === opened && (card.size ?? 0) > opened.size || info.done && !info.transcript
+          took = !!info.transcript?.ready && !late
+        }
         const off = info.status === 'locked' ? info.reason ?? 'Structured view unavailable' : !info.root && info.format !== 'jsonl' ? 'Couldn’t parse · showing Raw' : undefined
         const configured = info.format === 'jsonl' ? shared.settings?.lens_jsonl : info.format === 'yaml' ? shared.settings?.lens_yaml : shared.settings?.lens_json
         const preferred: LensName = configured === 'raw' ? 'raw' : info.format === 'jsonl' ? info.transcript?.ready && !late ? 'transcript' : 'rows' : 'tree'
