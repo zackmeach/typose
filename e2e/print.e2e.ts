@@ -177,7 +177,7 @@ test('Refresh, then print: Rendered built again over the longer file opens its s
   await finish(l)
 })
 
-test('the print diagram sanitizer drops SMIL animation, links and images but keeps the drawing', async () => {
+test('the print diagram sanitizer drops SMIL animation but keeps the drawing', async () => {
   const l = await launch({ file: fixture('print-svg.txt', 'x\n'), hooks: true })
   await waitOpen(l.win)
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0L5 5"><animateMotion dur="1s" path="M0 0L1 1"><mpath href="#p"/></animateMotion>'
