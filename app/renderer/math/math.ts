@@ -2,6 +2,7 @@
 import DOMPurify from 'dompurify'
 import 'katex/dist/katex.min.css'
 import { workerJobs } from '../worker-jobs'
+import { iconElement } from '../icons'
 import { MATH_MAX_BYTES, MATH_MAX_ELEMENTS, elementCount } from './limits'
 
 // Our own instance: the default one is shared with Mermaid, which must not inherit this hook.
@@ -44,7 +45,8 @@ function showProblem(el: HTMLElement, tex: string, message: string): void {
   const marker = document.createElement('span')
   marker.className = 'problem'
   marker.title = message
-  marker.textContent = '⚠'
+  marker.setAttribute('role', 'img'); marker.setAttribute('aria-label', 'Problem')
+  marker.append(iconElement('warning'))
   el.replaceChildren(marker, tex)
 }
 

@@ -96,6 +96,9 @@ body {
 }
 .sidebar-toggle {
   -webkit-app-region: no-drag;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 24px;
   height: 24px;
   border: none;
@@ -122,6 +125,9 @@ body {
 /* WCAG 2.5.8's 24 px target, within the bar: at 200% zoom the bar is 20 CSS px, and the spacing exception covers it. */
 .menu-button {
   -webkit-app-region: no-drag;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: 24px;
   height: min(24px, env(titlebar-area-height, 40px));
   font: inherit;
@@ -203,6 +209,9 @@ body {
 }
 .back-button {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 24px;
   height: 28px;
   padding: 0;
@@ -223,6 +232,12 @@ body {
 .file-icon {
   flex: none;
   color: var(--text2);
+}
+/* An icon button's svg is a block: an inline one would sit on a text baseline, off-centre. */
+.sidebar-toggle svg,
+.menu-button svg,
+.back-button svg {
+  display: block;
 }
 .card-breadcrumb {
   display: flex;
@@ -475,6 +490,9 @@ body {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 5px 8px;
+}
+.lens-dropdown svg {
+  vertical-align: -3px;
 }
 .lens-dropdown[data-focus-visible] {
   outline: 2px solid var(--accent);

@@ -1,16 +1,15 @@
-/** Small, fixed SVGs keep format marks independent of font glyph coverage. */
+import { Icon, type IconName } from './icons'
+
+/** A file's mark by its extension; `markdown` says a file is Markdown whatever it is called. */
 export function FileIcon({ path, markdown = false }: { path: string; markdown?: boolean }) {
-  const grid = /\.(csv|tsv)$/i.test(path)
-  const md = markdown || /\.(md|markdown)$/i.test(path)
-  return (
-    <svg className="file-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-      strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" data-format={grid ? 'grid' : md ? 'markdown' : 'text'}>
-      {grid ? <><rect x="2" y="2" width="12" height="12" rx="2" /><path d="M2 6h12M2 10h12M6 2v12" /></> : <>
-        <path d="M4 1.5h5l3 3v10H4zM9 1.5v3h3" />
-        {md ? <path d="M5.5 11V7.5l2 2.5 2-2.5V11" /> : <path d="M6 7h4M6 9.5h4M6 12h4" />}
-      </>}
-    </svg>
-  )
+  const name: IconName = markdown || /\.(md|markdown)$/i.test(path) ? 'markdown'
+    : /\.(csv|tsv)$/i.test(path) ? 'table'
+    : /\.(jsonl|ndjson)$/i.test(path) ? 'json-lines'
+    : /\.jsonc?$/i.test(path) ? 'json'
+    : /\.ya?ml$/i.test(path) ? 'list-tree'
+    : /\.log$/i.test(path) ? 'output'
+    : 'file-text'
+  return <Icon name={name} className="file-icon" />
 }
 
 export function AppIcon() {

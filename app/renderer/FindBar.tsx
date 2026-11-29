@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { EMPTY_FIND, findStatus, type FindController } from './find'
+import { Icon } from './icons'
 import './find.css'
 
 const subscribeEmpty = () => () => {}
@@ -23,10 +24,10 @@ export function FindBar({ controller, query, matchCase, onQuery, onCase, onClose
     <input type="search" aria-label="Find in file" placeholder="Find in file" value={query} maxLength={512}
       onChange={event => onQuery(event.target.value)} />
     <label className="find-case"><input type="checkbox" aria-label="Match case" checked={matchCase} onChange={event => onCase(event.target.checked)} />Aa</label>
-    <button type="button" aria-label="Previous match" title="Previous match (Shift+F3)" disabled={!controller || !query} onClick={() => controller?.next(-1)}>↑</button>
-    <button type="button" aria-label="Next match" title="Next match (F3)" disabled={!controller || !query} onClick={() => controller?.next(1)}>↓</button>
+    <button type="button" aria-label="Previous match" title="Previous match (Shift+F3)" disabled={!controller || !query} onClick={() => controller?.next(-1)}><Icon name="arrow-up" /></button>
+    <button type="button" aria-label="Next match" title="Next match (F3)" disabled={!controller || !query} onClick={() => controller?.next(1)}><Icon name="arrow-down" /></button>
     <span role="status" aria-live="polite" className="find-status">{controller ? findStatus(query, state) : 'Find unavailable in this view'}{controller && grew ? ' · File grew' : ''}</span>
     {controller && grew ? <button type="button" onClick={onRerun}>Search again</button> : null}
-    <button type="button" aria-label="Close find" title="Close find (Escape)" onClick={onClose}>×</button>
+    <button type="button" aria-label="Close find" title="Close find (Escape)" onClick={onClose}><Icon name="close" /></button>
   </div>
 }

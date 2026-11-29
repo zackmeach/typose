@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Button, Menu, MenuItem, MenuTrigger, Popover } from 'react-aria-components'
 import type { Command } from '../shared/protocol'
 import { COMMANDS } from '../shared/commands'
+import { Icon } from './icons'
 
 /** Linux says Quit, and binds Ctrl+Q to it (brief §3.2, §7.2). */
 export const LINUX = navigator.platform.startsWith('Linux')
@@ -17,7 +18,7 @@ export function AppMenu({ run, enabled = () => true }: { run: (command: Command)
   return (
     <MenuTrigger onOpenChange={setOpen}>
       <Button className="menu-button" aria-label="Menu">
-        ☰
+        <Icon name="menu" />
       </Button>
       <Popover className="menu-popover" placement="bottom start">
         <Menu className="menu" onAction={(key) => run(key as Command)}>

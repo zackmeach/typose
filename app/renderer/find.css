@@ -1,6 +1,7 @@
 .find-bar { display: flex; flex: none; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--surface); color: var(--text); font: 12px/20px var(--font-ui); }
 .find-bar input[type='search'] { width: 160px; min-width: 70px; flex: 1; padding: 5px 8px; border: 1px solid var(--border); border-radius: 4px; color: var(--text); background: var(--canvas); font: inherit; }
-.find-bar button { border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); min-width: 26px; min-height: 26px; font: inherit; }
+.find-bar button { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); min-width: 26px; min-height: 26px; font: inherit; }
+.find-bar button svg { display: block; }
 .find-bar button:disabled { opacity: .4; }
 .find-bar :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .go-to-bar { display: flex; flex: none; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--surface); color: var(--text); font: 12px/20px var(--font-ui); }

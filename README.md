@@ -111,4 +111,4 @@ See [`docs/code-signing-policy.md`](docs/code-signing-policy.md).
 
 ## License
 
-Typose source code is available under either the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option. [Bundled fonts](app/renderer/assets/fonts/README.md) and [vendored Rust crates](core/vendor/) carry their own notices and licenses.
+Typose source code is available under either the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option. [Bundled fonts](app/renderer/assets/fonts/README.md), [bundled icons](app/renderer/assets/icons/README.md) and [vendored Rust crates](core/vendor/) carry their own notices and licenses.

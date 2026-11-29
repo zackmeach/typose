@@ -3,6 +3,7 @@ import { Button, Dialog, Modal, ModalOverlay } from 'react-aria-components'
 import { MAX_DROP, type CapturedLocation, type Command, type Hello, type Opened } from '../shared/protocol'
 import { CoreCallError, type CoreClient } from './core'
 import { AppIcon, FileIcon } from './file-icon'
+import { Icon } from './icons'
 import { fileName } from './card'
 import { AppMenu, LINUX } from './menu'
 import { markPainted } from './perf'
@@ -948,7 +949,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
   return <>
     <header className={MAC ? 'titlebar mac' : 'titlebar'}>
       <span className="titlebar-start">{MAC ? null : <><AppIcon /><AppMenu run={run} enabled={commandEnabled} /></>}
-        <Button className="sidebar-toggle" aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'} onPress={() => setSidebarOpen(open => !open)}>»</Button>
+        <Button className="sidebar-toggle" aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'} onPress={() => setSidebarOpen(open => !open)}><Icon name="layout-sidebar-left-off" /></Button>
       </span>
       <span className="title" {...{ elementtiming: 'titlebar' }}>{windowTitle}</span>
     </header>
@@ -976,7 +977,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
                   focusCard(group.id)
                   if (recent.kind === 'folder') void pickFolder(undefined, recent.path)
                   else handles.current.get(group.id)?.open(recent.path)
-                }}><FileIcon path={recent.path} /><span>{fileName(recent.path)}<small>{recent.path}</small></span></button>)}</section> : null}
+                }}>{recent.kind === 'folder' ? <Icon name="folder" className="file-icon" /> : <FileIcon path={recent.path} />}<span>{fileName(recent.path)}<small>{recent.path}</small></span></button>)}</section> : null}
             </div>} />
           {index < groups.length - 1 ? <div className="card-divider" role="separator" aria-label="Card divider" aria-orientation="vertical" tabIndex={0}
             onDoubleClick={() => updateGroups(groupRef.current.map(item => ({ ...item, weight: 1 })))}

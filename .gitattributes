@@ -4,3 +4,4 @@
 app/bin/typose text eol=lf
 
 app/renderer/assets/fonts/LICENSE-*.txt text eol=lf whitespace=-blank-at-eol
+app/renderer/assets/icons/LICENSE-*.txt text eol=lf whitespace=-blank-at-eol

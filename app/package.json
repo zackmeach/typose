@@ -39,6 +39,14 @@
           "README.md",
           "LICENSE-*.txt"
         ]
+      },
+      {
+        "from": "renderer/assets/icons",
+        "to": "third-party/icons",
+        "filter": [
+          "README.md",
+          "LICENSE-*.txt"
+        ]
       }
     ],
     "asarUnpack": [

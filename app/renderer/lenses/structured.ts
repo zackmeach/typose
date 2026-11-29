@@ -7,6 +7,7 @@ import { copySourceSpan } from './source-copy'
 import { SourceCopyQueue } from './source-copy-queue'
 import { TranscriptView } from './transcript-view'
 import { RenderedImages } from './images'
+import { iconElement, type IconName } from '../icons'
 import type { LocalGesture } from '../reader-window'
 import { printLines } from './raw'
 import { PRINT_LINES_PER_PAGE, type PrintPayload, type PrintPlan } from '../print'
@@ -304,7 +305,7 @@ export class StructuredLens {
   private async toggleRow(record: StructuredRow, wrapper: HTMLElement, expand: HTMLButtonElement): Promise<void> {
     if (wrapper.querySelector(':scope > .jsonl-detail')) { this.collapse(record.line, wrapper); return }
     const panel = el('div', undefined, 'jsonl-detail')
-    wrapper.append(panel); expand.textContent = '⌄'; expand.setAttribute('aria-expanded', 'true')
+    wrapper.append(panel); expand.replaceChildren(iconElement('chevron-down')); expand.setAttribute('aria-expanded', 'true')
     if (this.mode === 'rows') {
       this.expanded.set(record.line, wrapper); this.resize?.observe(wrapper)
       for (const [line, open] of this.expanded) if (this.expanded.size > EXPANDED && line !== record.line) this.collapse(line, open)
@@ -324,7 +325,7 @@ export class StructuredLens {
   private collapse(line: number, wrapper: HTMLElement): void {
     const panel = wrapper.querySelector(':scope > .jsonl-detail'), expand = wrapper.querySelector<HTMLElement>('.jsonl-expand')
     if (panel) { this.mounted -= panel.querySelectorAll('.tree-entry').length; panel.remove() }
-    if (expand) { expand.textContent = expand.dataset.closed ?? '›'; expand.setAttribute('aria-expanded', 'false') }
+    if (expand) { expand.replaceChildren(iconElement(expand.dataset.closed as IconName)); expand.setAttribute('aria-expanded', 'false') }
     if (this.expanded.get(line) !== wrapper) return
     this.expanded.delete(line); this.resize?.unobserve(wrapper)
     if (!this.mountedRows.has(line)) wrapper.remove()
@@ -350,7 +351,8 @@ export class StructuredLens {
     wrapper.dataset.start = String(node.keySpan?.start ?? node.span.start); wrapper.dataset.end = String(node.span.end); wrapper.dataset.children = String(node.children ?? 0)
     row.setAttribute('role', 'treeitem'); row.setAttribute('aria-level', String(depth + 1)); row.setAttribute('aria-selected', 'false'); row.tabIndex = 0
     const children = el('div', undefined, 'tree-children')
-    const fold = el('button', node.container !== undefined ? '›' : ' ', 'tree-fold')
+    const fold = el('button', undefined, 'tree-fold')
+    if (node.container !== undefined) fold.append(iconElement('chevron-right'))
     fold.type = 'button'; fold.disabled = node.container === undefined || depth >= 100
     fold.setAttribute('aria-label', `Expand ${node.key ?? path}`)
     if (!fold.disabled) {
@@ -382,7 +384,7 @@ export class StructuredLens {
     }
     const toggle = async () => {
       if (node.container === undefined || depth >= 100) return
-      expanded = !expanded; fold.textContent = expanded ? '⌄' : '›'; children.hidden = !expanded
+      expanded = !expanded; fold.replaceChildren(iconElement(expanded ? 'chevron-down' : 'chevron-right')); children.hidden = !expanded
       fold.setAttribute('aria-label', `${expanded ? 'Collapse' : 'Expand'} ${node.key ?? path}`)
       fold.setAttribute('aria-expanded', String(expanded))
       row.setAttribute('aria-expanded', String(expanded))
@@ -438,8 +440,8 @@ export class StructuredLens {
     const wrapper = el('div', undefined, 'jsonl-entry'), line = el('div', undefined, `jsonl-row ${record.status === 'failed' ? 'structured-problem' : ''}`)
     const chosen = this.selected?.start === record.span.start && this.selected.end === record.span.end
     line.tabIndex = 0; line.setAttribute('role', 'row'); line.setAttribute('aria-selected', String(chosen)); wrapper.dataset.line = String(record.line); wrapper.dataset.state = 'ready'
-    const closed = record.status === 'failed' ? '!' : '›', expand = el('button', closed, 'jsonl-expand')
-    expand.type = 'button'; expand.dataset.closed = closed; expand.disabled = !record.root && !large(record); expand.setAttribute('aria-label', `Expand row ${record.line + 1}`); expand.setAttribute('aria-expanded', 'false')
+    const closed: IconName = record.status === 'failed' ? 'error' : 'chevron-right', expand = el('button', undefined, 'jsonl-expand')
+    expand.append(iconElement(closed)); expand.type = 'button'; expand.dataset.closed = closed; expand.disabled = !record.root && !large(record); expand.setAttribute('aria-label', `Expand row ${record.line + 1}`); expand.setAttribute('aria-expanded', 'false')
     const time = el('time', clock(record.timestamp), 'jsonl-time'), type = el('span', record.type ?? '', 'jsonl-type csv-value-pill')
     if (record.timestamp) time.title = record.timestamp
     if (record.type) type.dataset.tint = tint(record.type)

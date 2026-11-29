@@ -68,6 +68,9 @@
 }
 .file-tab-close,
 .file-tab-chooser {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
   border: none;
   background: none;
@@ -77,6 +80,14 @@
   height: 24px;
   width: 24px;
   padding: 0;
+}
+.file-tab-close svg,
+.file-tab-chooser svg {
+  display: block;
+}
+.menu-check {
+  margin-right: 4px;
+  vertical-align: -3px;
 }
 .file-tab-close {
   margin: 0 2px 0 4px;

@@ -9,6 +9,7 @@ import { extendSelection, nextGridSort, selectCell, selectColumn, selectRow, typ
 import { GridCopyJob } from './grid-copy'
 import { PRINT_LINES_PER_PAGE, type PrintPayload, type PrintPlan } from '../print'
 import { GridColumns } from './grid-columns'
+import { iconElement } from '../icons'
 
 const ROW = 28
 const HEADER = 28
@@ -127,7 +128,7 @@ export class GridLens {
     this.findExcerpt.setAttribute('aria-live', 'polite')
     this.findExcerpt.setAttribute('aria-label', 'Current CSV match')
     this.actionsButton.type = 'button'
-    this.actionsButton.textContent = '⋯'
+    this.actionsButton.append(iconElement('ellipsis'))
     this.actionsButton.setAttribute('aria-label', 'Grid actions')
     this.actionsButton.setAttribute('aria-haspopup', 'menu')
     this.actionsButton.setAttribute('aria-expanded', 'false')
@@ -434,7 +435,7 @@ export class GridLens {
       const name = meta?.name || `Column ${column + 1}`
       if (node.dataset.type !== meta?.type || node.dataset.name !== name) {
         const icon = make('span', 'csv-type-icon'); icon.setAttribute('aria-hidden', 'true')
-        icon.textContent = ({ text: 'T', number: '#', date: '◷', boolean: '◐', url: '↗' } as const)[meta?.type ?? 'text']
+        icon.append(iconElement(({ text: 'symbol-string', number: 'symbol-numeric', date: 'calendar', boolean: 'symbol-boolean', url: 'link' } as const)[meta?.type ?? 'text']))
         node.replaceChildren(icon, document.createTextNode(name)); node.dataset.type = meta?.type ?? 'text'; node.dataset.name = name
       }
       node.setAttribute('aria-label', name)

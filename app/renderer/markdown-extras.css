@@ -13,6 +13,7 @@
 .md-diagram iframe { width: 100%; border: 0; }
 .tp-math { overflow-wrap: normal; }
 .tp-math[data-display="1"] { display: block; overflow-x: auto; }
+.problem svg { vertical-align: -3px; }
 .md-code-copy { float: right; opacity: 0; }
 pre:hover > .md-code-copy, pre:focus-within > .md-code-copy { opacity: 1; }
 .md-outline { position: sticky; top: calc(100% - 48px); float: right; height: 0; margin-right: 18px; z-index: 4; }
