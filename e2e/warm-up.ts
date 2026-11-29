@@ -10,10 +10,11 @@ import { join, resolve } from 'node:path'
 export default async function warmUp(): Promise<void> {
   if (process.platform !== 'linux') return
   const main = resolve(__dirname, '../app/out-hooks/main/index.js')
-  if (!existsSync(main)) return
-  const userData = mkdtempSync(join(tmpdir(), 'typose-e2e-warm-'))
+  if (!existsSync(main)) return console.log(`e2e warm-up: skipped, ${main} isn't built`)
+  let userData: string | undefined
   const started = Date.now()
   try {
+    userData = mkdtempSync(join(tmpdir(), 'typose-e2e-warm-'))
     const app = await electron.launch({ args: [main, `--user-data-dir=${userData}`] })
     try {
       await app.firstWindow()
@@ -22,11 +23,20 @@ export default async function warmUp(): Promise<void> {
       while (!(await shown()) && Date.now() - started < 30_000) await new Promise((tick) => setTimeout(tick, 100))
       console.log(`e2e warm-up: the first launch ${(await shown()) ? 'showed its window' : 'had not shown its window'} after ${Date.now() - started} ms`)
     } finally {
-      await app.close()
+      // As `finish` does (app.ts): an app that quit can stay alive (issue 115), and Playwright's close waits for its exit.
+      const proc = app.process()
+      await Promise.race([app.close().catch(() => {}), new Promise((ok) => setTimeout(ok, 15_000))])
+      if (proc.exitCode === null && proc.signalCode === null) {
+        console.log(`e2e warm-up: pid ${proc.pid} was still alive 15 s after its close and was killed`)
+        proc.kill('SIGKILL')
+      }
     }
   } catch (e) {
     console.log(`e2e warm-up failed, the tests run anyway: ${String(e)}`)
-  } finally {
-    rmSync(userData, { recursive: true, force: true })
+  }
+  try {
+    if (userData) rmSync(userData, { recursive: true, force: true })
+  } catch {
+    // a profile a dying process still holds is left for the runner to discard
   }
 }
