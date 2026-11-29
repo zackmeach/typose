@@ -407,13 +407,15 @@ export class StructuredLens {
    *  next once appended records fill it, as Raw follows from the end. */
   private async page(start: number, follow = false): Promise<void> {
     if (!this.paid) return
+    // Set now, not when the answer lands: a source update in between pages again from here, not from the page before.
+    this.pageStart = start
     const epoch = ++this.serial, end = follow && this.lastPage && this.size > this.opened.size
     this.shown = { columns: this.source.info.columns ?? 0, done: this.source.info.done }
     const result = await this.core.call('structuredRows', { ref: this.source.info.ref, start, count: 100 }, this.abort.signal)
     if (this.stopped || epoch !== this.serial) return
     if (end && result.nextLine !== undefined && result.rows.length >= 100) { this.history.push(start); return this.page(result.nextLine, true) }
     this.lastPage = result.done || result.rows.length < 100
-    this.line = result.rows[0]?.line ?? start; this.pageStart = start; this.mounted = 0
+    this.line = result.rows[0]?.line ?? start; this.mounted = 0
     const pageBody = el('div')
     if (this.mode === 'table') await this.table(result.rows, pageBody)
     else for (const row of result.rows) pageBody.append(this.row(row))
@@ -422,10 +424,12 @@ export class StructuredLens {
     if (this.history.length) { const previous = el('button', 'Previous rows'); previous.onclick = () => { const back = this.history.pop()!; void this.page(back).catch(e => this.error(e)) }; nav.append(previous) }
     if (result.nextLine !== undefined) { const next = el('button', 'Next rows'); next.onclick = () => { this.history.push(start); void this.page(result.nextLine!).catch(e => this.error(e)) }; nav.append(next) }
     nav.append(el('span', `Source lines ${result.rows[0] ? result.rows[0].line + 1 : start + 1}–${result.rows.at(-1) ? result.rows.at(-1)!.line + 1 : start + 1}${result.done ? '' : ' · indexing…'}`)); pageBody.append(nav)
-    // Z95: drawn again as the file grows, the keyboard stays on its row, or in the lens once the row is off the page.
-    const focused = this.content.contains(document.activeElement) ? document.activeElement!.closest<HTMLElement>('tr[data-line]') : null
+    // Z95: drawn again as the file grows, the keyboard stays on its row, or on its paging or columns button, or in the lens once either is gone.
+    const active = this.content.contains(document.activeElement) ? document.activeElement as HTMLElement : null
+    const focused = active?.closest<HTMLElement>('tr[data-line]') ?? null, label = active instanceof HTMLButtonElement ? active.textContent : null
     this.content.replaceChildren(pageBody)
     if (focused) (pageBody.querySelector<HTMLElement>(`tr[data-line="${focused.dataset.line}"]`) ?? this.element).focus({ preventScroll: true })
+    else if (active) ([...pageBody.querySelectorAll('button')].find(button => button.textContent === label) ?? this.element).focus({ preventScroll: true })
   }
   private row(record: StructuredRow): HTMLElement {
     const wrapper = el('div', undefined, 'jsonl-entry'), line = el('div', undefined, `jsonl-row ${record.status === 'failed' ? 'structured-problem' : ''}`)
