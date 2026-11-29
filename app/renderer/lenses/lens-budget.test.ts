@@ -3,12 +3,12 @@ import { LensBudget } from './lens-budget'
 
 it('keeps worker model and mounted UI charges additive and releases a locked/disposed model', async () => {
   const budget = new LensBudget({ call: async () => true }, 1, 1, 1, 10, 10)
-  await budget.reserveModel(1, 100)
+  await budget.growModel(1, 100)
   await budget.reserveGrid(1, 32)
   expect(budget.snapshot()).toMatchObject({ model: 100, grid: 32, total: 142 })
   await budget.reserveGrid(1, 16)
   expect(budget.snapshot()).toMatchObject({ model: 100, grid: 32, total: 142 })
-  await budget.reserveModel(1, 0)
+  await budget.growModel(1, -100)
   expect(budget.snapshot().total).toBe(42)
 })
 

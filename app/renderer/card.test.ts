@@ -84,10 +84,10 @@ it('Z95: a run that continues the index after an append keeps the settled status
   expect(view(open({ bytes: 500, size: 2000 })).progress).toBe(0.25)
   expect(view(open({ indexed: true, cantFollow: true }))).toMatchObject({ status: '1,234,567 lines · UTF-8',
     banner: { text: "Can't follow · memory budget is full", action: 'Retry' }, body: { raw: true } })
-  // Retry only works where the card follows (Raw, and a JSONL file's Rows, Table and Transcript): another lens shows no banner for it.
-  expect(view(open({ opened: opened({ format: 'markdown' }), indexed: true, cantFollow: true, lens: 'rendered' })).banner).toBeNull()
-  for (const lens of ['rows', 'table', 'transcript'] as const)
-    expect(view(open({ opened: opened({ format: 'jsonl' }), indexed: true, cantFollow: true, lens })).banner?.action, lens).toBe('Retry')
+  // Every lens says it: Grid, Tree and Rendered are asked about their file too, and Retry asks for them, or they would
+  // never hear of a growth again.
+  for (const [lens, format] of [['rendered', 'markdown'], ['grid', 'csv'], ['tree', 'json'], ['rows', 'jsonl'], ['table', 'jsonl'], ['transcript', 'jsonl']] as const)
+    expect(view(open({ opened: opened({ format }), indexed: true, cantFollow: true, lens })).banner?.action, lens).toBe('Retry')
   // A freeze is the stronger news.
   expect(view(open({ indexed: true, cantFollow: true, frozen: 'changed on disk' })).banner).toEqual({ text: 'Changed on disk', action: 'Reload (Ctrl+R)' })
   // A JSONL card keeps its counts while Raw's index continues.
@@ -105,6 +105,7 @@ it('Z95: Grid, Tree and Rendered say the file grew once it is longer than they w
     expect(view({ ...card, size: 101 }).banner, lens).toEqual(grew)
     expect(view({ ...card, size: 101, builtAt: 101 }).banner, lens + ', built from that length').toBeNull()
     expect(view({ ...card, size: 150, builtAt: 101 }).banner, lens + ', grown again').toEqual(grew)
+    expect(view({ ...card, size: 101, cantFollow: true }).banner, lens + ', grown, then a growth refused: Refresh shows what was had').toEqual(grew)
     expect(view({ ...card, size: 101, frozen: 'changed on disk' }).banner, lens + ', the freeze wins').toEqual({ text: 'Changed on disk', action: 'Reload (Ctrl+R)' })
     expect(view({ ...card, size: 101, refused: true }).banner?.text, lens + ', so does a refused reload').toBe("Can't reload: Typose's memory budget is full")
   }

@@ -1,5 +1,5 @@
 import { type Page, expect } from '@playwright/test'
-import { mkdirSync } from 'node:fs'
+import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { FIXTURES, assertNetLog, finish, fixture, launch, test, waitIndexed, waitOpen } from './app'
 
@@ -158,3 +158,21 @@ for (const [name, content, notice] of [
     await finish(l)
   })
 }
+
+test('Refresh, then print: Rendered built again over the longer file opens its sheet, with its lines', async () => {
+  const path = fixture('print-after-refresh.md', '# One\n\nfirst\n')
+  const l = await launch({ file: path, hooks: true, env: { TYPOSE_TEST_PRINT: '1' } })
+  await expect(l.win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 60_000 })
+  await waitIndexed(l.win)
+  const card = l.win.getByRole('region', { name: 'Reader card 1' })
+  appendFileSync(path, '\nsecond\n\nthird\n\nfourth\n')
+  await card.locator('.banner').filter({ hasText: 'File grew · Refresh' }).getByRole('button', { name: 'Refresh' }).click()
+  await expect(l.win.locator('.md-scroller')).toContainText('fourth')
+  await expect(card.locator('.card-status')).toHaveText('9 lines · UTF-8')
+  await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('command', 'print'))
+  const sheet = card.getByRole('dialog', { name: 'Print print-after-refresh.md' })
+  await expect(sheet).toBeVisible()
+  await expect(sheet.getByText('9 lines · estimated 1 pages')).toBeVisible()
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})

@@ -13,7 +13,7 @@ const card = (over: Partial<OpenCard> = {}): OpenCard => ({ kind: 'open', path: 
   bytes: 10, indexed: true, lens: 'raw', ...over })
 const VIEW: ViewRef = { session: 1, surface: 1, id: 1, doc: 1, gen: 1 }
 
-it('asks about Raw, Rows, Table or Transcript once the first index is done, unless frozen, empty, in another lens, or stopped for memory (that is Retry’s); Grid, Tree and Rendered are asked too, but never for Retry', () => {
+it('asks about Raw, Rows, Table or Transcript once the first index is done, unless frozen, empty, or stopped for memory (that is Retry’s); Grid, Tree and Rendered are asked too, and Retry asks for them as well', () => {
   expect(follows(card())).toBe(true)
   expect(follows(card({ lens: undefined }))).toBe(true)
   expect(follows(card({ indexed: false, indexedOnce: true })), 'a continuation runs').toBe(true)
@@ -26,7 +26,7 @@ it('asks about Raw, Rows, Table or Transcript once the first index is done, unle
     expect(follows(card({ lens, indexed: false })), lens + ', the first index running').toBe(false)
     expect(follows(card({ lens, frozen: 'changed on disk' })), lens + ', frozen').toBe(false)
     expect(follows(card({ lens, cantFollow: true })), lens + ', stopped for memory').toBe(false)
-    expect(follows(card({ lens, cantFollow: true }), true), lens + ': Retry is not theirs').toBe(false)
+    expect(follows(card({ lens, cantFollow: true }), true), lens + ': Retry asks, or the poll stops for good').toBe(true)
     expect(follows(card({ lens }), true), lens).toBe(false)
   }
   expect(follows(card({ cantFollow: true }))).toBe(false)

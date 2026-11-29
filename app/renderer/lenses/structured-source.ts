@@ -12,9 +12,6 @@ export interface StructuredSource {
   subscribe?(listener: () => void): () => void
   /** Z95: the file grew, or Retry asked again: a JSONL index goes on in the core, and is read until it's done. */
   grew?(): void
-  /** Z95: a source that replaces this one (Refresh over a grown file) holds the model charge from here: this one's
-   *  `dispose` leaves it. */
-  handOver?(): void
   /** Z95: whether Transcript is the lens showing, which re-finishes its graph as the file grows (plan decision 12). */
   showing?(transcript: boolean): void
   dispose(): void
@@ -83,8 +80,11 @@ export async function prepareStructured(core: CoreClient, opened: Opened, budget
   const locked = (reason: string): StructuredSource => ({ info: { ref, format: 'yaml', status: 'locked', reason, done: true, problems: [] }, children: async () => ({ nodes: [] }), dispose() {} })
   const size = grown ?? opened.size
   if (size > YAML_MAX_BYTES) return locked('YAML Tree shows files up to 8 MiB')
-  // Includes decoder/transport overlap, UTF-16→byte map, bounded CST/AST/projection and engine object overhead.
-  if (!budget || !await budget.reserveModel(opened.gen, (64 << 20) + size * 128)) {
+  // Includes decoder/transport overlap, UTF-16→byte map, bounded CST/AST/projection and engine object overhead. Each
+  // source adds its own and gives it back once: a rebuild runs, and is charged, beside the Tree it replaces until the
+  // swap disposes that one; one that fails or is cancelled gives back only its own.
+  const charge = (64 << 20) + size * 128
+  if (!budget || !await budget.growModel(opened.gen, charge)) {
     // A hand-off froze the budget, not the ledger: no lock. The hand-off ends this display, whose cleanup aborts `signal`.
     if (budget?.frozen(opened.gen)) {
       if (!signal.aborted) await new Promise(done => signal.addEventListener('abort', done, { once: true }))
@@ -92,16 +92,15 @@ export async function prepareStructured(core: CoreClient, opened: Opened, budget
     }
     return locked('YAML Tree unavailable · memory budget is full')
   }
-  // A rebuild's charge replaces the one held, which its predecessor leaves in place until the swap (`handOver`): a rebuild
-  // that fails or is cancelled leaves it for the predecessor, which still shows.
-  let handedOver = grown !== undefined
-  if (signal.aborted) { if (!handedOver) await budget.reserveModel(opened.gen, 0); throw new Error('Cancelled') }
+  let released: Promise<boolean> | undefined
+  const release = () => released ??= budget.growModel(opened.gen, -charge)
+  if (signal.aborted) { await release(); throw new Error('Cancelled') }
   let worker: Worker
   try { worker = new Worker(new URL('./yaml.worker.ts', import.meta.url), { type: 'module' }) }
-  catch (error) { if (!handedOver) await budget.reserveModel(opened.gen, 0); return locked(String(error)) }
+  catch (error) { await release(); return locked(String(error)) }
   let serial = 0
   const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>()
-  const dispose = () => { worker.terminate(); for (const job of pending.values()) job.reject(new Error('YAML worker disposed')); pending.clear(); if (!handedOver) void budget.reserveModel(opened.gen, 0) }
+  const dispose = () => { worker.terminate(); for (const job of pending.values()) job.reject(new Error('YAML worker disposed')); pending.clear(); void release() }
   signal.addEventListener('abort', dispose, { once: true })
   worker.onmessage = event => { const job = pending.get(event.data.id); if (!job) return; pending.delete(event.data.id); if (event.data.error) job.reject(new Error(event.data.error)); else job.resolve(event.data.result) }
   worker.onerror = event => { for (const job of pending.values()) job.reject(new Error(event.message)); pending.clear() }
@@ -121,8 +120,7 @@ export async function prepareStructured(core: CoreClient, opened: Opened, budget
       new Promise<never>((_, reject) => { watchdog = setTimeout(() => { worker.terminate(); reject(new Error(`YAML Tree took longer than ${YAML_BUILD_MS / 1000} s to build · use Raw`)) }, YAML_BUILD_MS) })])
       .finally(() => clearTimeout(watchdog))
     if (!await core.call('sourceVerify', { view, start: 0, end: size }, signal)) throw new CoreCallError('Frozen', 'Source changed while parsing YAML; reload')
-    handedOver = false // this one is the live one now
     const info: StructuredInfo = { ref, format: 'yaml', status: built.problems.some(p => p.kind === 'parse') ? 'partial' : 'ready', done: true, ...built }
-    return { info, children: (container, start) => call('children', { container, start, count: 128 }), handOver: () => { handedOver = true }, dispose }
-  } catch (error) { dispose(); if (!handedOver) await budget.reserveModel(opened.gen, 0); if (signal.aborted || error instanceof CoreCallError && error.code === 'Frozen') throw error; return locked(String(error)) }
+    return { info, children: (container, start) => call('children', { container, start, count: 128 }), dispose }
+  } catch (error) { dispose(); await release(); if (signal.aborted || error instanceof CoreCallError && error.code === 'Frozen') throw error; return locked(String(error)) }
 }

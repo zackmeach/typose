@@ -575,7 +575,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       rebuildTree.current = async size => {
         const next = await prepareStructured(core, opened, budgetFor(opened), ac.signal, size)
         if (!active || next.info.status === 'locked') { next.dispose(); if (!active) return false; throw new Error(next.info.reason ?? 'Structured view unavailable') }
-        prepared?.handOver?.(); prepared?.dispose(); unsubscribe?.()
+        prepared?.dispose(); unsubscribe?.() // the old worker, and its share of the model charge, go here
         adopt(next)
         return true
       }
@@ -646,7 +646,8 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       if (!(error instanceof CoreCallError && (error.code === 'Cancelled' || error.code === 'Stale' || error.code === 'CoreGone')))
         shared.notice(`Cannot refresh · ${error instanceof Error ? error.message : String(error)}`)
     } finally { refreshing.current = false }
-    if (ok) setCard(d => d.kind === 'open' && d.opened === c.opened ? { ...d, builtAt: Math.max(d.builtAt ?? 0, size), lens: target } : d)
+    // A switch made while the build was out wins, unless it was back to the lens this built.
+    if (ok) setCard(d => d.kind === 'open' && d.opened === c.opened ? { ...d, builtAt: Math.max(d.builtAt ?? 0, size), lens: (d.lens ?? 'raw') === (c.lens ?? 'raw') || picked.current === target ? target : d.lens } : d)
     return ok
   }
 
@@ -1485,7 +1486,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       <LensHost {...host} mode="grid" csv={card.csv} csvOptions={card.csvOptions ?? CSV_OPTIONS}
         onCsvInfo={info => setCard(c => c.kind === 'open' && c.opened === card.opened && c.csv?.ref.revision === info.ref.revision ? { ...c, csv: info } : c)} />
     ) : 'rendered' in shown.body && card.build ? (
-      <LensHost {...host} mode="rendered" build={card.build}
+      <LensHost {...host} mode="rendered" build={card.build} builtAt={card.builtAt}
         onExecutable={(href, path) => setSheet({ name: fileName(path), path, link: true,
           subject: { session: currentSession.current, doc: card.opened.doc, gen: card.opened.gen, href } })}
         onShowRaw={(line) => {
@@ -1710,7 +1711,11 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         <div className="file-card-panel" style={settings?.active ? { visibility: 'hidden' } : undefined} inert={settings?.active || undefined} aria-hidden={settings?.active || undefined} id={'file-card-' + id} role={snapshot.selected ? 'tabpanel' : undefined} aria-labelledby={snapshot.selected ? `file-label-${snapshot.selected}` : undefined}>
         {(workspaceNotice || focused && windowNotice) ? <div className="banner" role="status">{workspaceNotice || windowNotice}</div> : null}
         {findOpen ? <FindBar controller={findController} query={findQuery} matchCase={findCase} onQuery={setFindQuery} onCase={setFindCase} onClose={() => findAction('close')}
-          grew={!!findQuery && foundAt !== undefined && card.kind === 'open' && (card.size ?? card.opened.size) > foundAt} onRerun={() => setFindRun(n => n + 1)} /> : null}
+          grew={!!findQuery && foundAt !== undefined && card.kind === 'open' && (card.size ?? card.opened.size) > foundAt} onRerun={() => {
+            // A snapshot lens searches what it built: it is built again, and its new mount runs the query over that.
+            const showing = card.kind === 'open' ? card.lens ?? 'raw' : 'raw'
+            if (SNAPSHOT_LENSES.includes(showing)) void refreshLens(showing); else setFindRun(n => n + 1)
+          }} /> : null}
         {goToOpen ? (
           <form className="go-to-bar" aria-label={`Go to ${card.kind === 'open' && card.csv ? 'row' : 'line'}`} onSubmit={submitGoTo}>
             <label htmlFor={`go-to-${id}`}>Go to {card.kind === 'open' && card.csv ? 'row' : 'line'}</label>
@@ -1819,6 +1824,8 @@ interface LensHostProps {
   csvOptions?: CsvOptions
   onCsvInfo?(info: CsvInfo): void
   build?: MdBuild
+  /** Z95: the length `build` was made from, once a Refresh made it. */
+  builtAt?: number
   onFrozen(why: string): void
   notice(message: string): void
   onShowRaw(line: number): void
@@ -1829,12 +1836,12 @@ interface LensHostProps {
 }
 
 /** Mounts Raw or Rendered into the card body. A switch or Reload of this document keeps the previous lens's top line. */
-function LensHost({ core, onFind, session, budget, retained, lens, jumpTo, place, hadFocus, restoreFocus, atLine, opened, name, size, lines, indexed, limits, frozen, mode, build, csv, csvOptions, onCsvInfo, structured, onRows, onFrozen, notice, onShowRaw, onOpenLocal, onExecutable, onDisposed }: LensHostProps) {
+function LensHost({ core, onFind, session, budget, retained, lens, jumpTo, place, hadFocus, restoreFocus, atLine, opened, name, size, lines, indexed, limits, frozen, mode, build, builtAt, csv, csvOptions, onCsvInfo, structured, onRows, onFrozen, notice, onShowRaw, onOpenLocal, onExecutable, onDisposed }: LensHostProps) {
   const host = useRef<HTMLDivElement>(null)
   const handlers = useRef({ onFrozen, onShowRaw, onOpenLocal, onExecutable, onDisposed, onCsvInfo, notice })
   handlers.current = { onFrozen, onShowRaw, onOpenLocal, onExecutable, onDisposed, onCsvInfo, notice }
-  const live = useRef({ size, lines })
-  live.current = { size, lines }
+  const live = useRef({ size, lines, indexed })
+  live.current = { size, lines, indexed }
   useEffect(() => {
     // `place` outlives the document. Use it only for the document that saved it, so a second file opens at `atLine`
     // (or the top). Clear it only after that check: Reload is the same document, and its line has to survive.
@@ -1861,12 +1868,16 @@ function LensHost({ core, onFind, session, budget, retained, lens, jumpTo, place
         kept.view.resume(host.current!, at)
       } else {
         kept?.view.dispose()
+        // Z95: a tree made again for this generation (Refresh) starts from its build's base. The one it replaces is gone,
+        // and with it all that its highlighting, math, diagrams and images were granted.
+        void budget?.reserveRendered(opened.gen, renderedCharge(build))
         const made = new RenderedLens(host.current!, core, opened, build, limits, {
           onFrozen: onFrozenHere, atLine: at, onShowRaw: (line) => handlers.current.onShowRaw(line),
           notice: message => handlers.current.notice(message),
           onOpenLocal: (target, path, gesture) => handlers.current.onOpenLocal(target, path, gesture), budget: budget ?? undefined,
-          onExecutable: (href, path) => handlers.current.onExecutable?.(href, path)
+          onExecutable: (href, path) => handlers.current.onExecutable?.(href, path), size: builtAt
         })
+        made.setLineCount(live.current.lines) // over a grown card, as Raw and Tree
         retained.current = { session, doc: opened.doc, gen: opened.gen, view: made }
         view = made
       }
@@ -1878,6 +1889,7 @@ function LensHost({ core, onFind, session, budget, retained, lens, jumpTo, place
       view = raw
     }
     lens.current = view
+    if (live.current.indexed) view.indexDone() // a lens mounted after the index finished (a switch, a Refresh): print waits on it
     onFind(view.find)
     // A Markdown reload mounts Raw first, then Rendered. Focusing Raw would consume the flag before Rendered exists.
     const interim = restoreFocus.current && mode === 'raw' && opened.format === 'markdown' && !opened.blank

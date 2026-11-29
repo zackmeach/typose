@@ -154,7 +154,7 @@ export function view(card: DisplayCard): CardView {
           : frozen
             ? { text: 'Changed on disk', action: 'Reload (Ctrl+R)' }
             : SNAPSHOT_LENSES.includes(showing) && size > (card.builtAt ?? opened.size) ? { text: 'File grew', action: GREW_REFRESH }
-            : card.cantFollow && ['raw', 'rows', 'table', 'transcript'].includes(showing) ? { text: "Can't follow · memory budget is full", action: FOLLOW_RETRY }
+            : card.cantFollow ? { text: "Can't follow · memory budget is full", action: FOLLOW_RETRY }
             : parseFailure ? { text: `Couldn’t parse as ${opened.format.toUpperCase()} · showing Raw · ${parseProblem.line ? `line ${parseProblem.line}${parseProblem.column ? `, col ${parseProblem.column}` : ''}` : `byte ${parseProblem.first.start}`}`, action: 'View problem in Raw' } : null,
         body: opened.blank ? { message: 'Empty file', actions: [] } : showing === 'rendered' ? { rendered: true } : showing === 'grid' ? { grid: true } : showing !== 'raw' ? { structured: true } : { raw: true },
         lenses: markdown ? { showing, renderedOff: card.renderedOff ? RENDERED_OFF[card.renderedOff] : undefined } :

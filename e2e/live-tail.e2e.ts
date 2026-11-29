@@ -3,7 +3,7 @@
 // page read then still freezes the document. So each append waits for the reads before it to end, and nothing scrolls.
 import { type Page, expect } from '@playwright/test'
 import { appendFileSync, closeSync, openSync, writeSync } from 'node:fs'
-import { type TestHooks, debugStats, finish, fixture, holdReply, launch, test, visibleRows, waitIndexed, waitOpen } from './app'
+import { type TestHooks, debugStats, finish, fixture, holdReply, launch, recordClipboard, test, visibleRows, waitIndexed, waitOpen } from './app'
 
 /** What the card's status said at each change from here on, with " +bar" while the progress line showed. */
 async function watchStatus(win: Page): Promise<() => Promise<string[]>> {
@@ -475,20 +475,25 @@ test('a JSON Tree says the file grew and rebuilds on Refresh: the text after the
   await finish(l)
 })
 
-test('a YAML Tree says the file grew and rebuilds on Refresh over the whole of the longer file', async () => {
+test('a YAML Tree says the file grew and rebuilds on Refresh over the whole of the longer file, its model charged once', async () => {
   const file = fixture('live-tail-tree.yaml', 'first: one\n')
   const l = await launch({ hooks: true, file })
   const { win } = l
   const tree = win.locator('[data-lens="tree"]')
   await expect(tree.locator('.tree-row').filter({ hasText: 'first' })).toBeVisible({ timeout: 30_000 })
   await settled(win)
-  appendFileSync(file, 'second: appended\n')
+  const appended = 'second: appended\n'
+  appendFileSync(file, appended)
   await expect(grew(win)).toBeVisible()
   await expect(tree.locator('.tree-row').filter({ hasText: 'second' })).toHaveCount(0)
+  await settled(win)
+  const before = (await debugStats(win)).ledger.used
   await win.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect(tree.locator('.tree-row').filter({ hasText: 'second' })).toBeVisible()
   await expect(tree.locator('.tree-row').filter({ hasText: 'first' })).toBeVisible()
   await expect(win.locator('.banner')).toHaveCount(0)
+  // The old worker went at the swap, and its model charge with it: what is left is the new model's, 128 a byte more.
+  await expect.poll(async () => (await debugStats(win)).ledger.used - before).toBe(appended.length * 128)
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })
@@ -541,4 +546,138 @@ test('Find keeps the results of the file as it was when it ran, says the file gr
   await expect(bar.getByRole('button', { name: 'Search again' })).toHaveCount(0)
   expect(l.pageErrors).toEqual([])
   await finish(l)
+})
+
+test('Find under Grid: Search again builds the Grid again over the longer file, and counts that', async () => {
+  const file = fixture('live-tail-grid-find.csv', 'name\nneedle1\nplain\n')
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  await expect(win.getByRole('grid', { name: 'CSV grid', exact: true })).toHaveAttribute('data-ready', '1', { timeout: 30_000 })
+  await settled(win)
+  await win.evaluate(() => new Promise(requestAnimationFrame))
+  await win.keyboard.press('ControlOrMeta+f')
+  const bar = win.getByRole('search')
+  await bar.getByRole('searchbox').fill('needle')
+  await expect(bar.getByRole('status')).toHaveText('1 of 1', { timeout: 30_000 })
+  await settled(win)
+  appendFileSync(file, 'needle2\n')
+  await expect(bar.getByRole('status')).toHaveText('1 of 1 · File grew')
+  await bar.getByRole('button', { name: 'Search again' }).click()
+  await expect(bar.getByRole('status')).toHaveText(/^[12] of 2$/)
+  await expect(bar.getByRole('button', { name: 'Search again' })).toHaveCount(0)
+  await expect(grew(win)).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test("Grid: a growth the memory budget can't hold says so, and Retry, once it can, says the file grew", async () => {
+  const file = fixture('live-tail-grid-memory.csv', 'name,qty\nalpha,1\n')
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  const grid = win.getByRole('grid', { name: 'CSV grid', exact: true })
+  await expect(grid).toHaveAttribute('data-ready', '1', { timeout: 30_000 })
+  await settled(win)
+  const { ledger } = await debugStats(win)
+  await debugStats(win, { limit: ledger.used }) // no room: the extend is refused, and the document stays as it was
+  appendFileSync(file, 'beta,2\n')
+  await expect(win.locator('.banner')).toHaveText("Can't follow · memory budget is full · Retry")
+  await debugStats(win, { limit: ledger.limit })
+  await win.locator('.banner-button').click()
+  await expect(win.locator('.banner')).toHaveText('File grew · Refresh')
+  await expect(grid.getByRole('row').filter({ hasText: 'beta' })).toHaveCount(0)
+  await grew(win).getByRole('button', { name: 'Refresh' }).click()
+  await expect(grid.getByRole('row').filter({ hasText: 'beta' })).toBeVisible()
+  await expect(win.locator('.banner')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('a switch to Raw while a Refresh of Grid is out stays: the build lands under Raw, and Grid shows it', async () => {
+  const file = fixture('live-tail-grid-switch.csv', 'name,qty\nalpha,1\nbeta,2\n')
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  const grid = win.getByRole('grid', { name: 'CSV grid', exact: true })
+  await expect(grid).toHaveAttribute('data-ready', '1', { timeout: 30_000 })
+  await settled(win)
+  appendFileSync(file, 'gamma,3\n')
+  await expect(grew(win)).toBeVisible()
+  // The Refresh's build (the `fresh` one: the Grid asks `csvConfigure` for its counts too) is held until it is let through.
+  await win.evaluate(() => {
+    const core = (window as unknown as { typoseTest: TestHooks }).typoseTest.core, call = core.call.bind(core)
+    core.call = async (method, params) => {
+      const reply = await call(method, params)
+      if (method === 'csvConfigure' && (params as { fresh?: boolean }).fresh)
+        await new Promise<void>((done) => { (window as unknown as Record<string, () => void>).releaseConfigure = done })
+      return reply
+    }
+  })
+  await win.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect.poll(() => win.evaluate(() => typeof (window as unknown as Record<string, unknown>).releaseConfigure)).toBe('function')
+  await win.getByRole('tab', { name: 'Raw', exact: true }).click()
+  await expect(win.locator('.raw-host')).toBeVisible()
+  await win.evaluate(() => (window as unknown as Record<string, () => void>).releaseConfigure())
+  // The build landed: the card has its first answer (only a Grid on screen asks for the counts after that).
+  await expect(win.locator('.card-status')).not.toHaveText(/^2 rows/)
+  await win.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  await expect(win.getByRole('tab', { name: 'Raw', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(win.locator('.raw-host')).toBeVisible()
+  await win.getByRole('tab', { name: 'Grid', exact: true }).click()
+  await expect(grid.getByRole('row').filter({ hasText: 'gamma' })).toBeVisible()
+  await expect(win.locator('.card-status')).toHaveText(/^3 rows/)
+  await expect(win.locator('.banner')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('Rendered Copy all after a Refresh copies the file it shows, the longer one', async () => {
+  const file = fixture('live-tail-rendered-copy.md', '# One\n\nfirst\n')
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  const clipboard = await recordClipboard(l.app)
+  const rendered = win.locator('.md-scroller')
+  await expect(rendered).toHaveAttribute('data-ready', '1', { timeout: 60_000 })
+  await settled(win)
+  appendFileSync(file, '\nsecond\n')
+  await expect(grew(win)).toBeVisible()
+  await win.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(rendered).toContainText('second')
+  await expect(win.locator('.banner')).toHaveCount(0)
+  await settled(win)
+  await rendered.click()
+  await win.keyboard.press('ControlOrMeta+a')
+  await expect(win.locator('.md-copy-status')).toHaveText('All source text selected · press Ctrl+C to copy')
+  await win.keyboard.press('ControlOrMeta+c')
+  await expect(win.locator('.md-copy-status')).toHaveText('Copied source text')
+  expect((await clipboard()).at(-1)).toBe('# One\n\nfirst\n\nsecond\n')
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('Rendered charges a diagram once however often Refresh builds it again: after two, the share is a fresh open of the longer file', async () => {
+  const file = fixture('live-tail-rendered-charge.md', '# Doc\n\n```mermaid\ngraph TD\n  A --> B\n```\n')
+  // The Rendered share once the diagram is drawn: its allowance is granted before it draws, and the file has no other
+  // extras (no code, math or images), so nothing is granted after.
+  const charged = async (win: Page) => {
+    await expect(win.locator('.md-diagram iframe')).toBeVisible({ timeout: 60_000 })
+    await settled(win)
+    return win.evaluate(() => (window as unknown as { typoseTest: TestHooks }).typoseTest.client.rendered!().reserved)
+  }
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  await expect(win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 60_000 })
+  const atOpen = await charged(win)
+  for (const n of [1, 2]) {
+    appendFileSync(file, `\nline ${n}\n`)
+    await expect(grew(win)).toBeVisible()
+    await win.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await expect(win.locator('.md-scroller')).toContainText(`line ${n}`) // the new tree, on screen
+  }
+  const refreshed = await charged(win)
+  expect(refreshed - atOpen, 'two paragraphs more, not the 16 MiB diagram allowance again').toBeLessThan(16 << 20)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+  const fresh = await launch({ hooks: true, file })
+  await expect(fresh.win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 60_000 })
+  expect(refreshed, 'a fresh open of the same file').toBe(await charged(fresh.win))
+  await finish(fresh)
 })
