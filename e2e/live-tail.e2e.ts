@@ -745,3 +745,39 @@ test("a transcript recognised late never takes the view, whichever way the first
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })
+
+test("a file that is a transcript as opened keeps its Transcript when it grows before its graph is ready", async () => {
+  const record = (n: number) => {
+    const role = n % 2 ? 'assistant' : 'user'
+    return JSON.stringify({ type: role, uuid: `m${n}`, parentUuid: n ? `m${n - 1}` : null, message: { role, content: `Turn ${n}` } }) + '\n'
+  }
+  const first = fixture('live-tail-ready-open.jsonl', record(0))
+  const file = fixture('live-tail-ready.jsonl', Array.from({ length: 12 }, (_, n) => record(n)).join(''))
+  const l = await launch({ hooks: true, file: first })
+  const { win } = l
+  await expect(win.locator('[data-lens="rows"]')).toBeVisible({ timeout: 30_000 })
+  await settled(win)
+  // The build of the file answers with its graph not ready, and every read after it waits for the test.
+  await win.evaluate(() => {
+    const core = (window as unknown as { typoseTest: TestHooks }).typoseTest.core, call = core.call.bind(core)
+    let builds = 0
+    core.call = async (method, params) => {
+      if (method !== 'structuredBuild') return call(method, params)
+      if (++builds > 1) await new Promise<void>((done) => { (window as unknown as Record<string, () => void>).releaseBuild = done })
+      let info = await call(method, params) as { transcript?: object }
+      while (builds === 1 && !info.transcript) info = await call(method, params) as { transcript?: object } // recognised as opened
+      return builds === 1 ? { ...info, done: false, status: 'indexing', transcript: info.transcript && { ...info.transcript, ready: false } } : info
+    }
+  })
+  await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), file)
+  await expect(win.locator('.card-name')).toHaveText('live-tail-ready.jsonl')
+  await expect.poll(() => win.evaluate(() => typeof (window as unknown as Record<string, unknown>).releaseBuild)).toBe('function')
+  appendFileSync(file, record(12))
+  await expect(win.locator('.card-status')).toHaveText(/^13 lines/)
+  await win.evaluate(() => (window as unknown as { releaseBuild: () => void }).releaseBuild())
+  const transcript = win.locator('[data-lens="transcript"]')
+  await expect(transcript.getByText('Turn 12', { exact: true })).toBeAttached({ timeout: 30_000 })
+  await expect(win.locator('[data-lens="rows"]')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
