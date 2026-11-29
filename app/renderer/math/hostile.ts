@@ -46,7 +46,7 @@ const H =
   "<style>@import url(https://example.invalid/s.css)</style><iframe src=https://example.invalid/f></iframe>"
 
 /**
- * Mermaid: every diagram type mermaid 12.2.0 registers, with hostile text wherever the type's grammar accepts text,
+ * Mermaid: every diagram type mermaid 12.3.0 registers, with hostile text wherever the type's grammar accepts text,
  * plus directives, front-matter, click/href/link, classDef/style CSS and the image shape.
  */
 export const HOSTILE_MERMAID: { name: string; source: string }[] = [
