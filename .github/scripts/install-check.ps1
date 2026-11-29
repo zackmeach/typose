@@ -11,6 +11,7 @@
 #     copies the installer for an auto-updater Typose doesn't have (installer.nsh's customInstall deletes it);
 #   - the open command the registration names launches Typose, which opens the .jsonl it names;
 #   - installing again over the install (the upgrade path: the old uninstaller runs first) leaves the same registration;
+#   - an uninstall removes the install directory even when Typose.exe is held open through the uninstaller's first delete;
 #   - an uninstall removes the registration, and leaves each type's key exactly as it was before the install.
 # Every check prints ok or FAIL, and any FAIL exits 1. Keep this file ASCII: Windows PowerShell 5.1 reads it as ANSI.
 param([string]$Installer = (Resolve-Path "$PSScriptRoot/../../app/dist/Typose-*-setup.exe").Path)
@@ -142,6 +143,24 @@ Check-Registration 'after the reinstall'
 
 # Uninstall
 $exe, $arguments = Split-Command $entry.QuietUninstallString ''
+# Something can still hold Typose.exe when the uninstaller deletes it: an app process still exiting, or a scanner (issue
+# 115). So the check holds it open without FILE_SHARE_DELETE, which fails its delete, until the uninstaller's removal has
+# deleted everything else and a second more, then lets go. The directory must still go: installer.nsh deletes it again.
+Add-Type -Namespace Win32 -Name Hold -UsingNamespace System.IO, System.Threading -MemberDefinition @'
+public static void UntilAlone(string path, int ms) {
+  var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+  var thread = new Thread(() => {
+    try {
+      var until = DateTime.UtcNow.AddMilliseconds(ms);
+      while (DateTime.UtcNow < until && Directory.GetFileSystemEntries(Path.GetDirectoryName(path)).Length > 1) Thread.Sleep(100);
+      Thread.Sleep(1000);
+    } catch { } finally { file.Dispose(); }
+  });
+  thread.IsBackground = true;
+  thread.Start();
+}
+'@
+[Win32.Hold]::UntilAlone("$dir\Typose.exe", 60000)
 Start-Process $exe -ArgumentList $arguments -Wait
 # The uninstaller re-runs itself from a temporary copy, so the wait above can end first: its last step deletes the entry.
 $until = (Get-Date).AddSeconds(120)
