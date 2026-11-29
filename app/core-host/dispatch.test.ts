@@ -2049,4 +2049,49 @@ describe('live tail: refresh (Z95)', () => {
     expect([otherFlag.cancel, sourceFindClose].map((f) => f.mock.calls.length)).toEqual([1, 1])
     other.fail(cancelled())
   })
+  const refusedEvent = { event: 'progress', session: 7, doc: 1, gen: 1, lines: 0, bytes: 0, size: 3, done: false, memory: true }
+
+  it('an extend a read started that the budget refuses, with nobody waiting, tells the page once and closes nothing', async () => {
+    const { other, cleanups } = await watched()
+    state.indexed = false
+    refresh.mockRejectedValueOnce(Object.assign(new Error(full), { code: 'Memory' }))
+    state.grown = true
+    const before = events.length
+    expect(await rawPage(40)).toHaveProperty('result')
+    await settled()
+    expect(events.slice(before)).toEqual([refusedEvent])
+    expect(cleanups()).toEqual([0, 0])
+    other.fail(cancelled())
+  })
+
+  it("an extend a request waits on that the budget refuses answers the request, which tells the page; no event", async () => {
+    const { view, other } = await watched()
+    refresh.mockRejectedValueOnce(Object.assign(new Error(full), { code: 'Memory' }))
+    const before = events.length
+    expect(await call('refresh', { view })).toMatchObject({ error: { code: 'Memory' } })
+    await settled()
+    expect(events.slice(before)).toEqual([])
+    other.fail(cancelled())
+  })
+
+  it("an extend a read started that the budget refuses after its document closed, or for a generation Reload replaced, tells no one", async () => {
+    reload.mockImplementation(() => void state.generation++)
+    await opened()
+    const [replaced, closing] = [heldRefresh(), heldRefresh()]
+    state.grown = true
+    expect(await rawPage(40)).toHaveProperty('result') // starts generation 1's extend
+    await call('reload', { doc: 1, count: 1, bytes: 0 })
+    state.grown = false
+    const before = events.length
+    replaced.fail(Object.assign(new Error(full), { code: 'Memory' }))
+    await settled()
+    expect(events.slice(before)).toEqual([])
+    state.grown = true
+    expect(await rawPage(41, 2)).toHaveProperty('result') // generation 2's extend
+    expect(await call('close', { doc: 1 })).toMatchObject({ result: true })
+    state.grown = false
+    closing.fail(Object.assign(new Error(full), { code: 'Memory' }))
+    await settled()
+    expect(events.slice(before)).toEqual([])
+  })
 })
