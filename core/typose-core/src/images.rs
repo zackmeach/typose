@@ -270,7 +270,7 @@ fn encode_pixels_with(
     Ok(CanonicalImage { bytes: sink.bytes, width: pixels.width, height: pixels.height, resource: sink.resource })
 }
 
-// Reviewed against png =0.18.1, fdeflate =0.3.7, gif =0.14.2, weezl =0.1.10, crc32fast =1.5.4.
+// Reviewed against png =0.18.1, fdeflate =0.3.7, gif =0.14.2, weezl =0.1.12, crc32fast =1.5.5.
 // Caller owns and has charged `source`; no source copy is made here.
 
 struct PngPreflight {
@@ -702,7 +702,7 @@ fn image_gif_preflight(source: &[u8], cancel: &AtomicBool) -> Result<GifPrefligh
 }
 
 fn image_gif_workspace() -> u64 {
-    // weezl 0.1.10: 4096 Link{u16,u8,u8}, 4096 u16 depths, and 4096
+    // weezl 0.1.12: 4096 Link{u16,u8,u8}, 4096 u16 depths, and 4096
     // reconstruction bytes. Link's field-by-field bound includes padding.
     // The private DecodeState bound is assembled from its fields rather than
     // a platform-specific guessed decoder constant.
@@ -1099,6 +1099,37 @@ mod png_gif_tests {
             }
         }
         assert_eq!(crc32fast::hash(b"123456789"), 0xCBF4_3926); // CRC-32's check value
+    }
+
+    /// Chunk CRCs at the lengths where crc32fast's aarch64 kernel folds with PMULL (from 64 bytes; 4, 8 and 16
+    /// streams from 64, 256 and 4,096): each accepted when right and refused with one bit flipped.
+    #[test]
+    fn png_checks_long_chunk_crcs() {
+        let cancel = AtomicBool::new(false);
+        let mut sources = Vec::new();
+        for entries in [20, 64, 256] {
+            // A suggested palette for RGB: CRC inputs of 64, 196 and 772 bytes.
+            let palette = vec![7; 3 * entries];
+            sources.push((png_with(33, &[(b"PLTE", &palette[..])]), 33));
+        }
+        let mut big = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut big, 64, 32);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder.set_deflate_compression(png::DeflateCompression::NoCompression);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&(0..64 * 32 * 3).map(|at| at as u8).collect::<Vec<u8>>()).unwrap();
+        }
+        assert_eq!(&big[37..41], b"IDAT");
+        assert!(image_png_be32(&big[33..37]) >= 4096); // a 16-stream CRC input
+        sources.push((big, 33));
+        for (source, chunk) in sources {
+            assert!(decode(&source, &cancel).is_ok());
+            let mut bad = source.clone();
+            bad[chunk + 8 + image_png_be32(&source[chunk..chunk + 4]) as usize] ^= 1;
+            assert!(matches!(decode(&bad, &cancel), Err(ImageError::Refused("invalid PNG checksum"))));
+        }
     }
 }
 
