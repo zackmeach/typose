@@ -171,6 +171,31 @@ test('every hostile Mermaid diagram type and hostile TeX settle in script-less f
   expect(assertNetLog(netlog)).toContain('PASS: no Chromium network-stack activity')
 })
 
+test('diagrams whose subgraphs contain each other keep their source and say why, and the diagram after them renders', async () => {
+  const pair = (head: string) => [head, '  subgraph A', '    B', '  end', '  subgraph B', '    A', '  end', '  C --> T', '  A --> T']
+  const source = ['# Nested subgraphs', '', ...[
+    pair('flowchart TD'),
+    pair('flowchart-elk TD'),
+    ['flowchart LR', '  subgraph A', '    B', '  end', '  subgraph B', '    C', '  end', '  subgraph C', '    A', '  end', '  X --> T', '  A --> T'],
+    ['erDiagram', '  subgraph A', '    B', '  end', '  subgraph B', '    A', '  end', '  C ||--o{ T : x', '  A ||--o{ T : y'],
+    ['flowchart TD', '  subgraph A', '    subgraph B', '      x', '    end', '  end', '  y --> x', '  B --> x']
+  ].flatMap(lines => ['```mermaid', ...lines, '```', ''])].join('\n')
+  const live = await launch({ file: fixture('markdown-extras-subgraphs.md', source), hooks: true })
+  await expect(live.win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 60_000 })
+  // Blocks are enhanced one after another, so the last diagram's frame means every diagram before it has settled.
+  await expect(live.win.locator('.md-diagram iframe')).toHaveAttribute('sandbox', '', { timeout: 60_000 })
+  const diagrams = live.win.locator('.md-diagram')
+  await expect(diagrams).toHaveCount(5)
+  await expect(diagrams.nth(4).locator('iframe')).toHaveCount(1)
+  for (let i = 0; i < 4; i++) {
+    await expect(diagrams.nth(i).locator('.problem')).toHaveAttribute('title', 'Diagram source kept · its subgraphs contain each other')
+    await expect(diagrams.nth(i).locator('pre.diagram-source')).toContainText('subgraph B')
+  }
+  expect(await live.win.evaluate(() => document.querySelectorAll('iframe').length)).toBe(1)
+  expect(live.pageErrors).toEqual([])
+  await finish(live)
+})
+
 test('math bombs, oversized formulas and hostile sanitizer input stay bounded and keep the reader responsive', async () => {
   const cell = (i: number) => String.raw`\frac{a_${i}}{b_${i}}`
   const matrix = (n: number) => String.raw`\begin{pmatrix}` + Array.from({ length: n }, () => Array.from({ length: n }, (_, i) => cell(i)).join(' & ')).join(String.raw`\\`) + String.raw`\end{pmatrix}`
