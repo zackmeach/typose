@@ -459,7 +459,9 @@ mod tests {
         let indexed = raw.index(|_| {
             blocks += 1;
             if blocks == 1 {
-                OpenOptions::new().append(true).open(&path).unwrap().write_all(b"appended\n").unwrap();
+                // A new modified time at the same size: an append alone would read on (Z95).
+                let f = OpenOptions::new().write(true).open(&path).unwrap();
+                f.set_modified(f.metadata().unwrap().modified().unwrap() + std::time::Duration::from_secs(10)).unwrap();
                 assert!(matches!(raw.page(1, 0, 1), Err(DocError::Frozen(_))));
             }
             true
@@ -544,7 +546,8 @@ mod tests {
     }
 
     /// Spec §13.1 Spike C's 1,000 append/truncate/replace/delete/rename-away cycles, through Raw's pages and
-    /// continuation pieces: no operation is blocked, nothing stale is accepted, and Reload reads the new file.
+    /// continuation pieces: no operation is blocked, nothing stale is accepted, and Reload reads the new file. Z95: a
+    /// file that only grew (an append, or a truncation to a larger size) reads on, its text as it was.
     #[test]
     fn a_thousand_mutation_cycles_against_raw_never_block_and_never_show_stale_text() {
         let path = temp_file("raw-cycles", &letters(2 * CHUNK, 3)); // one 2 MiB line: a first piece and more
@@ -553,8 +556,10 @@ mod tests {
         let (mut blocked, mut stale_accepted) = (Vec::new(), 0);
         for i in 0..1000u32 {
             let generation = raw.document().generation();
-            let token = raw.page(generation, 0, 1).unwrap()[0].next.unwrap();
-            raw.piece(generation, 0, token).unwrap();
+            let first = raw.page(generation, 0, 1).unwrap().remove(0);
+            let token = first.next.unwrap();
+            let rest = raw.piece(generation, 0, token).unwrap();
+            let grows = i % 5 == 0 || (i % 5 == 1 && CHUNK as u64 + i as u64 > raw.document().len());
             let op: io::Result<()> = match i % 5 {
                 0 => OpenOptions::new().append(true).open(&path).and_then(|mut f| f.write_all(b"appended")),
                 1 => OpenOptions::new().write(true).open(&path).and_then(|f| f.set_len(CHUNK as u64 + i as u64)),
@@ -566,8 +571,13 @@ mod tests {
                 blocked.push(format!("cycle {i}: {e}"));
                 continue;
             }
-            stale_accepted += usize::from(raw.page(generation, 0, 1).is_ok());
-            stale_accepted += usize::from(raw.piece(generation, 0, token).is_ok());
+            let (page, piece) = (raw.page(generation, 0, 1), raw.piece(generation, 0, token));
+            if grows {
+                assert_eq!(page.unwrap()[0].text, first.text, "cycle {i}");
+                assert_eq!(piece.unwrap().text, rest.text, "cycle {i}");
+            } else {
+                stale_accepted += usize::from(page.is_ok()) + usize::from(piece.is_ok());
+            }
             if i % 5 == 4
                 && let Err(e) = fs::write(&path, letters(CHUNK + 11, i as u8))
             {

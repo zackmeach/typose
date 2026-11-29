@@ -286,8 +286,9 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
    *  as it was. Only an extend that grew it, or a refresh that asks (`retry`), starts the next. */
   const refused = new WeakSet<Cancel>()
   /** Z95: each document's extend, which is the document's and no request's: `close` cancels it, a request's cancel
-   *  doesn't. `next` is the one queued behind it, which every request asked meanwhile shares; `retry`, that one asked. */
-  type Extend = { gen: number; cancel: Cancel; retry: boolean; settled: Promise<void>; next?: Extend }
+   *  doesn't. `next` is the one queued behind it, which every request asked meanwhile shares; `retry`, that one asked.
+   *  `waiters`: the requests waiting on it now. */
+  type Extend = { gen: number; cancel: Cancel; retry: boolean; waiters: number; settled: Promise<void>; next?: Extend }
   const extending = new Map<number, Extend>()
   /** Page reads in flight, by request id (plan C5). `cancelledAt` is the test-hooks build's. `onStop` runs when the read
    *  is stopped: a refresh's rejects at once (Z95). */
@@ -651,7 +652,12 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
     const entry: ReadEntry = { doc, cancel: addon.cancelFlag(), retainOnLeave, cancelled: false, surface: docOwners.get(doc), ...(csv ? { csv: true as const } : {}), ...(csvConfig ? { csvConfig: true as const } : {}) }
     reads.set(id, entry)
     try {
-      return await start(entry.cancel)
+      const value = await start(entry.cancel)
+      // Z95: the read found the file grew, so the document's extend starts, unless one of this generation is in flight.
+      // Nobody waits on it. It follows a file that the renderer's timer skips (a network path).
+      if (docs.get(doc) === source && source.generation === gen && extending.get(doc)?.gen !== gen && source.grown)
+        extendAfter(doc, source, gen).settled.catch(() => {})
+      return value
     } catch (e) {
       if (codeOf(e) === 'Frozen' && docs.get(doc) === source && source.generation === gen) {
         closeDocumentFind(doc)
@@ -733,9 +739,11 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
   }
   /** Z95: an extend, once `after` has settled, whatever its outcome. When it settles, the index goes on, whichever
    *  requests still wait on it, unless it froze the document: an extend that grew it, or a request's `retry`, restarts
-   *  a run the ledger refused. A generation Reload replaced is `Stale`, though its `Raw` ends frozen. */
+   *  a run the ledger refused. A generation Reload replaced is `Stale`, though its `Raw` ends frozen. One that froze the
+   *  current generation tells the page once, as an index run's freeze does; with no request waiting it also runs the
+   *  freeze cleanup, which a waiting request's own read (`read`) runs otherwise. */
   const extend = (id: number, doc: Doc, gen: number, after?: Promise<void>): Extend => {
-    const ext = { gen, cancel: addon.cancelFlag(), retry: false } as Extend
+    const ext = { gen, cancel: addon.cancelFlag(), retry: false, waiters: 0 } as Extend
     ext.settled = (async () => {
       if (after) await after.catch(() => {})
       if (!after || extending.get(id)?.next === ext) extending.set(id, ext)
@@ -746,6 +754,16 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
       } catch (e) {
         if (codeOf(e) === 'Frozen' && doc.generation !== gen) throw new Refusal('Stale', `generation ${gen} was replaced`)
         frozen = codeOf(e) === 'Frozen'
+        if (frozen && docs.get(id) === doc) {
+          if (!ext.waiters) {
+            closeDocumentFind(id)
+            closeDocumentCsvInteractions(id)
+            cancelReads(id)
+          }
+          // An error says 0 bytes, as an index run's does.
+          emit({ event: 'progress', session, doc: id, gen, lines: doc.lines, bytes: 0, size: doc.size, done: doc.indexed,
+            error: e instanceof Error ? e.message : String(e) })
+        }
         throw e
       } finally {
         if (extending.get(id) === ext && !ext.next) extending.delete(id)
@@ -1599,10 +1617,15 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
       return read(req, id, async () => {
         const ext = extendAfter(id, doc, gen)
         if (p.retry) ext.retry = true
-        await new Promise((ok, fail) => {
-          reads.get(req)!.onStop = () => fail(new Refusal('Cancelled', 'the refresh was cancelled'))
-          ext.settled.then(ok, fail)
-        })
+        ext.waiters++ // a freeze's cleanup is then this read's (`extend`)
+        try {
+          await new Promise((ok, fail) => {
+            reads.get(req)!.onStop = () => fail(new Refusal('Cancelled', 'the refresh was cancelled'))
+            ext.settled.then(ok, fail)
+          })
+        } finally {
+          ext.waiters--
+        }
         if (findLease(lease.ref, 'refresh') !== lease) throw new Refusal('Stale', 'the view was replaced while refreshing')
         return { size: doc.size }
       })

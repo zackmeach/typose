@@ -1522,7 +1522,7 @@ it('a Reload that another overtakes starts no index job, and close then cancels 
 })
 
 describe('live tail: refresh (Z95)', () => {
-  const state = doc as unknown as { indexed: boolean; generation: number; size: number }
+  const state = doc as unknown as { indexed: boolean; generation: number; size: number; grown?: boolean }
   const full = 'the memory budget is full: 4096 bytes asked, 0 free'
   let events: ProgressEvent[]
   beforeEach(() => {
@@ -1534,6 +1534,7 @@ describe('live tail: refresh (Z95)', () => {
     state.indexed = false
     state.generation = 1
     state.size = 3
+    delete state.grown
     reload.mockImplementation(() => {})
     refresh.mockReset() // a held refresh a failed test left unasked doesn't reach the next test
   })
@@ -1890,6 +1891,139 @@ describe('live tail: refresh (Z95)', () => {
     const frozen = 'frozen: changed on disk (chunk 1)'
     startIndex.mock.calls[1]![1]({ lines: 3, bytes: 0, size: 9, done: false, error: frozen }) // no `memory`: it froze
     expect(events.at(-1)).toEqual({ event: 'progress', session: 7, doc: 1, gen: 1, lines: 3, bytes: 0, size: 9, done: false, error: frozen })
+    expect([otherFlag.cancel, sourceFindClose].map((f) => f.mock.calls.length)).toEqual([1, 1])
+    other.fail(cancelled())
+  })
+
+  const rawPage = (id: number, gen = 1) => dispatch({ id, method: 'page', params: { doc: 1, lens: 'raw', gen, start: 0, count: 1 } })
+
+  it('a read that finds the file grew starts one extend, which nobody waits on; a read meanwhile starts none', async () => {
+    const { progress } = await opened()
+    state.indexed = true
+    progress({ lines: 3, bytes: 3, size: 3, done: true })
+    expect(await rawPage(40)).toHaveProperty('result')
+    expect(refresh).not.toHaveBeenCalled() // it didn't grow
+    const held = heldRefresh()
+    state.grown = true // the read's check found the file longer
+    expect(await rawPage(41)).toHaveProperty('result') // answered with the extend still in flight
+    expect(refresh.mock.calls.map(([gen]) => gen)).toEqual([1])
+    expect(await rawPage(42)).toHaveProperty('result')
+    expect(refresh).toHaveBeenCalledOnce() // one in flight: this read starts none
+    state.grown = false
+    state.indexed = false
+    held.grow(9)
+    await settled()
+    expect(startIndex).toHaveBeenCalledTimes(2) // its end continues the index
+    expect(await rawPage(43)).toHaveProperty('result')
+    expect(refresh).toHaveBeenCalledOnce()
+  })
+
+  it('a read that ends frozen, or after its document closed, starts no extend', async () => {
+    await opened()
+    state.grown = true
+    page.mockRejectedValueOnce(Object.assign(new Error('frozen: changed on disk'), { code: 'Frozen' }))
+    expect(await rawPage(40)).toMatchObject({ error: { code: 'Frozen' } })
+    // The addon's getter throws once its document is closed: the read mustn't ask it then.
+    Object.defineProperty(doc, 'grown', { configurable: true, get: () => {
+      if (close.mock.calls.length) throw Object.assign(new Error('the document is closed'), { code: 'NoDocument' })
+      return true
+    } })
+    const late = pendingRead()
+    const reply = rawPage(41)
+    expect(await call('close', { doc: 1 })).toMatchObject({ result: true })
+    late.end({ items: [item()] })
+    expect(await reply).toHaveProperty('result')
+    await settled()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it("a read that ends after Reload starts no extend, and leaves the new generation's in flight alone", async () => {
+    reload.mockImplementation(() => void state.generation++)
+    await opened()
+    const late = pendingRead()
+    const old = rawPage(40)
+    const reloaded = (await call('reload', { doc: 1, count: 1, bytes: 0 })) as { result: Opened }
+    const held = heldRefresh()
+    const one = dispatch({ id: 41, method: 'refresh', params: { view: reloaded.result.view } }) // generation 2's extend
+    state.grown = true
+    late.end({ items: [item()] })
+    await old
+    const two = dispatch({ id: 42, method: 'refresh', params: { view: reloaded.result.view } })
+    await settled()
+    expect(refresh.mock.calls.map(([gen]) => gen)).toEqual([2]) // two waits behind generation 2's extend
+    state.grown = false
+    held.grow(9)
+    expect([await one, await two]).toMatchObject([{ id: 41, result: { size: 9 } }, { id: 42, result: { size: 9 } }])
+    expect(refresh).toHaveBeenCalledTimes(2)
+  })
+
+  const frozenOnDisk = 'frozen: changed on disk (chunk 0)'
+  const frozenEvent = { event: 'progress', session: 7, doc: 1, gen: 1, lines: 0, bytes: 0, size: 3, done: true, error: frozenOnDisk }
+  /** Document 1, indexed, with a Find and a page read pending: what a freeze's cleanup ends. */
+  async function watched(): Promise<{ view: ViewRef; other: ReturnType<typeof pendingRead>; cleanups: () => number[] }> {
+    const { view, progress } = await opened()
+    state.indexed = true
+    progress({ lines: 3, bytes: 3, size: 3, done: true })
+    expect(await call('sourceFindStart', { view, query: 'x', matchCase: false })).toHaveProperty('result')
+    const other = pendingRead()
+    void dispatch({ id: 70, method: 'page', params: { doc: 1, lens: 'raw', gen: 1, start: 9, count: 1 } })
+    const otherFlag = flags.at(-1)!
+    return { view, other, cleanups: () => [otherFlag.cancel, sourceFindClose].map((f) => f.mock.calls.length) }
+  }
+
+  it('an extend a read started that freezes the document, with nobody waiting, runs the freeze cleanup once and tells the page once', async () => {
+    const { other, cleanups } = await watched()
+    refresh.mockRejectedValueOnce(Object.assign(new Error(frozenOnDisk), { code: 'Frozen' }))
+    state.grown = true
+    const before = events.length
+    expect(await rawPage(40)).toHaveProperty('result') // answered with the extend still in flight
+    await settled()
+    expect(events.slice(before)).toEqual([frozenEvent])
+    expect(cleanups()).toEqual([1, 1])
+    expect(startIndex).toHaveBeenCalledOnce() // a frozen document reads nothing
+    other.fail(cancelled())
+  })
+
+  it("an extend a request waits on that freezes the document: the request is Frozen, its read's cleanup runs once, and the page is told once", async () => {
+    const { view, other, cleanups } = await watched()
+    refresh.mockRejectedValueOnce(Object.assign(new Error(frozenOnDisk), { code: 'Frozen' }))
+    const before = events.length
+    expect(await call('refresh', { view })).toMatchObject({ error: { code: 'Frozen' } })
+    await settled()
+    expect(events.slice(before)).toEqual([frozenEvent])
+    expect(cleanups()).toEqual([1, 1])
+    other.fail(cancelled())
+  })
+
+  it('a request that was cancelled before its extend froze the document waits on nothing: the extend runs the cleanup', async () => {
+    const { view, other, cleanups } = await watched()
+    const held = heldRefresh()
+    const asked = dispatch({ id: 41, method: 'refresh', params: { view } })
+    expect(await call('cancel', { id: 41 })).toMatchObject({ result: true })
+    expect(await asked).toMatchObject({ id: 41, error: { code: 'Cancelled' } })
+    const before = events.length
+    held.fail(Object.assign(new Error(frozenOnDisk), { code: 'Frozen' }))
+    await settled()
+    expect(events.slice(before)).toEqual([frozenEvent])
+    expect(cleanups()).toEqual([1, 1])
+    other.fail(cancelled())
+  })
+
+  it("a request whose view left before its extend froze the document waits on nothing: the extend runs the cleanup for the document's next view", async () => {
+    const { view } = await opened()
+    const held = heldRefresh()
+    const asked = dispatch({ id: 41, method: 'refresh', params: { view } })
+    expect(await call('deactivate', { view })).toMatchObject({ result: true })
+    expect(await asked).toMatchObject({ id: 41, error: { code: 'Cancelled' } })
+    const again = (await call('activate', { doc: 1, gen: 1, count: 1, bytes: 0 })) as { result: Opened }
+    expect(await call('sourceFindStart', { view: again.result.view, query: 'x', matchCase: false })).toHaveProperty('result')
+    const other = pendingRead()
+    void dispatch({ id: 70, method: 'page', params: { doc: 1, lens: 'raw', gen: 1, start: 9, count: 1 } })
+    const otherFlag = flags.at(-1)!
+    const before = events.length
+    held.fail(Object.assign(new Error(frozenOnDisk), { code: 'Frozen' }))
+    await settled()
+    expect(events.slice(before)).toEqual([{ ...frozenEvent, done: false }])
     expect([otherFlag.cancel, sourceFindClose].map((f) => f.mock.calls.length)).toEqual([1, 1])
     other.fail(cancelled())
   })

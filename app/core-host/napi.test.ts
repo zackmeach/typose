@@ -260,6 +260,8 @@ describe('local-file links keep inherited native routes', () => {
       expect(target.localOnly).toBe(true)
       expect((await target.page(2, 0, 1, new Cancel())).items[0].text).toBe('new target')
       writeFileSync(sourcePath, '# Changed source\n')
+      // Rewritten and longer: the identity check sees only growth (Z95); the extend finds the rewrite and freezes it.
+      expect(await refused(() => source.refresh(1, new Cancel()))).toMatchObject({ code: 'Frozen' })
       expect(() => source.localPath(1, 'target.txt')).toThrow(expect.objectContaining({ code: 'Frozen' }))
       expect(() => source.openLocal(1, 'target.txt')).toThrow(expect.objectContaining({ code: 'Frozen' }))
     } finally {
@@ -445,5 +447,23 @@ describe('live tail (Z95): Doc.refresh', () => {
     expect(doc.size).toBe(4) // the cancel was seen before anything ran (the slot is pinned by a test-hooks test)
     expect(await doc.refresh(1, new Cancel())).toEqual({ start: 4, end: 8 })
     doc.close()
+  })
+
+  it('a page read after an append reads on at the old length and says the file grew; the extend takes it in', async () => {
+    const file = join(dir, 'grown.txt')
+    writeFileSync(file, 'one\ntwo\n')
+    const doc = Doc.open(file)
+    const texts = async () => (await doc.page(1, 0, 3, new Cancel())).items.map((i) => i.text)
+    expect(await texts()).toEqual(['one', 'two'])
+    appendFileSync(file, 'three\n')
+    expect(doc.grown).toBe(false) // nothing has looked yet
+    expect(await texts()).toEqual(['one', 'two']) // not frozen: the old extent
+    expect([doc.size, doc.grown]).toEqual([8, true])
+    expect(await texts()).toEqual(['one', 'two']) // and it reads on
+    expect(await doc.refresh(1, new Cancel())).toEqual({ start: 8, end: 14 })
+    expect([doc.generation, doc.size, doc.grown]).toEqual([1, 14, false])
+    expect(await texts()).toEqual(['one', 'two', 'three'])
+    doc.close()
+    expect(thrown(() => doc.grown)).toMatchObject({ code: 'NoDocument' })
   })
 })

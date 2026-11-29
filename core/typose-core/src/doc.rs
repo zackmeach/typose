@@ -1,11 +1,12 @@
 //! Documents with generations (spec §3.1): after every read, the path or inherited route's identity is checked against the one
 //! taken at open [Z63], and every chunk is verified against its first-read hash. Any change freezes the document, except
-//! an append that `Document::extend` takes in (Z95).
+//! an append: the check records it, and `Document::extend` takes it in (Z95).
 use std::fs::File;
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use crate::budget::{OverBudget, Reservation};
@@ -26,6 +27,9 @@ thread_local! {
     /// Runs once in `Document::extend`, after the stat says the file grew and before the store extends: a test changes
     /// the file there.
     pub(crate) static DRIFTED: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+    /// Runs once in a read's identity check, after it takes the baseline and before it stats the path or walks the
+    /// route: a test extends the document there.
+    pub(crate) static SNAPSHOT: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
 }
 
 /// What change detection compares, taken from a freshly opened path or inherited local route (spec §3.3).
@@ -183,6 +187,21 @@ enum Drift {
     Changed,
 }
 
+impl Drift {
+    /// `now` against a document's identity and the size and modified time it has accepted.
+    fn of(identity: (u64, u64), baseline: (u64, SystemTime), now: FileId) -> Drift {
+        if (now.volume, now.index) != identity {
+            Drift::Changed
+        } else if (now.size, now.modified) == baseline {
+            Drift::Same
+        } else if now.size > baseline.0 {
+            Drift::Grew(now)
+        } else {
+            Drift::Changed
+        }
+    }
+}
+
 pub struct Document {
     path: PathBuf,
     store: ByteStore,
@@ -193,6 +212,9 @@ pub struct Document {
     /// cursor mutex, Grid Find's, JSONL's transcript graph's or `Raw`'s line-index lock (each is held across reads and
     /// their checks); then this; then the store's length lock; then its hash table's lock or its cache's.
     baseline: Mutex<(u64, SystemTime)>,
+    /// The largest size a read's identity check found the file grown to (Z95), for `grown`. Only those checks move it,
+    /// and only up.
+    grown: AtomicU64,
     generation: u32,
     cache_chunks: usize,
     frozen: Mutex<Option<String>>,
@@ -221,11 +243,8 @@ impl Document {
             swap();
         }
         check_len(id.size)?; // before the store charges for its length
-        let store = ByteStore::from_file(file, cache_chunks).map_err(io_error)?;
-        if store.len() != id.size {
-            return Err(DocError::Frozen("changed while opening".into()));
-        }
-        check_len(store.len())?;
+        // At the identity's size: a file that grows meanwhile opens, and its first read records the growth (Z95).
+        let store = ByteStore::from_file(file, cache_chunks, id.size).map_err(io_error)?;
         let metadata = Reservation::new(metadata_bytes(path)).map_err(DocError::Memory)?;
         let local = crate::md::is_markdown(path).then(|| LocalRoute::capture(path, store.file()).ok()).flatten();
         Ok(Document {
@@ -233,6 +252,7 @@ impl Document {
             store,
             identity: (id.volume, id.index),
             baseline: Mutex::new((id.size, id.modified)),
+            grown: AtomicU64::new(0),
             generation,
             cache_chunks,
             frozen: Mutex::new(None),
@@ -248,8 +268,10 @@ impl Document {
         check_len(id.size)?;
         let metadata = Reservation::new(metadata_bytes(route.path())).map_err(DocError::Memory)?;
         let path = route.path().to_owned();
-        let store = ByteStore::from_file(file, cache_chunks).map_err(io_error)?;
-        if store.len() != id.size || FileId::of_file(store.file()).map_err(DocError::Io)? != id {
+        let store = ByteStore::from_file(file, cache_chunks, id.size).map_err(io_error)?;
+        let now = FileId::of_file(store.file()).map_err(DocError::Io)?;
+        // Grown meanwhile opens, at the identity's size, as `open_with` does (Z95).
+        if matches!(Drift::of((id.volume, id.index), (id.size, id.modified), now), Drift::Changed) {
             return Err(DocError::Frozen("changed while opening".into()));
         }
         Ok(Document {
@@ -257,6 +279,7 @@ impl Document {
             store,
             identity: (id.volume, id.index),
             baseline: Mutex::new((id.size, id.modified)),
+            grown: AtomicU64::new(0),
             generation,
             cache_chunks,
             frozen: Mutex::new(None),
@@ -293,6 +316,12 @@ impl Document {
         self.frozen.lock().unwrap().clone()
     }
 
+    /// Live tail (Z95): whether a read's identity check found the file longer than the document is, so its host starts
+    /// an extend. It stops saying so once an extend has taken that growth in, and a frozen document never says so.
+    pub fn grown(&self) -> bool {
+        self.grown.load(Ordering::Relaxed) > self.len() && self.frozen.lock().unwrap().is_none()
+    }
+
     /// The verified read path that copy uses (spec §3.1).
     pub fn read(&self, generation: u32, start: u64, end: u64) -> Result<Vec<u8>, DocError> {
         self.read_with(generation, start, end, || {})
@@ -316,6 +345,8 @@ impl Document {
     /// PR 4: after only). The reads go through the open handle, never the path, and the check compares the path
     /// with the identity taken at open, so a change before or during the reads fails it, and nothing they read
     /// is returned. Every chunk read inside still verifies its hash (§3.1). A frozen document reads nothing.
+    /// Live tail (Z95): a file that only grew passes. The reads stay within the document's length, so they return what
+    /// the document had, and the check records the growth for `grown`.
     pub fn verified<T>(
         &self,
         generation: u32,
@@ -476,11 +507,14 @@ impl Document {
     }
 
     fn checked_local_file(&self, generation: u32) -> Result<File, DocError> {
-        let id = self.id(); // before the walk, as in `check`
-        match self.local_file(generation)? {
-            (file, now) if now == id => Ok(file),
-            _ => Err(self.freeze("changed on disk".into())),
+        let baseline = *self.baseline.lock().unwrap(); // before the walk, as in `check`
+        #[cfg(test)]
+        if let Some(between) = SNAPSHOT.take() {
+            between();
         }
+        let (file, now) = self.local_file(generation)?;
+        self.accept(Drift::of(self.identity, baseline, now))?;
+        Ok(file)
     }
 
     /// The local route walked again to the file this document has open, and that file's identity now. A route that
@@ -541,10 +575,27 @@ impl Document {
         if self.local_only || self.folder_scope().is_some() {
             return self.check_local_source(self.generation);
         }
-        // The identity and baseline before the stat: the baseline only moves forward, so an extend that lands between
-        // them makes the file look grown, never shrunk.
-        let id = self.id();
-        if self.path_id()? == id { Ok(()) } else { Err(self.freeze("changed on disk".into())) }
+        // The baseline before the stat: it only moves forward, so an extend that lands between them makes the file look
+        // grown, never shrunk.
+        let baseline = *self.baseline.lock().unwrap();
+        #[cfg(test)]
+        if let Some(between) = SNAPSHOT.take() {
+            between();
+        }
+        self.accept(Drift::of(self.identity, baseline, self.path_id()?))
+    }
+
+    /// What a read's identity check makes of the file (Z95): the same file as it was reads on, and so does the same
+    /// file grown, whose size is recorded for `grown` (the extend runs as its own task); anything else freezes.
+    fn accept(&self, drift: Drift) -> Result<(), DocError> {
+        match drift {
+            Drift::Same => Ok(()),
+            Drift::Grew(now) => {
+                self.grown.fetch_max(now.size, Ordering::Relaxed);
+                Ok(())
+            }
+            Drift::Changed => Err(self.freeze("changed on disk".into())),
+        }
     }
 
     /// The identity of what the path reaches now. A frozen document, a refused route or a path that no longer
@@ -563,12 +614,6 @@ impl Document {
         FileId::of(&self.path).map_err(|e| self.freeze(format!("unavailable: {e}")))
     }
 
-    /// The identity and baseline as one `FileId`: what every check compares the file with.
-    fn id(&self) -> FileId {
-        let (size, modified) = *self.baseline.lock().unwrap();
-        FileId { volume: self.identity.0, index: self.identity.1, size, modified }
-    }
-
     /// The file at the path, or along the local route, walked to as `check` walks to it, against the identity and
     /// `baseline`. A walk that fails freezes the document, as `check`'s does.
     fn drift(&self, baseline: (u64, SystemTime)) -> Result<Drift, DocError> {
@@ -577,15 +622,7 @@ impl Document {
         } else {
             self.path_id()?
         };
-        Ok(if (now.volume, now.index) != self.identity {
-            Drift::Changed
-        } else if (now.size, now.modified) == baseline {
-            Drift::Same
-        } else if now.size > baseline.0 {
-            Drift::Grew(now)
-        } else {
-            Drift::Changed
-        })
+        Ok(Drift::of(self.identity, baseline, now))
     }
 
     /// Live tail (Z95): the file has been appended to, so the document grows with it, in place and in the same
@@ -595,8 +632,10 @@ impl Document {
     /// chunk (`ByteStore::extend`). When the ledger can't hold what the longer document needs, it returns `Memory`,
     /// and the document stays at its old length, not frozen. A length JavaScript can't hold is `Refused`, unfrozen too.
     ///
-    /// `check` still freezes on any growth: a read after an append, before this runs, freezes. Its caller holds a page
-    /// slot. An index job can run beside it: it reads each block at the length as it is then (`ByteStore::read_block`).
+    /// A read between an append and this reads on at the old length, and its check records the growth (`grown`); a
+    /// rewrite of the old end that came with the append is found here, or by the next read of that chunk from disk,
+    /// whichever comes first. Its caller holds a page slot. An index job can run beside it: it reads each block at the
+    /// length as it is then (`ByteStore::read_block`).
     /// A document another thread freezes while this runs can still be extended: it stays frozen and reads nothing.
     pub fn extend(&self) -> Result<Option<Range<u64>>, DocError> {
         let mut baseline = self.baseline.lock().unwrap();
@@ -667,7 +706,9 @@ mod tests {
         let mut doc = Document::open(&path).unwrap();
         assert_eq!(doc.read(1, 10, 20).unwrap(), pattern(3 * CHUNK, 1)[10..20]);
         OpenOptions::new().append(true).open(&path).unwrap().write_all(b"more").unwrap();
-        assert!(matches!(doc.read(1, 10, 20), Err(DocError::Frozen(_))));
+        // Z95: an append freezes nothing. The read is the bytes it was, and the growth waits for an extend or Reload.
+        assert_eq!(doc.read(1, 10, 20).unwrap(), pattern(3 * CHUNK, 1)[10..20]);
+        assert!(doc.grown() && doc.frozen().is_none());
         doc.reload().unwrap();
         assert!(matches!(doc.read(1, 10, 20), Err(DocError::Stale { current: 2, asked: 1 })));
         assert_eq!(doc.read(2, 3 * CHUNK as u64, 3 * CHUNK as u64 + 4).unwrap(), b"more");
@@ -683,7 +724,9 @@ mod tests {
         assert_eq!(CHECKS.get() - before, 1);
         let changed = doc.batch(1, || {
             let bytes = doc.read(1, 0, 4)?;
-            OpenOptions::new().append(true).open(&path).unwrap().write_all(b"more").unwrap();
+            // A new modified time at the same size: an append alone would read on (Z95).
+            let f = OpenOptions::new().write(true).open(&path).unwrap();
+            f.set_modified(f.metadata().unwrap().modified().unwrap() + std::time::Duration::from_secs(10)).unwrap();
             Ok(bytes)
         });
         assert!(matches!(changed, Err(DocError::Frozen(_))));
@@ -730,7 +773,8 @@ mod tests {
     }
 
     /// Spec §13.1 Spike C: 1,000 append/truncate/replace/delete/rename-away cycles while the document is open,
-    /// with zero blocked operations and zero stale copies accepted.
+    /// with zero blocked operations and zero stale copies accepted. Z95: a file that only grew (an append, or a
+    /// truncation to a larger size) reads on, and its read is the bytes it was; every other change freezes it.
     #[test]
     fn a_thousand_mutation_cycles_never_block_and_never_copy_stale_bytes() {
         let path = temp_file("doc-cycles", &pattern(2 * CHUNK, 3));
@@ -739,7 +783,8 @@ mod tests {
         let (mut blocked, mut stale_accepted) = (Vec::new(), 0);
         for i in 0..1000u32 {
             let generation = doc.generation();
-            doc.read(generation, 0, 64).unwrap();
+            let before = doc.read(generation, 0, 64).unwrap();
+            let grows = i % 5 == 0 || (i % 5 == 1 && CHUNK as u64 + i as u64 > doc.len());
             let op: io::Result<()> = match i % 5 {
                 0 => OpenOptions::new().append(true).open(&path).and_then(|mut f| f.write_all(b"appended\n")),
                 1 => OpenOptions::new().write(true).open(&path).and_then(|f| f.set_len(CHUNK as u64 + i as u64)),
@@ -751,8 +796,11 @@ mod tests {
                 blocked.push(format!("cycle {i}: {e}"));
                 continue;
             }
-            if doc.read(generation, 0, 64).is_ok() {
-                stale_accepted += 1;
+            match doc.read(generation, 0, 64) {
+                Ok(bytes) if grows => assert_eq!(bytes, before, "cycle {i}"),
+                Err(e) if grows => panic!("cycle {i}: a file that only grew froze it: {e}"),
+                Ok(_) => stale_accepted += 1,
+                Err(_) => {}
             }
             if i % 5 == 4
                 && let Err(e) = fs::write(&path, pattern(CHUNK + 11, i as u8))
@@ -852,6 +900,120 @@ mod tests {
             assert!(doc.frozen().is_some() && doc.len() == original.len() as u64, "{what}");
             let _ = fs::remove_file(path.with_extension("moved"));
         }
+    }
+
+    /// Z95: a read after an append reads on, within the document's length, so it returns what the document had, and
+    /// its check records the growth: `grown` says so until an extend takes it in. A frozen document never says so.
+    #[test]
+    fn a_read_after_an_append_reads_on_at_the_old_length() {
+        let all = pattern(2 * CHUNK + 300, 9);
+        let old = CHUNK + 100;
+        let path = temp_file("doc-read-grown", &all[..old]);
+        let doc = Document::open(&path).unwrap();
+        assert_eq!(doc.read(1, 0, old as u64).unwrap(), all[..old]);
+        append(&path, &all[old..]);
+        assert!(!doc.grown(), "nothing has looked yet");
+        assert_eq!(doc.read(1, old as u64 - 10, old as u64 + 10).unwrap(), all[old - 10..old]); // to the old end only
+        assert_eq!((doc.len(), doc.frozen(), doc.grown()), (old as u64, None, true));
+        assert_eq!(doc.extend().unwrap(), Some(old as u64..all.len() as u64));
+        assert!(!doc.grown());
+        assert_eq!(doc.read(1, 0, all.len() as u64).unwrap(), all);
+        append(&path, b"more");
+        doc.read(1, 0, 1).unwrap();
+        assert!(doc.grown());
+        let _ = doc.freeze("frozen by the test".into());
+        assert!(!doc.grown(), "a frozen document reads nothing, so it starts no extend");
+    }
+
+    /// Z95: an append that comes with a rewrite of the old end. A read served from the cache reads on, as first read;
+    /// the rewrite freezes the document at the next read of that chunk from disk or at the extend, whichever is first.
+    #[test]
+    fn a_rewrite_of_the_old_end_with_an_append_freezes_at_its_next_read_or_the_extend() {
+        let old = 2 * CHUNK + 100;
+        let original = pattern(old, 6);
+        for read_first in [true, false] {
+            let path = temp_file(&format!("doc-grown-rewrite-{read_first}"), &original);
+            let doc = Document::open_with(&path, 1, 1).unwrap(); // a one-chunk cache
+            doc.read(1, 0, old as u64).unwrap(); // hashes every chunk; the cache keeps the last
+            let mut f = OpenOptions::new().write(true).open(&path).unwrap();
+            f.seek(SeekFrom::Start(2 * CHUNK as u64 + 10)).unwrap();
+            f.write_all(b"rewritten").unwrap();
+            drop(f);
+            append(&path, b"then appended");
+            assert_eq!(doc.read(1, 2 * CHUNK as u64, old as u64).unwrap(), original[2 * CHUNK..]); // from the cache
+            let result = if read_first {
+                doc.read(1, 0, 1).unwrap(); // chunk 0 takes the cache's one slot
+                doc.read(1, 2 * CHUNK as u64, old as u64).map(drop)
+            } else {
+                doc.extend().map(drop)
+            };
+            let why = "changed on disk (chunk 2)".to_string();
+            assert!(matches!(result, Err(DocError::Frozen(ref w)) if *w == why), "{read_first}: {result:?}");
+            assert_eq!((doc.frozen(), doc.len()), (Some(why), old as u64));
+            assert!(matches!(doc.extend(), Err(DocError::Frozen(_))));
+        }
+    }
+
+    /// Z95: only an append reads on. A shorter file, a new modified time at the same size, another file at the path
+    /// (longer, so only its identity differs) and no file there each freeze a read, as before, and record no growth.
+    #[test]
+    fn anything_but_an_append_freezes_a_read() {
+        let original = pattern(CHUNK + 50, 8);
+        let changes = ["shrunk", "same size, new modified time", "another file in its place", "deleted"];
+        for (i, what) in changes.into_iter().enumerate() {
+            let path = temp_file(&format!("doc-read-changed-{i}"), &original);
+            let doc = Document::open(&path).unwrap();
+            doc.read(1, 0, original.len() as u64).unwrap(); // cached: the check alone sees the change
+            match i {
+                0 => OpenOptions::new().write(true).open(&path).unwrap().set_len(CHUNK as u64).unwrap(),
+                1 => {
+                    let f = OpenOptions::new().write(true).open(&path).unwrap();
+                    let at = f.metadata().unwrap().modified().unwrap();
+                    f.set_modified(at + std::time::Duration::from_secs(10)).unwrap();
+                }
+                2 => {
+                    fs::rename(&path, path.with_extension("moved")).unwrap();
+                    fs::write(&path, pattern(2 * CHUNK, 9)).unwrap();
+                }
+                _ => fs::remove_file(&path).unwrap(),
+            }
+            let result = doc.read(1, 0, 10);
+            assert!(matches!(result, Err(DocError::Frozen(_))), "{what}: {result:?}");
+            assert!(doc.frozen().is_some() && !doc.grown() && doc.len() == original.len() as u64, "{what}");
+            let _ = fs::remove_file(path.with_extension("moved"));
+        }
+    }
+
+    /// #116's snapshot order: a read's check takes the baseline before it stats the path, so an append and an extend
+    /// that land between the two make the file look grown, never shrunk, and the read goes on.
+    #[test]
+    fn a_check_takes_the_baseline_before_its_stat() {
+        use std::sync::Arc;
+        let path = temp_file("doc-check-order", b"one\n");
+        let doc = Arc::new(Document::open(&path).unwrap());
+        let (at, extending) = (path.to_path_buf(), doc.clone());
+        SNAPSHOT.set(Some(Box::new(move || {
+            append(&at, b"two\n");
+            assert_eq!(extending.extend().unwrap(), Some(4..8));
+        })));
+        assert_eq!(doc.read(1, 0, 8).unwrap(), b"one\n"); // read at the length before the extend
+        assert_eq!((doc.len(), doc.frozen()), (8, None));
+        assert_eq!(doc.read(1, 0, 8).unwrap(), b"one\ntwo\n");
+    }
+
+    /// Z95: a file that grows between the open's identity and its store opens at the identity's size, and its first
+    /// read records the growth for an extend.
+    #[test]
+    fn a_file_that_grows_while_opening_opens_at_its_identitys_size() {
+        let path = temp_file("doc-open-grown", b"one\n");
+        let at = path.to_path_buf();
+        OPENING.set(Some(Box::new(move || append(&at, b"two\n"))));
+        let doc = Document::open(&path).unwrap();
+        assert_eq!(doc.len(), 4);
+        assert_eq!(doc.read(1, 0, 8).unwrap(), b"one\n");
+        assert!(doc.grown());
+        assert_eq!(doc.extend().unwrap(), Some(4..8));
+        assert_eq!(doc.read(1, 0, 8).unwrap(), b"one\ntwo\n");
     }
 
     /// Z95: reads beside extends. Four readers read the last chunk, up to the length they last saw, and an older span,
@@ -1497,6 +1659,36 @@ mod tests {
         assert!(matches!(child.reload(), Err(DocError::Refused(_))));
         assert_eq!(child.generation(), 1);
         assert!(child.local_only());
+    }
+
+    /// Z95 on a local route: a derived document whose file only grew reads on and records the growth, also when an
+    /// extend lands between its check's baseline and its walk; a new modified time at the same size freezes it.
+    #[cfg(windows)]
+    #[test]
+    fn a_local_document_reads_on_after_an_append() {
+        use std::sync::Arc;
+        let scratch = Scratch::new("local-grown");
+        let source_path = scratch.0.join("source.md");
+        fs::write(&source_path, b"# Source").unwrap();
+        let target = scratch.0.join("log.txt");
+        fs::write(&target, b"one\n").unwrap();
+        let child = Arc::new(Document::open(&source_path).unwrap().open_local(1, "log.txt").unwrap());
+        assert!(child.local_only());
+        append(&target, b"two\n");
+        assert_eq!(child.read(1, 0, 8).unwrap(), b"one\n");
+        assert!(child.grown() && child.frozen().is_none());
+        assert_eq!(child.extend().unwrap(), Some(4..8));
+        let (at, extending) = (target.clone(), child.clone());
+        SNAPSHOT.set(Some(Box::new(move || {
+            append(&at, b"three\n");
+            assert_eq!(extending.extend().unwrap(), Some(8..14));
+        })));
+        assert_eq!(child.read(1, 0, 14).unwrap(), b"one\ntwo\n");
+        assert_eq!((child.len(), child.frozen()), (14, None));
+        let f = OpenOptions::new().write(true).open(&target).unwrap();
+        f.set_modified(f.metadata().unwrap().modified().unwrap() + std::time::Duration::from_secs(10)).unwrap();
+        drop(f);
+        assert!(matches!(child.read(1, 0, 1), Err(DocError::Frozen(_))));
     }
 
     #[cfg(windows)]
