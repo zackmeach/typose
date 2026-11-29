@@ -180,21 +180,25 @@ test('diagrams with a group that contains itself keep their source and say why, 
     ['erDiagram', '  subgraph A', '    B', '  end', '  subgraph B', '    A', '  end', '  C ||--o{ T : x', '  A ||--o{ T : y'],
     ['stateDiagram-v2', '  state A {', '    B', '  }', '  state B {', '    A', '  }', '  C --> T', '  A --> T'],
     ['stateDiagram-v2', '  state A {', '    state B {', '      state A {', '        x', '      }', '    }', '  }', '  C --> x', '  A --> x'],
+    ['%%{init: {"class": {"hierarchicalNamespaces": false}}}%%', 'classDiagram', '  class Q'],
+    ['classDiagram', '  namespace A {', '    namespace B {', '      class A', '    }', '  }', '  class C', '  class T', '  C --> T', '  A --> T'],
+    ['%%{init: {"class": {"hierarchicalNamespaces": false}}}%%', 'classDiagram', '  namespace A.B {', '    class A', '  }', '  class C', '  class T', '  C --> T', '  A --> T'],
     ['stateDiagram-v2', '  state A {', '    state B {', '      x --> y', '    }', '  }', '  [*] --> A', '  A --> z'],
     ['flowchart TD', '  subgraph A', '    subgraph B', '      x', '    end', '  end', '  y --> x', '  B --> x']
   ].flatMap(lines => ['```mermaid', ...lines, '```', ''])].join('\n')
   const live = await launch({ file: fixture('markdown-extras-groups.md', source), hooks: true })
   await expect(live.win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 60_000 })
-  // Blocks are enhanced one after another, so the last two diagrams' frames mean every diagram before them has settled.
-  await expect(live.win.locator('.md-diagram iframe')).toHaveCount(2, { timeout: 60_000 })
+  // The lens runs two workers, but renderDiagram runs one diagram at a time, in order, so the last two diagrams' frames
+  // mean every diagram before them has settled.
+  await expect(live.win.locator('.md-diagram iframe')).toHaveCount(4, { timeout: 60_000 })
   const diagrams = live.win.locator('.md-diagram')
-  await expect(diagrams).toHaveCount(8)
-  for (const i of [6, 7]) await expect(diagrams.nth(i).locator('iframe')).toHaveAttribute('sandbox', '')
-  for (let i = 0; i < 6; i++) {
+  await expect(diagrams).toHaveCount(11)
+  for (const i of [6, 8, 9, 10]) await expect(diagrams.nth(i).locator('iframe')).toHaveAttribute('sandbox', '')
+  for (const i of [0, 1, 2, 3, 4, 5, 7]) {
     await expect(diagrams.nth(i).locator('.problem')).toHaveAttribute('title', 'Diagram source kept · a group in it contains itself')
-    await expect(diagrams.nth(i).locator('pre.diagram-source')).toContainText(i < 4 ? 'subgraph A' : 'state A {')
+    await expect(diagrams.nth(i).locator('pre.diagram-source')).toContainText(i < 4 ? 'subgraph A' : i === 7 ? 'namespace A {' : 'state A {')
   }
-  expect(await live.win.evaluate(() => document.querySelectorAll('iframe').length)).toBe(2)
+  expect(await live.win.evaluate(() => document.querySelectorAll('iframe').length)).toBe(4)
   expect(live.pageErrors).toEqual([])
   await finish(live)
 })

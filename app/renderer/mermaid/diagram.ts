@@ -23,8 +23,12 @@ function showSource(el: HTMLElement, source: string, problem?: string): void {
  * long or looping list can neither loop the check nor overflow the stack.
  */
 export function groupContainsItself(nodes: readonly { id: string; parentId?: string }[]): boolean {
-  const parents = new Map<string, readonly string[]>()
-  for (const { id, parentId } of nodes) parents.set(id, (parents.get(id) ?? []).concat(parentId ?? []))
+  const parents = new Map<string, string[]>()
+  for (const { id, parentId } of nodes) {
+    const list = parents.get(id) ?? []
+    if (parentId !== undefined) list.push(parentId)
+    parents.set(id, list)
+  }
   const done = new Set<string>()
   for (const root of parents.keys()) {
     if (done.has(root)) continue
@@ -60,9 +64,12 @@ export async function renderDiagram(el: HTMLElement, source: string): Promise<vo
   try {
     const mermaid = await loading
     // Mermaid cannot lay out a group that contains itself, so its own parse is asked first, for the nodes its layout will
-    // place and the group each sits in; a parse error throws here. Parse and render share one turn, as in Mermaid's own
-    // queue: a parse resets state a render in flight may read.
+    // place and the group each sits in; a parse error throws here. The first parse is Mermaid's public one, which resets the
+    // configuration and applies this source's own directives and front matter, as a render does, so the check reads the
+    // diagram under the configuration it will be drawn under. Parse and render share one turn, as in Mermaid's own queue:
+    // a parse resets state a render in flight may read.
     const drawn = turn.then(async () => {
+      await mermaid.parse(source)
       const { db } = await mermaid.mermaidAPI.getDiagramFromText(source)
       const layout = db as { getData?: () => { nodes?: { id: string; parentId?: string }[] } }
       const nodes = typeof layout.getData === 'function' ? (await layout.getData())?.nodes ?? [] : []

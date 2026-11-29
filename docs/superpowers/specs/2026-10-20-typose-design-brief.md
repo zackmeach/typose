@@ -963,9 +963,9 @@ This section audits the v1 table in §2 and all of §4 against the source at com
 | Raw HTML may use only the listed tags | true | `core/typose-core/src/sanitize.rs:17-20` | The list matches the brief's. |
 | Every other attribute is stripped, `style` included | true | `core/typose-core/src/sanitize.rs:29-40`, `core/typose-core/src/sanitize.rs:69` | `href` becomes inert `data-href` and `src` an image placeholder. |
 | Any other markup renders as literal text | true | `core/typose-core/src/sanitize.rs:155-158` | |
-| Mermaid draws in a sandboxed iframe, with no click handlers or HTML labels | true | `app/renderer/mermaid/diagram.ts:55-57`, `app/renderer/mermaid/diagram.ts:79-86` | The iframe's sandbox is emptied, so diagram links are dead. |
+| Mermaid draws in a sandboxed iframe, with no click handlers or HTML labels | true | `app/renderer/mermaid/diagram.ts:59-61`, `app/renderer/mermaid/diagram.ts:86-93` | The iframe's sandbox is emptied, so diagram links are dead. |
 | KaTeX runs with `trust: false` and expansion and size limits | true | `app/renderer/math/tex.ts:11` | |
-| A render error shows the source with a problem marker | true | `app/renderer/mermaid/diagram.ts:87-89`, `app/renderer/math/math.ts:66-67` | A KaTeX refusal (caps, budget, timeout) keeps the source with a tooltip and no marker (`app/renderer/math/math.ts:57-60`). |
+| A render error shows the source with a problem marker | true | `app/renderer/mermaid/diagram.ts:94-96`, `app/renderer/math/math.ts:66-67` | A KaTeX refusal (caps, budget, timeout) keeps the source with a tooltip and no marker (`app/renderer/math/math.ts:57-60`). |
 
 ### Proposed strikes
 
