@@ -312,7 +312,7 @@ it('M5 PR 1: an index the budget stops releases its half-built graph, and Page s
     console.log(`a stopped index: ${structuredBytes(doc)} bytes still charged to the structured index`)
     expect(info).toMatchObject({ done: false, reason: 'The memory budget stopped JSONL indexing', transcript: { ready: false, reason, messages: 0 } })
     expect(structuredBytes(doc)).toBeLessThan(1 << 20) // the JSONL index's own; the half-built graph held 17.6 MB
-    expect(await doc.structuredTranscript(doc.generation, info.revision, 0, 20, new core.Cancel()).catch((e: { code: string, message: string }) => [e.code, e.message])).toEqual(['Refused', `refused: ${reason}`])
+    expect(await doc.structuredTranscript(doc.generation, info.revision, info.transcript?.revision ?? 0, 0, 20, new core.Cancel()).catch((e: { code: string, message: string }) => [e.code, e.message])).toEqual(['Refused', `refused: ${reason}`])
   } finally {
     doc.close()
   }
@@ -332,8 +332,8 @@ it('M5 PR 3: a ledger too tight to parse a call\'s arguments shows them as the s
     await indexed(doc)
     let info = await doc.structuredBuild(doc.generation, new core.Cancel())
     while (!info.done) info = await doc.structuredBuild(doc.generation, new core.Cancel())
-    const call = (await doc.structuredTranscript(doc.generation, info.revision, 0, 20, new core.Cancel())).items[1]!
-    const input = async () => (await doc.structuredTranscriptTools(doc.generation, info.revision, call.id, 0, 32, new core.Cancel())).tools[0]!.input
+    const call = (await doc.structuredTranscript(doc.generation, info.revision, info.transcript?.revision ?? 0, 0, 20, new core.Cancel())).items[1]!
+    const input = async () => (await doc.structuredTranscriptTools(doc.generation, info.revision, info.transcript!.revision, call.id, 0, 32, new core.Cancel())).tools[0]!.input
     const { used, limit } = core.debugStats().ledger
     try {
       core.setLimit(used + (16 << 20) + (64 << 10)) // the query's temporaries, not the parse
@@ -488,6 +488,89 @@ it("Z95, through the core host: a JSONL index follows its file and takes back a 
   expect(await value('close', { doc: opened.doc })).toBe(true)
   await expect.poll(() => alive()).toEqual({ jobs: 0, tasks: 0, handles: 0 })
   core.reserveCache(0) // this dispatcher's share: its view and lease tables
+  expect(core.debugStats().ledger.used).toBe(base)
+})
+
+it("Z95, through the core host: a session's graph follows its file; a re-finish the budget refuses leaves the Transcript as it was, unfrozen, and the next one finishes it", async () => {
+  const { used: base, limit } = core.debugStats().ledger
+  const dispatch = makeDispatcher({ coreVersion: core.coreVersion, limits: core.limits, reserveCache: core.reserveCache,
+    cancelFlag: () => new core.Cancel(), openDoc: (path) => core.Doc.open(path) }, 13, () => {})
+  let next = 1
+  const value = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+    const response = await dispatch({ id: next++, method, params })
+    if ('error' in response) throw Object.assign(new Error(response.error.message), response.error)
+    return response.result as T
+  }
+  const path = join(dir, 'follow-transcript.jsonl')
+  writeFileSync(path, session(2000))
+  const opened = await value<Opened>('open', { path, count: 1, bytes: 0 })
+  try {
+    const view = opened.view
+    const done = async () => {
+      let last: StructuredInfo | undefined
+      await expect.poll(async () => (last = await value<StructuredInfo>('structuredBuild', { view })).done).toBe(true)
+      return last!
+    }
+    const finish = () => value<StructuredInfo>('structuredTranscriptFinish', { view })
+    expect((await done()).transcript).toMatchObject({ ready: true, stale: false, messages: 4000, calls: 2000, revision: 1 })
+    // A question and a call: observed by the continuation, shown once the graph is finished again.
+    appendFileSync(path, session(2001).slice(session(2000).length))
+    await value('refresh', { view })
+    const grown = await done()
+    expect(grown.transcript).toMatchObject({ ready: true, stale: true, messages: 4000, revision: 1 })
+    await expect.poll(() => core.debugStats().jobs).toBe(0) // the continuation has ended
+    let refused: unknown
+    try {
+      core.setLimit(core.debugStats().ledger.used + (64 << 10)) // not the copy of 4,002 entries beside the graph shown
+      refused = await finish().catch((e: { code?: string }) => e.code)
+    } finally {
+      core.setLimit(limit)
+    }
+    expect(refused).toBe('Memory')
+    // As it was: its order still pages, and the document isn't frozen.
+    expect((await done()).transcript).toMatchObject({ ready: true, stale: true, messages: 4000, revision: 1 })
+    expect(await value('structuredTranscript', { ref: grown.ref, transcript: 1, start: 3999, count: 1 })).toMatchObject({ items: [{ record: 3999 }] })
+    expect(await value('page', { doc: opened.doc, lens: 'raw', gen: 1, start: 0, count: 1 })).toMatchObject({ items: [{ gen: 1 }] })
+    expect((await finish()).transcript).toMatchObject({ ready: true, stale: false, messages: 4002, calls: 2001, revision: 2 })
+    expect(await value('structuredTranscript', { ref: grown.ref, transcript: 2, start: 4000, count: 2 })).toMatchObject({ items: [{ record: 4000 }, { record: 4001 }] })
+  } finally {
+    expect(await value('close', { doc: opened.doc })).toBe(true)
+  }
+  await expect.poll(() => alive()).toEqual({ jobs: 0, tasks: 0, handles: 0 })
+  core.reserveCache(0) // this dispatcher's share: its view and lease tables
+  expect(core.debugStats().ledger.used).toBe(base)
+})
+
+it("Z95: a continuation whose record the graph can't hold stops there with Memory, the Transcript as it was, and Retry goes on", async () => {
+  const { used: base, limit } = core.debugStats().ledger
+  const path = join(dir, 'graph-refused.jsonl')
+  writeFileSync(path, session(2))
+  const doc = core.Doc.open(path)
+  try {
+    expect((await structuredDone(doc)).transcript).toMatchObject({ ready: true, messages: 4, revision: 1 })
+    await expect.poll(() => core.debugStats().jobs).toBe(0)
+    // 1,024 calls of 4,000-byte ids: little to scan, 4 MiB of ids in the graph.
+    const call = Buffer.from(`{"type":"tool_use","id":"${'x'.repeat(4000)}","name":"read","input":{}}`)
+    const calls = Buffer.concat(Array.from({ length: 1024 }, (_, i) => i ? Buffer.concat([Buffer.from(','), call]) : call))
+    appendFileSync(path, Buffer.concat([Buffer.from('{"type":"assistant","uuid":"big","parentUuid":"a1","message":{"role":"assistant","content":['), calls, Buffer.from(']}}\n')]))
+    await doc.refresh(1, new core.Cancel())
+    try {
+      core.setLimit(core.debugStats().ledger.used + (17 << 20)) // its 16 MiB temporary and the record's scan, not the graph's 4 MiB of ids
+      expect(doc.structuredContinue(doc.generation, false)).toBe(true)
+      await expect.poll(() => core.debugStats().jobs).toBe(0)
+    } finally {
+      core.setLimit(limit)
+    }
+    const info = () => doc.structuredBuild(doc.generation, new core.Cancel())
+    expect(await info()).toMatchObject({ rows: 4, done: false, memory: true, transcript: { ready: true, stale: false, messages: 4, revision: 1 } })
+    expect(doc.structuredContinue(doc.generation, true)).toBe(true) // Retry
+    await expect.poll(async () => (await info()).done).toBe(true)
+    expect(await info()).toMatchObject({ rows: 5, transcript: { ready: true, stale: true, revision: 1 } })
+    expect((await doc.structuredTranscriptFinish(doc.generation, new core.Cancel())).transcript).toMatchObject({ ready: true, messages: 5, calls: 1026, revision: 2 })
+  } finally {
+    doc.close()
+  }
+  await expect.poll(() => alive()).toEqual({ jobs: 0, tasks: 0, handles: 0 })
   expect(core.debugStats().ledger.used).toBe(base)
 })
 

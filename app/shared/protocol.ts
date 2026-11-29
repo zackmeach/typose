@@ -105,9 +105,11 @@ export interface SourceSpan { start: number; end: number }
 export interface StructuredProblem { kind: string; count: number; message: string; first: SourceSpan; line?: number; column?: number }
 export interface StructuredNode { ordinal: number; kind: 'object' | 'array' | 'string' | 'number' | 'boolean' | 'null' | 'alias' | 'comment'; span: SourceSpan; key?: string; keySpan?: SourceSpan; keyMore?: boolean; text: string; more: boolean; container?: number; children?: number; duplicate?: boolean; scope?: SourceSpan }
 export interface StructuredInfo { ref: StructuredRef; format: 'json' | 'jsonl' | 'yaml'; status: 'ready' | 'partial' | 'indexing' | 'locked'; reason?: string; parsedAs?: 'json' | 'jsonc'; root?: StructuredNode; rows?: number; parsed?: number; failed?: number; blank?: number; columns?: number; tableOff?: string; schema?: string; done: boolean; problems: StructuredProblem[]; transcript?: TranscriptInfo; memory?: true }
-export interface TranscriptInfo { adapter: 'claude-code-v1' | 'openai-chat-v1'; confidence: number; mode: 'messages' | 'dataset'; ready: boolean; reason?: string; messages: number; events: number; branches: number; sidechains: number; calls: number; matchedResults: number; unmatchedResults: number }
+/** Live tail (Z95): `revision` names the order item queries are made under, and `stale` says records were observed
+ *  since (`structuredTranscriptFinish`). */
+export interface TranscriptInfo { adapter: 'claude-code-v1' | 'openai-chat-v1'; confidence: number; mode: 'messages' | 'dataset'; ready: boolean; reason?: string; messages: number; events: number; branches: number; sidechains: number; calls: number; matchedResults: number; unmatchedResults: number; revision: number; stale: boolean }
 export interface TranscriptItem { id: number; kind: 'turn' | 'conversation' | 'event' | 'branch' | 'sidechain'; record: number; span: SourceSpan; root: StructuredNode; role?: string; timestamp?: string; content?: StructuredNode; messageContainer?: number; children: number; tools: number; linkedResults: SourceSpan[] }
-export interface TranscriptPage { items: TranscriptItem[]; total: number; next?: number; events: number }
+export interface TranscriptPage { items: TranscriptItem[]; start: number; total: number; next?: number; events: number }
 export interface TranscriptTool { ordinal: number; id: string; name: string; block: StructuredNode; input?: StructuredNode; results: number }
 export interface TranscriptResult { record: number; span: SourceSpan; block: StructuredNode; content?: StructuredNode }
 export interface TranscriptTools { tools: TranscriptTool[]; results: TranscriptResult[]; total: number; next?: number }
@@ -170,8 +172,12 @@ export interface Methods {
   structuredChildren: { params: { ref: StructuredRef; record?: number; container: number; start: number; count: number; scope?: SourceSpan }; result: StructuredChildren }
   structuredRows: { params: { ref: StructuredRef; start: number; count: number }; result: StructuredRows }
   structuredColumns: { params: { ref: StructuredRef; start: number; count: number }; result: StructuredColumns }
-  structuredTranscript: { params: { ref: StructuredRef; start: number; count: number; group?: number; events?: boolean }; result: TranscriptPage }
-  structuredTranscriptTools: { params: { ref: StructuredRef; item: number; start: number; count: number; call?: number }; result: TranscriptTools }
+  /** `transcript`: the order's revision. With `line`, the page starts where the item of that record is `slot`
+   *  places in, if the order has one. */
+  structuredTranscript: { params: { ref: StructuredRef; transcript: number; start: number; count: number; group?: number; events?: boolean; line?: number; slot?: number }; result: TranscriptPage }
+  structuredTranscriptTools: { params: { ref: StructuredRef; transcript: number; item: number; start: number; count: number; call?: number }; result: TranscriptTools }
+  /** Live tail (Z95): the transcript graph finished again over the records observed since its last finish. */
+  structuredTranscriptFinish: { params: { view: ViewRef }; result: StructuredInfo }
   structuredTranscriptText: { params: { ref: StructuredRef; start: number; end: number; block: number }; result: TranscriptText }
   sourceFindStart: { params: { view: ViewRef; query: string; matchCase: boolean }; result: SourceFindInfo }
   sourceFindScan: { params: { ref: SourceFindRef }; result: SourceFindPage }

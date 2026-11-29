@@ -6,7 +6,11 @@
 //! element's `size_of` and its capacity (`json::room` grows the long ones), and each string's capacity (`heap`).
 //! `finish` reserves its temporaries before it makes any (`finish_temp`). A refusal turns the graph off and releases
 //! all it holds, as closing the document does.
-use crate::budget::Reservation;
+//!
+//! **Live tail (Z95).** A continuation of the JSONL index observes the records it reads, after taking back the entry
+//! of a last record that had no newline (`take_back`), and `refinish` builds the order again beside the one shown.
+//! Ended as a build of the longer file would end, it replaces it under a new `revision`. Refused, the old one stays.
+use crate::budget::{OverBudget, Reservation};
 use crate::doc::{DocError, Document};
 use crate::json::{self, Child, JsonIndex, Kind, Span};
 use crate::jsonl::{named_fields, read_string, visit_members};
@@ -114,7 +118,33 @@ pub struct Graph {
     pub census: Census,
     /// The last `finish`'s steps, which a test bounds: they're linear in the graph.
     pub steps: u64,
+    /// Live tail (Z95): bumped by each `finish`, so a page of items asked under an older order is refused (`Stale`).
+    pub revision: u32,
+    /// Records were observed or taken back since the last `finish`: `refinish` has work.
+    pub stale: bool,
+    /// Off for good: what it held is released, and no record is observed again. A `reason` without it is only the last
+    /// `finish`'s, which a later one may lift.
+    off: bool,
+    /// The entries the last `finish` built from, which its items point at.
+    shown: usize,
+    /// One of those, which a last record without its newline added and `take_back` took back: the next `finish`
+    /// leaves it out, and the items shown go on pointing at it until then.
+    retracted: Option<usize>,
+    /// What would turn the graph off for that last record, kept until the record is read again or the graph finishes.
+    tail_off: Option<&'static str>,
+    /// The records observed now, which `MAX_ENTRIES` bounds: each entry `commit` added, less each `take_back` took
+    /// back. The copies `finish` drops still count, so a continuation counts what a build of the whole file counts.
+    records: usize,
     charge: Reservation,
+}
+/// A record's entry, made before the record is counted (`Graph::prepare`), and added once it is (`Graph::commit`).
+pub enum Observed {
+    /// The entry, and the reservation for its heap.
+    Entry(Entry, Reservation),
+    /// The record turns the graph off, for this reason.
+    Off(&'static str),
+    /// The ledger refused it.
+    Refused(OverBudget),
 }
 impl Default for Graph {
     fn default() -> Self {
@@ -132,6 +162,13 @@ impl Graph {
             schema: None,
             census: Census::default(),
             steps: 0,
+            revision: 0,
+            stale: false,
+            off: false,
+            shown: 0,
+            retracted: None,
+            tail_off: None,
+            records: 0,
             charge: Reservation::none(),
         }
     }
@@ -140,6 +177,8 @@ impl Graph {
     }
     fn disable(&mut self, reason: &str) {
         self.reason = Some(reason.into());
+        (self.off, self.ready, self.stale, self.shown, self.retracted, self.tail_off) =
+            (true, false, false, 0, None, None);
         self.census = Census::default();
         // The memory, then what paid for it.
         self.entries = Vec::new();
@@ -150,16 +189,69 @@ impl Graph {
     /// The JSONL index stopped short of the file (its budget, an error, a cancel), so the graph never finishes: what
     /// it holds goes now.
     pub fn stop(&mut self) {
-        if self.reason.is_none() {
+        if !self.off {
             self.disable("Transcript graph stopped with the JSONL index; Rows remains available");
         }
     }
     pub fn observe(&mut self, store: &ByteStore, index: &JsonIndex, line: u64, span: Span) -> Result<(), StoreError> {
-        if self.reason.is_some() {
-            return Ok(());
+        let observed = self.prepare(store, index, line, span)?;
+        self.commit(observed, false);
+        Ok(())
+    }
+    /// Adds what `prepare` made of a record once the record is counted. A last record without its newline (`tail`)
+    /// can still become another: what would turn the graph off for it waits (`tail_off`), unless it's the ledger.
+    pub fn commit(&mut self, observed: Option<Observed>, tail: bool) {
+        match observed {
+            _ if self.off => {}
+            None => {}
+            Some(Observed::Entry(entry, charge)) => {
+                self.charge.absorb(charge);
+                self.entries.push(entry); // its slot, `prepare` made room for
+                self.stale = true;
+                self.records += 1;
+            }
+            Some(Observed::Off(reason)) if tail => (self.tail_off, self.stale) = (Some(reason), true),
+            Some(Observed::Off(reason)) => self.disable(reason),
+            Some(Observed::Refused(_)) => self.disable(LIMIT),
+        }
+    }
+    /// Live tail (Z95): the last record, at `line`, had no newline, and is read again: what it added goes. An entry
+    /// the items shown point at stays until the next `finish`, which leaves it out; any other goes now, with its charge.
+    pub fn take_back(&mut self, line: u64) {
+        if self.off {
+            return;
+        }
+        if self.tail_off.take().is_some() {
+            self.stale = true;
+        }
+        let Some(at) = self.entries.len().checked_sub(1) else { return };
+        if self.entries[at].line != line || self.retracted == Some(at) {
+            return;
+        }
+        if at < self.shown {
+            self.retracted = Some(at);
+        } else {
+            let entry = self.entries.pop().expect("the last entry");
+            let bytes = heap(&entry);
+            drop(entry);
+            self.charge.shrink(bytes);
+        }
+        self.stale = true;
+        self.records -= 1;
+    }
+    /// A record's entry, with what it holds reserved: `None` for a record that adds none.
+    pub fn prepare(
+        &mut self,
+        store: &ByteStore,
+        index: &JsonIndex,
+        line: u64,
+        span: Span,
+    ) -> Result<Option<Observed>, StoreError> {
+        if self.off {
+            return Ok(None);
         }
         let Some((kind, root_span)) = index.root else {
-            return Ok(());
+            return Ok(None);
         };
         let fields = named_fields(
             store,
@@ -221,10 +313,11 @@ impl Graph {
         if entry.uuid.as_ref().is_some_and(|value| value.len() >= 4094)
             || entry.parent.as_ref().is_some_and(|value| value.len() >= 4094)
         {
-            self.disable("A transcript graph ID exceeds its metadata limit; Rows preserves the source");
-            return Ok(());
+            return Ok(Some(Observed::Off(
+                "A transcript graph ID exceeds its metadata limit; Rows preserves the source",
+            )));
         }
-        let mut fits = true;
+        let mut refused = None;
         let event_type = string("type")?.unwrap_or_default();
         if matches!(event_type.as_str(), "user" | "assistant")
             && let Some(container) =
@@ -238,72 +331,130 @@ impl Graph {
                 .map(|node| read_string(store, node.value))
                 .transpose()?
                 .map(|id| xxh3_64(id.as_bytes()));
-            fits = turn(store, index, container, true, &mut held)?
-                .is_some_and(|turn| push(&mut entry.turns, &mut held, 0, turn));
+            refused = turn(store, index, container, true, &mut held)?
+                .and_then(|turn| push(&mut entry.turns, &mut held, 0, turn))
+                .err();
         } else if let Some(container) =
             fields.get("messages").filter(|node| node.kind == Kind::Array).and_then(|node| node.container)
         {
             entry.schema = "openai-dataset-v1";
             visit_members(store, index, container, |message| {
                 if let Some(container) = message.container.filter(|_| message.kind == Kind::Object) {
-                    fits = turn(store, index, container, false, &mut held)?
-                        .is_some_and(|turn| push(&mut entry.turns, &mut held, 0, turn));
+                    refused = turn(store, index, container, false, &mut held)?
+                        .and_then(|turn| push(&mut entry.turns, &mut held, 0, turn))
+                        .err();
                 }
-                Ok(fits)
+                Ok(refused.is_none())
             })?;
         } else if string("role")?.is_some_and(|role| crate::jsonl::known_role(&role)) && fields.contains_key("content")
         {
             entry.schema = "openai-chat-v1";
-            fits =
-                turn(store, index, 0, false, &mut held)?.is_some_and(|turn| push(&mut entry.turns, &mut held, 0, turn));
+            refused = turn(store, index, 0, false, &mut held)?
+                .and_then(|turn| push(&mut entry.turns, &mut held, 0, turn))
+                .err();
         }
         if entry.turns.iter().any(|turn| turn.results.len() > MAX_RESULTS || turn.calls.len() > MAX_CALLS) {
-            self.disable("A turn exceeds the bounded Transcript tool metadata limit; Rows preserves every block");
-            return Ok(());
+            return Ok(Some(Observed::Off(
+                "A turn exceeds the bounded Transcript tool metadata limit; Rows preserves every block",
+            )));
         }
-        if !fits
-            || self.entries.len() >= MAX_ENTRIES
-            || fit(&mut entry.turns, &mut held).is_err()
-            || self.charge.grow(heap(&entry)).is_err()
-            || json::room(&mut self.entries, &mut self.charge).is_err()
-        {
-            self.disable("Transcript graph exceeds its memory or record limit; Rows remains available");
-            return Ok(());
+        if let Some(over) = refused {
+            return Ok(Some(Observed::Refused(over)));
         }
-        drop(held);
-        self.entries.push(entry);
-        Ok(())
+        // Counted as a build of the whole file counts it: a last record read again (`line`) is taken back before it's
+        // added (`take_back`), so it counts once.
+        let again = self.entries.last().is_some_and(|entry| entry.line == line)
+            && self.retracted != Some(self.entries.len() - 1);
+        if self.records - usize::from(again) >= MAX_ENTRIES {
+            return Ok(Some(Observed::Off(LIMIT)));
+        }
+        // The entry's heap is reserved beside what its turns were, and the room for its slot, before `held` goes.
+        let charge = fit(&mut entry.turns, &mut held).and_then(|()| Reservation::new(heap(&entry)));
+        match charge.and_then(|charge| json::room(&mut self.entries, &mut self.charge).map(|()| charge)) {
+            Ok(charge) => Ok(Some(Observed::Entry(entry, charge))),
+            Err(over) => Ok(Some(Observed::Refused(over))),
+        }
     }
-    /// Called for every record past the first 200 of a file with no schema: only the first turns the graph off.
-    pub fn reject_undetected(&mut self) {
-        if self.reason.is_none() {
-            self.disable("No supported transcript schema was detected in the first 200 parsed records");
-        }
+    /// Called for every record past the first 200 of a file with no schema: only the first turns the graph off. One
+    /// without its newline yet (`tail`) only would, until it's read again (`commit`).
+    pub fn reject_undetected(&mut self, tail: bool) {
+        self.commit(Some(Observed::Off(UNDETECTED)), tail);
     }
     /// Builds the displayed order once every record is observed: linear in the graph's records, turns and links, and
     /// cancellable, checking the read's flag (`store::cancellable`) every `CANCEL_EVERY` steps. A cancelled finish
     /// leaves the graph off.
     pub fn finish(&mut self, schema: Option<&'static str>) -> Result<(), DocError> {
-        if self.reason.is_some() {
+        match self.run(schema) {
+            Err(Stop::Memory(_)) => self.disable(MEMORY),
+            Err(Stop::Cancelled) => {
+                self.disable("Transcript indexing was cancelled");
+                return Err(DocError::Cancelled);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    /// `finish`'s work. With no schema yet, or a last record that would turn it off, it waits: the next finish, once
+    /// more records are observed or that one is read again, can still build it. A memory refusal or a cancel is the
+    /// caller's to handle; anything else that stops it turns it off.
+    fn run(&mut self, schema: Option<&'static str>) -> Result<(), Stop> {
+        if self.off {
             return Ok(());
         }
-        let Some(schema) = schema else {
-            self.reject_undetected();
+        (self.revision, self.stale) = (self.revision + 1, false);
+        let Some(schema) = schema.filter(|_| self.tail_off.is_none()) else {
+            self.shown = self.entries.len();
+            self.reason = Some(self.tail_off.unwrap_or(UNDETECTED_YET).into());
             return Ok(());
         };
         self.schema = Some(schema);
         let mut steps = Steps(0);
         let built = self.build(schema, &mut steps);
-        self.steps = steps.0;
+        (self.steps, self.shown) = (steps.0, self.entries.len());
         match built {
             Ok(()) => self.ready = true,
             Err(Stop::Off(reason)) => self.disable(reason),
-            Err(Stop::Cancelled) => {
-                self.disable("Transcript indexing was cancelled");
-                return Err(DocError::Cancelled);
-            }
+            Err(stop) => return Err(stop),
         }
         Ok(())
+    }
+    /// Live tail (Z95): `finish` again, over every record observed so far, in a graph made beside this one, which
+    /// replaces it only once it's built: a refusal or a cancel leaves the Transcript shown as it was. Each entry is
+    /// copied as `observe` made it, its links reset and `retracted`'s left out, with its bytes reserved before the copy
+    /// is made. So the peak is about twice the entries, plus both orders and `finish`'s temporaries, all of it charged.
+    /// Whether it replaced it; `Memory` when the ledger refused.
+    /// ponytail: every entry is copied each time, at most once a second; rebuild in place with a rollback if a graph
+    /// near the budget can't follow.
+    pub fn refinish(&mut self, schema: Option<&'static str>) -> Result<bool, DocError> {
+        if self.off || !self.stale {
+            return Ok(false);
+        }
+        let mut next =
+            Graph { revision: self.revision, tail_off: self.tail_off, records: self.records, ..Graph::new() };
+        let count = self.entries.len() - usize::from(self.retracted.is_some());
+        next.charge.grow((count * size_of::<Entry>()) as u64).map_err(DocError::Memory)?;
+        next.entries.reserve_exact(count);
+        let mut steps = Steps(0);
+        for (at, entry) in self.entries.iter().enumerate() {
+            steps.tick().map_err(|_| DocError::Cancelled)?;
+            if self.retracted == Some(at) {
+                continue;
+            }
+            let most = heap(entry);
+            next.charge.grow(most).map_err(DocError::Memory)?;
+            let copy = fresh(entry);
+            debug_assert!(heap(&copy) <= most, "a copy holds more than its entry");
+            next.charge.shrink(most.saturating_sub(heap(&copy)));
+            next.entries.push(copy);
+        }
+        match next.run(schema) {
+            Err(Stop::Memory(over)) => Err(DocError::Memory(over)),
+            Err(_) => Err(DocError::Cancelled),
+            Ok(()) => {
+                std::mem::swap(self, &mut next);
+                Ok(true)
+            }
+        }
     }
     fn build(&mut self, schema: &'static str, steps: &mut Steps) -> Result<(), Stop> {
         let turns = || self.entries.iter().flat_map(|entry| &entry.turns);
@@ -313,7 +464,8 @@ impl Graph {
         if (self.entries.len() + count.0) as u64 > MAX_ITEMS {
             return Err(Stop::Off("Transcript graph exceeds its item limit; Rows remains available"));
         }
-        let _temp = Reservation::new(finish_temp(self.entries.len(), count.0, count.1, count.2)).map_err(|_| MEMORY)?;
+        let _temp =
+            Reservation::new(finish_temp(self.entries.len(), count.0, count.1, count.2)).map_err(Stop::Memory)?;
         if schema == "claude-code-v1" {
             self.drop_copies(steps)?;
         }
@@ -324,9 +476,9 @@ impl Graph {
             self.openai(schema, steps)?;
         }
         // What the vectors grew past their length goes back.
-        fit(&mut self.entries, &mut self.charge).map_err(|_| MEMORY)?;
-        fit(&mut self.items, &mut self.charge).map_err(|_| MEMORY)?;
-        fit(&mut self.main, &mut self.charge).map_err(|_| MEMORY)
+        fit(&mut self.entries, &mut self.charge).map_err(Stop::Memory)?;
+        fit(&mut self.items, &mut self.charge).map_err(Stop::Memory)?;
+        fit(&mut self.main, &mut self.charge).map_err(Stop::Memory)
     }
     /// Claude Code writes some records twice. On this PC (M5 PR 1), 10 of 274 sessions hold 12,351 later copies of
     /// earlier records, in runs that each follow a `bridge-session` or `pr-link` record; every later copy is timestamped
@@ -358,9 +510,9 @@ impl Graph {
         turn: Option<usize>,
         mut children: Vec<usize>,
     ) -> Result<usize, Stop> {
-        json::room(&mut self.items, &mut self.charge).map_err(|_| MEMORY)?;
+        json::room(&mut self.items, &mut self.charge).map_err(Stop::Memory)?;
         // `children` grew within `finish_temp`'s reservation; the graph pays for its length.
-        self.charge.grow((children.len() * size_of::<usize>()) as u64).map_err(|_| MEMORY)?;
+        self.charge.grow((children.len() * size_of::<usize>()) as u64).map_err(Stop::Memory)?;
         children.shrink_to_fit();
         let id = self.items.len();
         self.items.push(Item { kind, entry, turn, children });
@@ -369,7 +521,7 @@ impl Graph {
     /// Puts `items` next in the main order.
     fn show(&mut self, items: impl IntoIterator<Item = usize>) -> Result<(), Stop> {
         for item in items {
-            json::room(&mut self.main, &mut self.charge).map_err(|_| MEMORY)?;
+            json::room(&mut self.main, &mut self.charge).map_err(Stop::Memory)?;
             self.main.push(item);
         }
         Ok(())
@@ -423,7 +575,7 @@ impl Graph {
         links.sort_unstable();
         for group in links.chunk_by(|a, b| a.0 == b.0) {
             let (entry, turn, call) = group[0].0;
-            self.charge.grow((group.len() * size_of::<ResultLink>()) as u64).map_err(|_| MEMORY)?;
+            self.charge.grow((group.len() * size_of::<ResultLink>()) as u64).map_err(Stop::Memory)?;
             let call = &mut self.entries[entry].turns[turn].calls[call];
             call.results = group.iter().map(|&(_, (entry, turn, result))| ResultLink { entry, turn, result }).collect();
             for &(_, (entry, turn, result)) in group {
@@ -723,13 +875,18 @@ impl Graph {
     }
 }
 const CYCLE: &str = "Transcript parent graph contains a cycle; inspect in Rows";
-const MEMORY: Stop = Stop::Off("Transcript graph exceeds its memory budget; Rows remains available");
+const MEMORY: &str = "Transcript graph exceeds its memory budget; Rows remains available";
+const LIMIT: &str = "Transcript graph exceeds its memory or record limit; Rows remains available";
+const UNDETECTED: &str = "No supported transcript schema was detected in the first 200 parsed records";
+const UNDETECTED_YET: &str = "No supported transcript schema is detected in the records so far";
 /// A turn, or a call or result in it: its entry, turn and ordinal.
 type Place = (usize, usize, usize);
 /// How `finish` stopped short.
 enum Stop {
     /// The graph is off for this reason; Rows remains.
     Off(&'static str),
+    /// The ledger refused it.
+    Memory(OverBudget),
     Cancelled,
 }
 /// `finish`'s work, counted: it checks its cancel flag every `CANCEL_EVERY` steps.
@@ -805,14 +962,52 @@ fn heap(entry: &Entry) -> u64 {
         + entry.parent.as_ref().map_or(0, String::capacity);
     (strings + entry.turns.capacity() * size_of::<Turn>()) as u64 + entry.turns.iter().map(turn_heap).sum::<u64>()
 }
-/// Adds `value` to `values`, reserving its `strings`' bytes and its slot (`json::room`) in `held` first. False if the
+/// Adds `value` to `values`, reserving its `strings`' bytes and its slot (`json::room`) in `held` first, unless the
 /// ledger refuses.
-fn push<T>(values: &mut Vec<T>, held: &mut Reservation, strings: usize, value: T) -> bool {
-    if held.grow(strings as u64).is_err() || json::room(values, held).is_err() {
-        return false;
-    }
+fn push<T>(values: &mut Vec<T>, held: &mut Reservation, strings: usize, value: T) -> Result<(), OverBudget> {
+    held.grow(strings as u64)?;
+    json::room(values, held)?;
     values.push(value);
-    true
+    Ok(())
+}
+/// `entry` as `observe` made it: a copy, with its tool links reset for `finish` to make again. Each vector and string
+/// is as long as it holds, so the copy holds no more than `heap(entry)`.
+fn fresh(entry: &Entry) -> Entry {
+    let turns = entry
+        .turns
+        .iter()
+        .map(|turn| Turn {
+            role: turn.role.clone(),
+            content: turn.content.clone(),
+            container: turn.container,
+            calls: turn
+                .calls
+                .iter()
+                .map(|call| ToolCall {
+                    id: call.id.clone(),
+                    name: call.name.clone(),
+                    block: call.block.clone(),
+                    input: call.input.clone(),
+                    results: Vec::new(),
+                })
+                .collect(),
+            results: turn.results.iter().map(|result| ToolResult { linked: false, ..result.clone() }).collect(),
+            only_results: turn.only_results,
+        })
+        .collect();
+    Entry {
+        line: entry.line,
+        span: entry.span,
+        root: entry.root.clone(),
+        schema: entry.schema,
+        turns,
+        timestamp: entry.timestamp.clone(),
+        uuid: entry.uuid.clone(),
+        parent: entry.parent.clone(),
+        logical: entry.logical,
+        sidechain: entry.sidechain,
+        message: entry.message,
+    }
 }
 /// Shrinks `values`, whose capacity `charge` pays for, to its length, and releases the rest. The smaller block is
 /// reserved first, since a moving realloc holds both.
@@ -866,14 +1061,14 @@ fn same_schema(entry: &str, schema: &str) -> bool {
 }
 /// A message's turn. Each call and result is reserved in `held`, its slot and strings, before it's added (`push`):
 /// lossy decoding makes each invalid byte of an id or name three, so a turn's 1,024 calls can hold 25 MB of strings.
-/// `None` if the ledger refuses.
+/// The ledger's refusal, if it refuses.
 fn turn(
     store: &ByteStore,
     index: &JsonIndex,
     container: u32,
     claude: bool,
     held: &mut Reservation,
-) -> Result<Option<Turn>, StoreError> {
+) -> Result<Result<Turn, OverBudget>, StoreError> {
     let fields = named_fields(
         store,
         index,
@@ -884,12 +1079,12 @@ fn turn(
         fields.get(name).filter(|node| node.kind == Kind::String).map(|node| read_string(store, node.value)).transpose()
     };
     let role = string("role")?.unwrap_or_else(|| "unknown".into());
-    if held.grow(role.capacity() as u64).is_err() {
-        return Ok(None);
+    if let Err(over) = held.grow(role.capacity() as u64) {
+        return Ok(Err(over));
     }
     let content = fields.get("content").map(|node| reference(index, node));
     let mut turn = Turn { role, content, container, calls: Vec::new(), results: Vec::new(), only_results: false };
-    let mut fits = true;
+    let mut fits = Ok(());
     if claude {
         if let Some(content) = &turn.content
             && let Some(array) = content.container.filter(|_| content.kind == Kind::Array)
@@ -930,7 +1125,7 @@ fn turn(
                         _ => {}
                     }
                 }
-                Ok(fits && turn.calls.len() <= MAX_CALLS && turn.results.len() <= MAX_RESULTS)
+                Ok(fits.is_ok() && turn.calls.len() <= MAX_CALLS && turn.results.len() <= MAX_RESULTS)
             })?;
             turn.only_results = blocks > 0 && blocks == turn.results.len();
         }
@@ -958,10 +1153,10 @@ fn turn(
                         fits = push(&mut turn.calls, held, tool.id.capacity() + tool.name.capacity(), tool);
                     }
                 }
-                Ok(fits && turn.calls.len() <= MAX_CALLS)
+                Ok(fits.is_ok() && turn.calls.len() <= MAX_CALLS)
             })?;
         }
-        if fits && matches!(turn.role.as_str(), "tool" | "function") {
+        if fits.is_ok() && matches!(turn.role.as_str(), "tool" | "function") {
             let id = string("tool_call_id")?
                 .or_else(|| string("name").ok().flatten().map(|name| legacy_id(&name)))
                 .unwrap_or_default();
@@ -971,7 +1166,9 @@ fn turn(
                 turn.only_results = true;
             }
         }
-        if fits && let Some(function) = fields.get("function_call").and_then(|node| node.container) {
+        if fits.is_ok()
+            && let Some(function) = fields.get("function_call").and_then(|node| node.container)
+        {
             let fields = named_fields(store, index, function, &["name", "arguments"])?;
             let name = fields
                 .get("name")
@@ -991,10 +1188,8 @@ fn turn(
             }
         }
     }
-    if !fits || fit(&mut turn.calls, held).is_err() || fit(&mut turn.results, held).is_err() {
-        return Ok(None);
-    }
-    Ok(Some(turn))
+    let fitted = fits.and_then(|()| fit(&mut turn.calls, held)).and_then(|()| fit(&mut turn.results, held));
+    Ok(fitted.map(|()| turn))
 }
 /// A legacy `function_call`'s id, which its result shares: `function:` and its function's name, cut to the core host's
 /// bound on a tool id, 4,096 UTF-16 units (structured-validation.ts).
@@ -1188,13 +1383,20 @@ mod tests {
             assert_eq!(entry.turns[0].calls[0].results.len(), 1);
         }
     }
+    /// Live tail (Z95): a file with no schema yet keeps its records, for a finish once it has one; past 200 records with
+    /// none, it holds nothing (`jsonl.rs`: `a_file_with_no_schema_yet_gets_one_until_200_records_are_sampled`).
     #[test]
-    fn generic_jsonl_does_not_retain_a_transcript_graph() {
+    fn generic_jsonl_keeps_its_records_until_its_schema_can_no_longer_be_detected() {
         let index = fixture("transcript-generic", &[r#"{"message":"hello"}"#]);
         let graph = index.transcript.lock().unwrap();
-        assert!(!graph.ready);
-        assert!(graph.entries.is_empty());
-        assert_eq!(graph.charged(), 0);
+        assert!(!graph.ready && !graph.stale);
+        assert_eq!((graph.entries.len(), graph.reason.as_deref()), (1, Some(super::UNDETECTED_YET)));
+        // The last ends with its newline: one without it could still become another record.
+        let many: Vec<_> = (0..200).map(|i| format!(r#"{{"message":{i}}}"#)).chain([String::new()]).collect();
+        let index = fixture("transcript-generic-200", &many.iter().map(String::as_str).collect::<Vec<_>>());
+        let graph = index.transcript.lock().unwrap();
+        assert!(!graph.ready && graph.entries.is_empty());
+        assert_eq!((graph.charged(), graph.reason.as_deref()), (0, Some(super::UNDETECTED)));
     }
     #[test]
     fn event_uuid_intermediates_keep_a_straight_message_chain_and_zero_branches() {
@@ -1774,6 +1976,56 @@ mod tests {
             assert_eq!(graph.charged(), held, "{name}");
             assert_eq!(graph.entries.capacity(), graph.entries.len(), "{name}: finish fits its vectors");
         }
+    }
+    /// Live tail (Z95): a last record without its newline that the items shown point at, read again by a
+    /// continuation, stays in the graph until it finishes again, so each item shown still reads the record it did.
+    /// Finished again (`refinish`), it is left out, the order is new under a new revision, and the graph is charged
+    /// exactly what it holds, as after a build.
+    #[test]
+    fn a_shown_last_record_taken_back_stays_until_the_graph_finishes_again() {
+        use super::{Entry, Item, heap};
+        use std::io::Write;
+        let lines = [
+            r#"{"type":"user","uuid":"u0","parentUuid":null,"message":{"role":"user","content":"start"}}"#,
+            r#"{"type":"assistant","uuid":"a1","parentUuid":"u0","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"read","input":{}}]}}"#,
+            r#"{"type":"user","uuid":"u1","parentUuid":"a1","message":{"role":"user","content":"next"}}"#,
+        ];
+        let file = temp_file("transcript-taken-back", lines.join("\n").as_bytes());
+        let doc = Document::open(&file).unwrap();
+        let index = Index::with_encoding(encoding_rs::UTF_8).unwrap();
+        index.build_reserved(&doc, 1, Reservation::none()).unwrap();
+        let shown = |graph: &Graph| -> Vec<_> {
+            graph.main.iter().map(|&id| graph.entries[graph.items[id].entry].span).collect()
+        };
+        let before = shown(&index.transcript.lock().unwrap());
+        assert_eq!(before.len(), 3);
+        // The last line goes on to be another record, and a result to the call comes after it.
+        let more = concat!(
+            "x\n",
+            r#"{"type":"user","uuid":"u2","parentUuid":"a1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"r"}]}}"#,
+            "\n"
+        );
+        std::fs::OpenOptions::new().append(true).open(&file).unwrap().write_all(more.as_bytes()).unwrap();
+        assert!(doc.extend().unwrap().is_some());
+        index.go_on_reserved(&doc, 1, Reservation::none()).unwrap();
+        let graph = index.transcript.lock().unwrap();
+        assert!(graph.ready && graph.stale && graph.revision == 1);
+        assert_eq!((graph.entries.len(), shown(&graph)), (4, before), "the shown order reads what it did");
+        drop(graph);
+        assert!(index.refinish().unwrap());
+        let graph = index.transcript.lock().unwrap();
+        assert!(graph.ready && !graph.stale && graph.revision == 2);
+        let records: Vec<_> = graph.entries.iter().map(|entry| entry.uuid.as_deref().unwrap()).collect();
+        assert_eq!(records, ["u0", "a1", "u2"], "u1's line is not a record now");
+        assert_eq!((graph.census.messages, graph.census.matched_results), (3, 1));
+        let held = graph.entries.capacity() * size_of::<Entry>()
+            + graph.items.capacity() * size_of::<Item>()
+            + graph.main.capacity() * size_of::<usize>()
+            + graph.items.iter().map(|item| item.children.capacity() * size_of::<usize>()).sum::<usize>();
+        let held = held as u64 + graph.entries.iter().map(heap).sum::<u64>();
+        assert_eq!(graph.charged(), held);
+        drop(graph);
+        assert!(!index.refinish().unwrap(), "nothing new: nothing to finish");
     }
     /// Brief §5.4's OpenAI `arguments`, each a JSON string as the file holds it: what parses, hostile inputs, and what
     /// stays the string (`None`).

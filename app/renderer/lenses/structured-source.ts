@@ -12,14 +12,19 @@ export interface StructuredSource {
   subscribe?(listener: () => void): () => void
   /** Z95: the file grew, or Retry asked again: a JSONL index goes on in the core, and is read until it's done. */
   grew?(): void
+  /** Z95: whether Transcript is the lens showing, which re-finishes its graph as the file grows (plan decision 12). */
+  showing?(transcript: boolean): void
   dispose(): void
 }
+/** Z95, plan decision 12: the least time between two re-finishes of a transcript graph. */
+export const FINISH_MS = 1000
 export async function prepareStructured(core: CoreClient, opened: Opened, budget: LensBudget | null, signal: AbortSignal): Promise<StructuredSource> {
   const view = opened.view
   if (!view) throw new Error('No active view')
   if (opened.format !== 'yaml') {
     const info = await core.call('structuredBuild', { view }, signal)
     let stopped = false, timer: ReturnType<typeof setTimeout> | undefined, asking = false, again = false, built = info.done
+    let shown = false, finishing = false, finisher: ReturnType<typeof setTimeout> | undefined, finished = -Infinity
     const listeners = new Set<() => void>()
     // A locked source, or a build that stopped short (`partial`, with its reason), never goes on.
     const over = (info: StructuredInfo) => info.status === 'locked' || info.status === 'partial' && !!info.reason
@@ -27,7 +32,27 @@ export async function prepareStructured(core: CoreClient, opened: Opened, budget
       subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener) },
       // One asked while a read is out is asked again after it: that read may have been answered before the growth.
       grew() { if (info.format !== 'jsonl' || over(source.info)) return; if (asking) again = true; else if (timer === undefined) void poll() },
-      dispose() { stopped = true; clearTimeout(timer); listeners.clear() } }
+      showing(transcript) { shown = transcript; finish() },
+      dispose() { stopped = true; clearTimeout(timer); clearTimeout(finisher); listeners.clear() } }
+    /** Z95: a graph that observed records since its last finish is finished again once its index is done: while
+     *  Transcript shows, at most once a second; at once if it isn't ready, so its lens can't show. Refused, it waits
+     *  for Retry, which clears `memory` with the next read; any other failure, for the next growth. */
+    const finish = () => {
+      const t = source.info.transcript
+      if (stopped || signal.aborted || finishing || finisher !== undefined || !t?.stale || !source.info.done || source.info.memory || t.ready && !shown) return
+      finisher = setTimeout(() => {
+        finisher = undefined; finishing = true; finished = Date.now()
+        core.call('structuredTranscriptFinish', { view }, signal).then(updated => {
+          if (stopped || signal.aborted) return
+          source.info = updated; for (const listener of listeners) listener()
+          finishing = false; finish()
+        }, error => {
+          finishing = false
+          if (stopped || signal.aborted || !(error instanceof CoreCallError && error.code === 'Memory')) return
+          source.info = { ...source.info, memory: true }; for (const listener of listeners) listener()
+        })
+      }, Math.max(0, finished + FINISH_MS - Date.now()))
+    }
     const poll = async () => {
       timer = undefined; again = false
       if (stopped || signal.aborted) return
@@ -36,6 +61,7 @@ export async function prepareStructured(core: CoreClient, opened: Opened, budget
         const updated = await core.call('structuredBuild', { view }, signal)
         if (stopped || signal.aborted) return
         source.info = updated; built ||= updated.done; for (const listener of listeners) listener()
+        finish()
       } catch (error) {
         if (stopped || signal.aborted) return
         // Z95: once built, a read the budget refuses is a growth it can't follow: the counts stay, and Retry asks again.

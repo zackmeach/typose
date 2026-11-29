@@ -3,7 +3,7 @@
 // page read then still freezes the document. So each append waits for the reads before it to end, and nothing scrolls.
 import { type Page, expect } from '@playwright/test'
 import { appendFileSync, closeSync, openSync, writeSync } from 'node:fs'
-import { debugStats, finish, fixture, holdReply, launch, test, visibleRows, waitIndexed, waitOpen } from './app'
+import { type TestHooks, debugStats, finish, fixture, holdReply, launch, test, visibleRows, waitIndexed, waitOpen } from './app'
 
 /** What the card's status said at each change from here on, with " +bar" while the progress line showed. */
 async function watchStatus(win: Page): Promise<() => Promise<string[]>> {
@@ -324,6 +324,102 @@ test('JSONL Table at the end, drawn again as its file grows: focus on a paging b
   appendFileSync(file, record(151))
   await expect(win.getByRole('cell', { name: '"record 151"', exact: true })).toBeVisible()
   await expect(previous).toBeFocused()
+  await expect(win.locator('.banner')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('Transcript follows a growing Claude Code session: scrolled up it stays put, at the end it follows, a tool result written later nests under its open call, and a file of two records becomes a Transcript at its third', async () => {
+  const record = (type: string, uuid: string, parentUuid: string | null, content: unknown) =>
+    JSON.stringify({ type, uuid, parentUuid, timestamp: '2026-11-29T10:00:00.000Z', message: { role: type, content } }) + '\n'
+  const turns = Array.from({ length: 12 }, (_, n) => record(n % 2 ? 'assistant' : 'user', `m${n}`, n ? `m${n - 1}` : null, `Turn ${n}`)).join('')
+  const file = fixture('live-tail-transcript.jsonl', turns)
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  const transcript = win.locator('[data-lens="transcript"]'), scroller = transcript.locator('.structured-view')
+  const turn = (n: number) => transcript.locator(`.transcript-turn[data-line="${n}"]`)
+  await expect(transcript.getByText('Turn 11', { exact: true })).toBeAttached({ timeout: 30_000 })
+  await settled(win)
+  // Scrolled up, turn 4 at the top: a turn appended comes in below, and turn 4 stays where it was.
+  const top = async () => turn(4).evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest('.structured-view')!.getBoundingClientRect().top))
+  await scroller.evaluate((el) => { el.scrollTop = (el.querySelector('.transcript-turn[data-line="4"]') as HTMLElement).offsetTop })
+  const before = await top()
+  appendFileSync(file, record('assistant', 'a12', 'm11', [{ type: 'text', text: 'Reading the notes' }, { type: 'tool_use', id: 't1', name: 'Read', input: { path: 'notes.md' } }]))
+  const call = transcript.locator('.transcript-tool[data-tool-id="t1"]')
+  await expect(call).toBeAttached()
+  expect(Math.abs(await top() - before)).toBeLessThanOrEqual(1) // a rounded pixel
+
+  // At the end, with the call open: its result, written later, nests under it, which stays open, and the view follows.
+  await call.locator('summary').click()
+  await settled(win)
+  await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight })
+  appendFileSync(file, record('user', 'r13', 'a12', [{ type: 'tool_result', tool_use_id: 't1', content: 'Result of the read' }]) + record('assistant', 'a14', 'r13', 'The last answer'))
+  await expect(call.locator('.transcript-tool-result')).toHaveText(/Result of the read/)
+  await expect(transcript.getByText('The last answer', { exact: true })).toBeInViewport()
+  await expect(turn(13)).toHaveCount(0) // never a turn of its own
+  await expect(transcript.locator('.transcript-turn')).toHaveCount(14)
+
+  // Two records: not a transcript yet. The third adds the lens, and the view stays in Rows.
+  const short = fixture('live-tail-transcript-short.jsonl', record('user', 'v0', null, 'Only question') + record('assistant', 'v1', 'v0', 'Only answer'))
+  await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), short)
+  await expect(win.locator('.card-name')).toHaveText('live-tail-transcript-short.jsonl')
+  await expect(win.locator('[data-lens="rows"]')).toBeVisible({ timeout: 30_000 })
+  await expect(win.getByRole('tab', { name: 'Transcript', exact: true })).toHaveCount(0)
+  await settled(win)
+  appendFileSync(short, record('user', 'v2', 'v1', 'A third record'))
+  await expect(win.getByRole('tab', { name: 'Transcript', exact: true })).toBeEnabled()
+  await expect(win.locator('[data-lens="rows"]')).toBeVisible()
+  await win.getByRole('tab', { name: 'Transcript', exact: true }).click()
+  await expect(transcript.locator('.transcript-turn')).toHaveCount(3)
+  await expect(transcript.getByText('A third record', { exact: true })).toBeVisible()
+  await expect(win.locator('.banner')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('Transcript shown over a session that grew in Rows: a first page a re-finish made Stale is asked again, and follows', async () => {
+  const record = (n: number) => {
+    const role = n % 2 ? 'assistant' : 'user'
+    return JSON.stringify({ type: role, uuid: `m${n}`, parentUuid: n ? `m${n - 1}` : null, message: { role, content: `Turn ${n}` } }) + '\n'
+  }
+  const records = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => record(from + i)).join('')
+  const file = fixture('live-tail-transcript-stale.jsonl', records(0, 2_000))
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  const transcript = win.locator('[data-lens="transcript"]'), range = transcript.locator('.structured-pagination span')
+  await expect(range).toHaveText('1–20 of 2000', { timeout: 30_000 })
+  await win.getByRole('tab', { name: 'Rows', exact: true }).click()
+  await expect(win.locator('[data-lens="rows"]')).toBeVisible()
+  await settled(win)
+  appendFileSync(file, records(2_000, 2_004))
+  await expect(win.locator('.card-status')).toHaveText('2,004 lines · 2,004 parsed · 0 failed · 0 blank')
+  await settled(win)
+  // Picking Transcript asks for a re-finish, whose reply is held. The first page is asked once the core has the new
+  // order, so it's answered `Stale` before the finish's reply lands.
+  await holdReply(win, 'structuredTranscriptFinish', 'releaseFinish', true)
+  await win.evaluate(() => {
+    const w = window as unknown as Record<string, unknown> & { typoseTest: TestHooks }
+    const core = w.typoseTest.core, call = core.call.bind(core)
+    let first = true
+    core.call = async (method, params) => {
+      if (method !== 'structuredTranscript' || !first) return call(method, params)
+      first = false
+      while (typeof w.releaseFinish !== 'function') await new Promise((done) => setTimeout(done, 10))
+      return call(method, params).catch((error: { code?: string }) => {
+        w.firstPage = error.code
+        throw error
+      })
+    }
+  })
+  await win.getByRole('tab', { name: 'Transcript', exact: true }).click()
+  await expect.poll(() => win.evaluate(() => (window as unknown as { firstPage?: string }).firstPage)).toBe('Stale')
+  await win.evaluate(() => (window as unknown as { releaseFinish: () => void }).releaseFinish())
+  await expect(range).toHaveText('1–20 of 2004')
+  await expect(transcript.locator('.transcript-turn')).toHaveCount(20)
+  // And it follows the file from there.
+  await settled(win)
+  appendFileSync(file, record(2_004))
+  await expect(range).toHaveText('1–20 of 2005')
   await expect(win.locator('.banner')).toHaveCount(0)
   expect(l.pageErrors).toEqual([])
   await finish(l)

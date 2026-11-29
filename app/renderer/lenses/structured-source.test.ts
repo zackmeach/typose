@@ -105,6 +105,55 @@ it('Z95: a growth heard while a read is out asks again once that read is answere
     expect(source.info).toMatchObject({ parsed: 4, done: true })
   } finally { vi.useRealTimers() }
 })
+const graph = (revision: number, ready: boolean, stale: boolean) => ({ adapter: 'claude-code-v1', mode: 'messages', confidence: 1, ready, messages: 3, events: 0,
+  branches: 0, sidechains: 0, calls: 0, matchedResults: 0, unmatchedResults: 0, revision, stale })
+it('Z95: a graph that observed records is finished again while Transcript shows, once its index is done and at most once a second; one not ready, at once; a refusal waits for the next read', async () => {
+  vi.useFakeTimers()
+  try {
+    const builds: unknown[] = [{ ...info(3, true), transcript: graph(1, true, false) }]
+    const finishes: unknown[] = []
+    const call = vi.fn(async (method: string) => {
+      const next = (method === 'structuredBuild' ? builds : finishes).shift()
+      if (next instanceof Error) throw next
+      return next
+    })
+    const asked = () => call.mock.calls.filter(([method]) => method === 'structuredTranscriptFinish').length
+    const source = await prepareStructured({ call } as unknown as CoreClient, jsonl, null, new AbortController().signal)
+    // Grown while another lens shows: the graph stays stale.
+    builds.push({ ...info(3, false), transcript: graph(1, true, true) }, { ...info(4, true), transcript: graph(1, true, true) })
+    source.grew!()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect([source.info.done, asked()]).toEqual([true, 0])
+    // Shown: at once, the first time.
+    finishes.push({ ...info(4, true), transcript: graph(2, true, false) })
+    source.showing!(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect([asked(), source.info.transcript?.revision]).toEqual([1, 2])
+    // Grown again while it shows: a second after the last, not before; the index went on first (one read not done).
+    builds.push({ ...info(5, false), transcript: graph(2, true, true) }, { ...info(5, true), transcript: graph(2, true, true) })
+    finishes.push(new CoreCallError('Memory', 'the memory budget is full'))
+    source.grew!()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(asked()).toBe(1)
+    await vi.advanceTimersByTimeAsync(700)
+    expect([asked(), source.info.memory, source.info.transcript?.revision]).toEqual([2, true, 2]) // refused: as it was
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(asked()).toBe(2) // nothing more until Retry reads again
+    builds.push({ ...info(5, true), transcript: graph(2, true, true) })
+    finishes.push({ ...info(5, true), transcript: graph(3, true, false) })
+    source.grew!() // Retry
+    await vi.advanceTimersByTimeAsync(1000)
+    expect([asked(), source.info.memory, source.info.transcript?.revision]).toEqual([3, undefined, 3])
+    // Recognised late, not ready: finished whatever shows.
+    source.showing!(false)
+    builds.push({ ...info(6, true), transcript: graph(3, false, true) })
+    finishes.push({ ...info(6, true), transcript: graph(4, true, false) })
+    source.grew!()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect([asked(), source.info.transcript?.ready]).toEqual([4, true])
+    source.dispose()
+  } finally { vi.useRealTimers() }
+})
 it('terminates a YAML build that runs past its watchdog and locks the Tree with the reason', async () => {
   vi.useFakeTimers()
   try {

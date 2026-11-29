@@ -875,6 +875,98 @@ fn extend_jsonl_shape(step: usize, name: &str, path: &Path, twin_path: &Path, he
     assert!(leaked.unsigned_abs() < 64 << 10, "{name}: {leaked} bytes still live");
 }
 
+/// Live tail (Z95), checked throughout: a Claude Code session built to a last record without its newline, which its
+/// order shows. An append makes that record another and adds a tool call, its result and a sidechain, and a
+/// continuation observes them, as the host's run does, in an index slot with the build's temporaries. A re-finish
+/// whose copy the budget can't hold is refused, and leaves the graph as it was; with room, it ends as a build of the
+/// whole file, charged for what it holds once its temporaries are gone. Then both close: the ledger is back.
+fn follow_transcript_shape(step: usize, path: &Path, twin_path: &Path) {
+    let head = claude_session().trim_end().to_string();
+    let message = |kind: &str, uuid: &str, parent: &str, side: bool, content: &str| {
+        format!(
+            r#"{{"type":"{kind}","uuid":"{uuid}","parentUuid":"{parent}","isSidechain":{side},"message":{{"role":"{kind}","content":{content}}}}}"#
+        )
+    };
+    let tail = [
+        "x".into(),
+        message("user", "f0", "a9999", false, r#""again""#),
+        message("assistant", "f1", "f0", false, r#"[{"type":"tool_use","id":"tf","name":"read","input":{}}]"#),
+        message("user", "fs", "f1", true, r#""side""#),
+        message("user", "f2", "f1", false, r#"[{"type":"tool_result","tool_use_id":"tf","content":"r"}]"#),
+    ]
+    .join("\n")
+        + "\n";
+    fs::write(path, &head).unwrap();
+    fs::write(twin_path, format!("{head}{tail}")).unwrap();
+    drop(head);
+    let mut appender = fs::OpenOptions::new().append(true).open(path).unwrap();
+    let before = budget::totals();
+    STEP.store(step, SeqCst);
+    ARMED.store(true, SeqCst);
+    let (raw, twin) = (Raw::open(path).unwrap(), Raw::open(twin_path).unwrap());
+    let indexes = [&raw, &twin].map(|raw| jsonl::Index::with_encoding(raw.source_encoding()).unwrap());
+    let job = |run: &dyn Fn(Reservation) -> Result<(), DocError>| {
+        let _slot = budget::slot(Work::Index, &|| false).unwrap();
+        run(Reservation::new(typose_core::structured::TEMP_BYTES).unwrap()).is_ok()
+    };
+    let built = [
+        job(&|temp| indexes[0].build_reserved(raw.document(), 1, temp)),
+        job(&|temp| indexes[1].build_reserved(twin.document(), 1, temp)),
+    ];
+    let shown = |index: &jsonl::Index| {
+        let graph = index.transcript.lock().unwrap();
+        (graph.ready, graph.revision, graph.entries.len(), graph.items.len(), graph.main.len(), graph.charged())
+    };
+    let first = shown(&indexes[0]);
+    ARMED.store(false, SeqCst);
+    appender.write_all(tail.as_bytes()).unwrap();
+    ARMED.store(true, SeqCst);
+    let grew = in_slot(|| raw.document().extend()).is_ok_and(|r| r.is_some());
+    let went = job(&|temp| indexes[0].go_on_reserved(raw.document(), 1, temp));
+    check(0); // the run's slot and temporaries are gone: what the graph observed, it's charged for
+    let observed = shown(&indexes[0]);
+    // Room for the order and a little: not for the copy of every entry beside the graph shown.
+    let limit = budget::totals().limit;
+    budget::set_limit(budget::totals().used + (1 << 20)).unwrap();
+    let refused = in_slot(|| indexes[0].refinish());
+    budget::set_limit(limit).unwrap();
+    let kept = shown(&indexes[0]);
+    let finished = in_slot(|| indexes[0].refinish());
+    check(0); // its temporaries and the graph it replaced are gone: what it holds, it's charged for
+    let (after, whole) = (shown(&indexes[0]), shown(&indexes[1]));
+    ARMED.store(false, SeqCst);
+    let graph = |index: &jsonl::Index| {
+        let g = index.transcript.lock().unwrap();
+        let c = &g.census;
+        let census = (c.messages, c.events, c.branches, c.sidechains, c.calls, c.matched_results, c.unmatched_results);
+        format!("{:?} {:?} {census:?} {:?} {:?} {:?}", g.ready, g.reason, g.entries, g.items, g.main)
+    };
+    let same = graph(&indexes[0]) == graph(&indexes[1]);
+    ARMED.store(true, SeqCst);
+    drop(indexes);
+    drop(raw);
+    drop(twin);
+    ARMED.store(false, SeqCst);
+    drop(appender);
+    let leaked = LIVE.load(SeqCst) as i64 - BASELINE.load(SeqCst) as i64;
+    println!(
+        "{:>24}: built {first:?}; gone on with {} bytes more: {observed:?}; a re-finish refused {refused:?}, leaving \
+         {kept:?}; then {finished:?}: {after:?}, as the whole file's build {whole:?}; live past baseline after close: \
+         {leaked}",
+        "live tail transcript",
+        tail.len(),
+    );
+    assert_eq!((built, grew, went), ([true; 2], true, true), "the builds, the extend, the continuation");
+    assert!(first.0 && observed.0 && observed.1 == 1 && observed.2 == first.2 + 4, "{first:?} {observed:?}");
+    assert!(matches!(refused, Err(DocError::Memory(_))), "{refused:?}");
+    assert_eq!(kept, observed, "a refused re-finish changed the graph");
+    assert!(matches!(finished, Ok(true)), "{finished:?}");
+    assert_eq!((after.0, after.1, whole.1), (true, 2, 1), "ready, under a new revision");
+    assert!(same, "the re-finished graph isn't the whole file's build");
+    assert_eq!(budget::totals().used, before.used, "live tail transcript: the ledger isn't back to its baseline");
+    assert!(leaked.unsigned_abs() < 64 << 10, "live tail transcript: {leaked} bytes still live");
+}
+
 /// A charge-release negative control: the elastic vectors still exist, but the comparison withholds their charge.
 /// The allocator normally runs only on allocations, so an explicit checkpoint is needed to make a shrink-before-free
 /// mistake observable even when no allocation would occur between those operations. Production state stays intact.
@@ -1508,6 +1600,7 @@ fn main() {
     // 100,000 columns taken back: about 9 MiB of Vec and map capacity, which has to go with their charge.
     let keys = format!("{{{}}}", (0..100_000).map(|i| format!("\"c{i}\":1")).collect::<Vec<_>>().join(","));
     extend_jsonl_shape(step + 2, "live tail JSONL columns", &tail, &twin, keys, 100_051);
+    follow_transcript_shape(step + 3, &at("follow.jsonl"), &at("follow-twin.jsonl"));
 
     JOB.store(0, SeqCst);
     ROUND.fetch_add(1, SeqCst);
@@ -1522,6 +1615,7 @@ fn main() {
         .chain(["a Markdown build refused"])
         .chain(transcripts.iter().map(|t| t.0))
         .chain(["live tail", "live tail index", "live tail consumers", "live tail JSONL", "live tail JSONL columns"])
+        .chain(["live tail transcript"])
         .collect();
     let place = match shapes.get(at / 4) {
         Some(s) => format!("{}: {}", s.name, ["open", "fill the cache", "index", "8 pages"][at % 4]),
