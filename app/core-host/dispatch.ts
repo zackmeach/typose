@@ -871,23 +871,35 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
         return structuredColumns(page, doc.size)
       })
     },
+    /** Live tail (Z95): the transcript graph finished again over what its index observed since; the info after. */
+    structuredTranscriptFinish: (p, req) => {
+      const lease = findLease(p.view), doc = getDoc(lease.ref.doc)
+      return read(req, lease.ref.doc, async (cancel) => {
+        const native = await doc.structuredTranscriptFinish(lease.ref.gen, cancel)
+        if (findLease(lease.ref) !== lease) throw new Refusal('Stale', 'the structured view was replaced while finishing')
+        const info = structuredInfo(native, { session, doc: lease.ref.doc, gen: lease.ref.gen }, doc.size)
+        lease.structured = info.ref
+        return info
+      })
+    },
     structuredTranscript: (p, req) => {
       const { ref, lease, doc } = structuredReference(p.ref)
-      const start = int(p, 'start'), count = csvRequestNumber(p.count, 'count', 1, 128)
+      const transcript = int(p, 'transcript'), start = int(p, 'start'), count = csvRequestNumber(p.count, 'count', 1, 128)
       const group = p.group === undefined ? undefined : int(p, 'group')
+      const line = p.line === undefined ? undefined : int(p, 'line'), slot = p.slot === undefined ? undefined : int(p, 'slot')
       if (p.events !== undefined && typeof p.events !== 'boolean') throw new Refusal('InvalidParams', 'events must be boolean', 'events')
       return read(req, ref.doc, async (cancel) => {
-        const page = await doc.structuredTranscript(ref.gen, ref.revision, start, count, cancel, group, p.events as boolean | undefined)
+        const page = await doc.structuredTranscript(ref.gen, ref.revision, transcript, start, count, cancel, group, p.events as boolean | undefined, line, slot)
         if (structuredReference(ref).lease !== lease) throw new Refusal('Stale', 'the Transcript view was replaced while reading')
         return transcriptPage(page, doc.size)
       })
     },
     structuredTranscriptTools: (p, req) => {
       const { ref, lease, doc } = structuredReference(p.ref)
-      const item = int(p, 'item'), start = int(p, 'start'), count = csvRequestNumber(p.count, 'count', 1, 32)
+      const transcript = int(p, 'transcript'), item = int(p, 'item'), start = int(p, 'start'), count = csvRequestNumber(p.count, 'count', 1, 32)
       const call = p.call === undefined ? undefined : int(p, 'call')
       return read(req, ref.doc, async (cancel) => {
-        const page = await doc.structuredTranscriptTools(ref.gen, ref.revision, item, start, count, cancel, call)
+        const page = await doc.structuredTranscriptTools(ref.gen, ref.revision, transcript, item, start, count, cancel, call)
         if (structuredReference(ref).lease !== lease) throw new Refusal('Stale', 'the Transcript view was replaced while reading')
         return transcriptTools(page, doc.size)
       })

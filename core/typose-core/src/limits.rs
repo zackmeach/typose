@@ -7,7 +7,7 @@ use crate::transcript;
 
 /// Every numeric protocol field and its inclusive range. The core host checks requests against this same table,
 /// which it reads through the addon, so the two sides can't drift.
-pub const RANGES: [(&str, u64, u64); 16] = [
+pub const RANGES: [(&str, u64, u64); 18] = [
     ("id", 1, MAX_SAFE),       // a request id
     ("protocol", 0, MAX_SAFE), // the handshake's protocol version
     ("doc", 1, MAX_SAFE),      // a document id
@@ -31,6 +31,9 @@ pub const RANGES: [(&str, u64, u64); 16] = [
     ("call", 0, transcript::MAX_CALLS as u64 - 1),
     ("end", 1, MAX_SAFE),
     ("block", 0, PIECE_BYTES as u64),
+    // Live tail (Z95): the order's revision the query was made under, and an item's place in a page of at most 128.
+    ("transcript", 0, u32::MAX as u64),
+    ("slot", 0, 127),
 ];
 
 /// `x` as an integer, if it's a finite whole number within `field`'s range. The error names the field. A field with no

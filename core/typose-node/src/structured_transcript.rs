@@ -17,6 +17,9 @@ pub struct TranscriptInfo {
     pub calls: f64,
     pub matched_results: f64,
     pub unmatched_results: f64,
+    /// Live tail (Z95): the order's revision, which item queries name, and whether records were observed since.
+    pub revision: u32,
+    pub stale: bool,
 }
 pub(super) fn describe(index: &jsonl::Index) -> Option<TranscriptInfo> {
     let progress = index.progress.read().unwrap();
@@ -39,6 +42,8 @@ pub(super) fn describe(index: &jsonl::Index) -> Option<TranscriptInfo> {
         calls: graph.census.calls as f64,
         matched_results: graph.census.matched_results as f64,
         unmatched_results: graph.census.unmatched_results as f64,
+        revision: graph.revision,
+        stale: graph.stale,
     })
 }
 #[napi(object)]
@@ -59,6 +64,8 @@ pub struct TranscriptItem {
 #[napi(object)]
 pub struct TranscriptPage {
     pub items: Vec<TranscriptItem>,
+    /// Where the page starts: `start`, or with `line`, the place that keeps that record's item where it was.
+    pub start: f64,
     pub total: f64,
     pub next: Option<f64>,
     pub events: f64,
@@ -251,10 +258,21 @@ impl<Q: Query> Task for Read<Q> {
     }
 }
 pub struct Page {
+    revision: u32,
     start: usize,
     count: usize,
     group: Option<usize>,
     events: bool,
+    /// Live tail (Z95): the record of an item to keep `slot` places into the page, if the order still has it.
+    line: Option<u64>,
+    slot: usize,
+}
+/// Live tail (Z95): items are asked by their place in one order; under another (`refinish`), they name other items.
+fn current(graph: &model::Graph, revision: u32) -> std::result::Result<(), DocError> {
+    if graph.revision != revision {
+        return Err(DocError::Stale { current: graph.revision, asked: revision });
+    }
+    Ok(())
 }
 impl Query for Page {
     type Output = TranscriptPage;
@@ -265,15 +283,18 @@ impl Query for Page {
                 graph.reason.clone().unwrap_or_else(|| "Transcript graph is still indexing".into()),
             ));
         }
+        current(&graph, self.revision)?;
         let list = if let Some(group) = self.group {
             &graph.items.get(group).ok_or_else(|| DocError::Invalid("Unknown transcript group".into()))?.children
         } else {
             &graph.main
         };
         let visible = || list.iter().copied().filter(|&id| self.events || graph.items[id].kind != "event");
+        let at = |line| visible().position(|id| graph.entries[graph.items[id].entry].line == line);
+        let start = self.line.and_then(at).map_or(self.start, |at| at.saturating_sub(self.slot));
         let mut items = Vec::new();
         let mut bytes = 1024;
-        for id in visible().skip(self.start).take(self.count) {
+        for id in visible().skip(start).take(self.count) {
             let item = &graph.items[id];
             let entry = &graph.entries[item.entry];
             let turn = item.turn.and_then(|index| entry.turns.get(index));
@@ -303,9 +324,10 @@ impl Query for Page {
                 }),
             });
         }
-        let (next, total) = (self.start + items.len(), visible().count());
+        let (next, total) = (start + items.len(), visible().count());
         Ok(TranscriptPage {
             items,
+            start: start as f64,
             total: total as f64,
             next: (next < total).then_some(next as f64),
             events: graph.census.events as f64,
@@ -313,6 +335,7 @@ impl Query for Page {
     }
 }
 pub struct Tools {
+    revision: u32,
     item: usize,
     call: Option<usize>,
     start: usize,
@@ -322,6 +345,7 @@ impl Query for Tools {
     type Output = TranscriptTools;
     fn run(&self, c: &Context) -> std::result::Result<Self::Output, DocError> {
         let graph = c.index()?.transcript.lock().unwrap();
+        current(&graph, self.revision)?;
         let item = graph.items.get(self.item).ok_or_else(|| DocError::Invalid("Unknown transcript turn".into()))?;
         let turn = item
             .turn
@@ -436,6 +460,44 @@ impl Query for Text {
         })
     }
 }
+/// A transcript order's revision (`TranscriptInfo::revision`).
+fn order(revision: f64) -> std::result::Result<u32, Error<Code>> {
+    u32::try_from(int("transcript", revision)?).map_err(|_| Error::new(Code::InvalidParams, "transcript exceeds u32"))
+}
+/// Live tail (Z95): the transcript graph finished again (`jsonl::Index::refinish`), in an index slot, and the
+/// structured info after it.
+pub struct Finish {
+    raw: Arc<Raw>,
+    owner: Arc<Owner>,
+    entry: Arc<Entry>,
+    cancel: Arc<AtomicBool>,
+    slot: Option<Slot>,
+    #[cfg(feature = "test-hooks")]
+    _task: hooks::Live,
+}
+impl Task for Finish {
+    type Output = std::result::Result<StructuredInfo, DocError>;
+    type JsValue = StructuredInfo;
+    fn compute(&mut self) -> Result<Self::Output> {
+        let flag = self.cancel.clone();
+        Ok(cancellable(&flag, || {
+            self.slot = Some(slot(Work::Index, &store::cancelled)?);
+            check_read(&self.raw, &self.owner, &self.entry, &flag)?;
+            let index =
+                self.entry.jsonl.as_ref().ok_or_else(|| DocError::Refused("Transcript requires JSONL".into()))?;
+            index.refinish()?;
+            super::describe(&self.raw, &self.entry)
+        }))
+    }
+    fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        output
+            .and_then(|info| {
+                check_read(&self.raw, &self.owner, &self.entry, &self.cancel)?;
+                Ok(info)
+            })
+            .map_err(|e| err(env, e))
+    }
+}
 impl Doc {
     fn transcript_context(
         &self,
@@ -458,17 +520,44 @@ impl Doc {
 }
 #[napi]
 impl Doc {
+    /// Live tail (Z95): generation `gen`'s transcript graph, finished again over the records its JSONL index observed
+    /// since, if there are any; the structured info after. The renderer asks while Transcript shows, at most once a
+    /// second, or at once for a graph not ready, whose lens can't show.
+    #[napi(ts_return_type = "Promise<StructuredInfo>")]
+    pub fn structured_transcript_finish(
+        &self,
+        generation: f64,
+        cancel: &Cancel,
+    ) -> std::result::Result<AsyncTask<Finish>, Error<Code>> {
+        let (raw, generation) = self.at_generation(generation)?;
+        let entry = self.structured.state.lock().unwrap().as_ref().filter(|e| e.generation == generation).cloned();
+        let entry = entry
+            .filter(|entry| entry.jsonl.is_some())
+            .ok_or_else(|| Error::new(Code::Stale, "No JSONL structured index for this generation"))?;
+        Ok(AsyncTask::new(Finish {
+            raw: raw.clone(),
+            owner: self.structured.clone(),
+            entry,
+            cancel: cancel.flag.clone(),
+            slot: None,
+            #[cfg(feature = "test-hooks")]
+            _task: hooks::Live::new(&hooks::TASKS),
+        }))
+    }
     #[napi(ts_return_type = "Promise<TranscriptPage>")]
     #[allow(clippy::too_many_arguments, reason = "napi page request carries exact owner, range, cancel and group")]
     pub fn structured_transcript(
         &self,
         generation: f64,
         revision: f64,
+        transcript: f64,
         start: f64,
         count: f64,
         cancel: &Cancel,
         group: Option<f64>,
         events: Option<bool>,
+        line: Option<f64>,
+        slot: Option<f64>,
     ) -> std::result::Result<AsyncTask<Read<Page>>, Error<Code>> {
         let count = int("count", count)? as usize;
         if count > 128 {
@@ -478,10 +567,13 @@ impl Doc {
             context: self.transcript_context(generation, revision, cancel)?,
             slot: None,
             query: Page {
+                revision: order(transcript)?,
                 start: int("start", start)? as usize,
                 count,
                 group: group.map(|group| int("group", group).map(|value| value as usize)).transpose()?,
                 events: events.unwrap_or(false),
+                line: line.map(|line| int("line", line)).transpose()?,
+                slot: slot.map(|slot| int("slot", slot)).transpose()?.unwrap_or(0) as usize,
             },
         }))
     }
@@ -491,6 +583,7 @@ impl Doc {
         &self,
         generation: f64,
         revision: f64,
+        transcript: f64,
         item: f64,
         start: f64,
         count: f64,
@@ -505,6 +598,7 @@ impl Doc {
             context: self.transcript_context(generation, revision, cancel)?,
             slot: None,
             query: Tools {
+                revision: order(transcript)?,
                 item: int("item", item)? as usize,
                 start: int("start", start)? as usize,
                 count,

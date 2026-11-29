@@ -6,6 +6,7 @@ use crate::budget::{OverBudget, Reservation};
 use crate::doc::{DocError, Document};
 use crate::json::{self, Child, JsonIndex, Kind, Span};
 use crate::store::{ByteStore, StoreError, cancelled};
+use crate::transcript::Observed;
 
 #[cfg(test)]
 thread_local! {
@@ -129,8 +130,9 @@ impl Index {
     }
     /// Live tail (Z95): a built index goes on to the document's length now, after an extend, and ends as a build of
     /// the longer file would: what a last record without its newline added is taken back, and the record is read again
-    /// from its start. The transcript graph stays as the build finished it. A record the budget can't scan stops it
-    /// with `Memory`, unfrozen: what it has counted stays, and the next call picks up at that record.
+    /// from its start. The transcript graph observes the records too, and waits for `refinish`. A record the budget
+    /// can't scan, or the graph can't hold, stops it with `Memory`, unfrozen: what it has counted stays, and the next
+    /// call picks up at that record.
     pub fn go_on_reserved(&self, doc: &Document, generation: u32, _temp: Reservation) -> Result<(), DocError> {
         if !self.progress.read().unwrap().done {
             return Err(DocError::Invalid("A JSONL index goes on only once it is built".into()));
@@ -139,6 +141,19 @@ impl Index {
             Some(over) => Err(DocError::Memory(over)),
             None => Ok(()),
         }
+    }
+    /// Live tail (Z95): the transcript graph finished again over the records continuations observed since its last
+    /// finish (`Graph::refinish`), with the schema the counts detect now. No scan runs meanwhile, so the two agree; a
+    /// build not done yet finishes the graph itself. Whether it did.
+    pub fn refinish(&self) -> Result<bool, DocError> {
+        let _resume = self.resume.lock().unwrap();
+        let progress = self.progress.read().unwrap();
+        if !progress.done {
+            return Ok(false);
+        }
+        let schema = detected_schema(&progress);
+        drop(progress);
+        self.transcript.lock().unwrap().refinish(schema)
     }
     /// From the record the last scan stopped at to the store's length now; `Some` when the budget refused a record.
     fn scan(&self, doc: &Document, store: &ByteStore, continuing: bool) -> Result<Option<OverBudget>, StoreError> {
@@ -154,12 +169,12 @@ impl Index {
             let bytes = store.read(at, (at + 65_536).min(len))?;
             for end in memchr::memchr_iter(b'\n', &bytes).map(|i| at + i as u64 + 1) {
                 let span = Span { start: resume.from, end };
-                let index = match self.parse(store, span)? {
-                    Ok(index) => index,
+                let (index, observed) = match self.parse(store, span, resume.line, continuing)? {
+                    Ok(parsed) => parsed,
                     Err(over) => return Ok(Some(over)),
                 };
                 self.take_back(&mut resume);
-                self.record(store, &index, span, resume.line, continuing)?;
+                self.record(store, &index, span, resume.line, observed, false)?;
                 resume.from = end;
                 resume.line += 1;
             }
@@ -174,8 +189,8 @@ impl Index {
         }
         if resume.from < len {
             let span = Span { start: resume.from, end: len };
-            let index = match self.parse(store, span)? {
-                Ok(index) => index,
+            let (index, observed) = match self.parse(store, span, resume.line, continuing)? {
+                Ok(parsed) => parsed,
                 Err(over) => return Ok(Some(over)),
             };
             self.take_back(&mut resume);
@@ -184,7 +199,7 @@ impl Index {
                 columns: self.column_count(),
                 charge: self.charge.lock().unwrap().bytes(),
             };
-            self.record(store, &index, span, resume.line, continuing)?;
+            self.record(store, &index, span, resume.line, observed, true)?;
             resume.tail = Some(before);
         }
         // `done` at the length (`describe`) only once every record is counted: one the budget refused leaves it short.
@@ -192,9 +207,11 @@ impl Index {
         Ok(None)
     }
     /// What the last record added while it had no newline goes, now that it's read again: the counters, the columns
-    /// and their charge are as they were before it. `done` and `bytes` stay.
+    /// and their charge are as they were before it, and the graph takes back its entry (`Graph::take_back`). `done` and
+    /// `bytes` stay.
     fn take_back(&self, resume: &mut Resume) {
         let Some(tail) = resume.tail.take() else { return };
+        self.transcript.lock().unwrap().take_back(resume.line);
         let mut columns = self.columns.lock().unwrap();
         let Columns { values, by_key } = &mut *columns;
         if values.len() > tail.columns {
@@ -213,15 +230,29 @@ impl Index {
         let mut progress = self.progress.write().unwrap();
         *progress = Progress { done: progress.done, bytes: progress.bytes, ..tail.progress };
     }
-    /// A record's scan; `Err` when the budget can't hold it.
-    fn parse(&self, store: &ByteStore, span: Span) -> Result<Result<JsonIndex, OverBudget>, StoreError> {
+    /// A record's scan, and its transcript entry (`Graph::prepare`); `Err` when the budget can't hold the scan. A build
+    /// whose graph the budget can't hold turns the graph off, and goes on for Rows; a continuation stops at the record.
+    fn parse(
+        &self,
+        store: &ByteStore,
+        span: Span,
+        line: u64,
+        continuing: bool,
+    ) -> Result<Result<(JsonIndex, Option<Observed>), OverBudget>, StoreError> {
         let body = content(store, span)?;
         let index = json::scan(store, body.start..body.end, false)?;
         match index.error.map(|error| error.kind) {
-            Some(json::ErrorKind::Cancelled) => Err(StoreError::Cancelled),
-            Some(json::ErrorKind::Memory(over)) => Ok(Err(over)),
-            _ => Ok(Ok(index)),
+            Some(json::ErrorKind::Cancelled) => return Err(StoreError::Cancelled),
+            Some(json::ErrorKind::Memory(over)) => return Ok(Err(over)),
+            Some(_) => return Ok(Ok((index, None))),
+            None => {}
         }
+        // Held across the reads in `prepare`: it comes before the document's locks (`ByteStore`'s `len`).
+        let observed = self.transcript.lock().unwrap().prepare(store, &index, line, span)?;
+        Ok(match observed {
+            Some(Observed::Refused(over)) if continuing => Err(over),
+            observed => Ok((index, observed)),
+        })
     }
     fn record(
         &self,
@@ -229,7 +260,8 @@ impl Index {
         index: &JsonIndex,
         span: Span,
         line: u64,
-        continuing: bool,
+        observed: Option<Observed>,
+        tail: bool,
     ) -> Result<(), StoreError> {
         {
             let mut progress = self.progress.write().unwrap();
@@ -304,18 +336,14 @@ impl Index {
             progress.openai_messages += u64::from(openai_message && !dataset);
             progress.openai_dataset += u64::from(dataset);
         }
-        if continuing {
-            return Ok(()); // the transcript graph stays as the build finished it (Z95)
-        }
         let progress = self.progress.read().unwrap();
         let undetected = progress.sample_parsed >= 200 && detected_schema(&progress).is_none();
         drop(progress);
-        // Held across the reads in `observe`: it comes before the document's locks (`ByteStore`'s `len`).
         let mut graph = self.transcript.lock().unwrap();
         if undetected {
-            graph.reject_undetected();
+            graph.reject_undetected(tail);
         } else {
-            graph.observe(store, index, line, span)?;
+            graph.commit(observed, tail);
         }
         Ok(())
     }
@@ -545,30 +573,148 @@ mod tests {
             assert_eq!(left(&grown(&format!("jsonl-bytes-{k}"), bytes, &every)), whole, "file {k} a byte at a time");
         }
     }
-    /// Live tail (Z95): the transcript graph is PR 8's to follow. Until then a continuation leaves it as the build
-    /// finished it, which Transcript keeps showing, while the counts go on.
-    #[test]
-    fn going_on_leaves_the_transcript_graph_as_the_build_finished_it() {
-        let record = |kind: &str, id: &str, parent: &str| {
+    /// What a reader of the transcript graph sees: whether it's ready and why not, its schema and census, and every
+    /// entry with its links, every item and the order.
+    fn graph(index: &Index) -> String {
+        let g = index.transcript.lock().unwrap();
+        let c = &g.census;
+        let census = (c.messages, c.events, c.branches, c.sidechains, c.calls, c.matched_results, c.unmatched_results);
+        format!("{:?} {:?} {:?} {census:?} {:?} {:?} {:?}", g.ready, g.reason, g.schema, g.entries, g.items, g.main)
+    }
+    /// `grown`, with the graph finished again (`refinish`, as Transcript asks for it) after each continuation when
+    /// `each`, and otherwise only once at the end.
+    fn followed(name: &str, bytes: &[u8], cuts: &[usize], each: bool) -> Index {
+        use std::io::Write;
+        let path = temp_file(name, &bytes[..cuts[0]]);
+        let doc = Document::open(&path).unwrap();
+        let index = Index::with_encoding(encoding_rs::UTF_8).unwrap();
+        index.build_reserved(&doc, 1, Reservation::none()).unwrap();
+        let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        for pair in cuts.iter().copied().chain([bytes.len()]).collect::<Vec<_>>().windows(2) {
+            if pair[1] > pair[0] {
+                file.write_all(&bytes[pair[0]..pair[1]]).unwrap();
+                assert!(doc.extend().unwrap().is_some(), "{name}: the extend didn't grow it");
+                index.go_on_reserved(&doc, 1, Reservation::none()).unwrap();
+                if each {
+                    index.refinish().unwrap();
+                }
+            }
+        }
+        index.refinish().unwrap();
+        index
+    }
+    /// A Claude Code session: a summary, a tool call whose result comes after an event, a sidechain, parallel calls of
+    /// one message, a branch at the latest leaf's fork, and a rerun of a record after a `bridge-session` record.
+    fn session() -> String {
+        let record = |kind: &str, uuid: &str, parent: &str, extra: &str, content: &str| {
             format!(
-                "{{\"type\":\"{kind}\",\"uuid\":\"{id}\",\"parentUuid\":\"{parent}\",\"message\":{{\"id\":\"m-{id}\",\
-                 \"role\":\"{kind}\",\"content\":\"text {id}\"}}}}\n"
+                "{{\"type\":\"{kind}\",\"uuid\":\"{uuid}\",\"parentUuid\":{parent}{extra},\"timestamp\":\"2026-11-29T10:00:00Z\",\
+                 \"message\":{{\"role\":\"{kind}\",\"content\":{content}}}}}\n"
             )
         };
-        let first =
-            [record("user", "u1", "none"), record("assistant", "a1", "u1"), record("user", "u2", "a1")].concat();
-        let more = [record("assistant", "a2", "u2"), record("user", "u3", "a2")].concat();
-        let graph = |index: &Index| {
-            let graph = index.transcript.lock().unwrap();
-            let census = (graph.census.messages, graph.census.events, graph.census.branches, graph.census.calls);
-            (graph.ready, graph.reason.clone(), graph.entries.len(), graph.items.len(), graph.main.len(), census)
+        let call = |id: &str| {
+            format!("[{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"Read\",\"input\":{{\"path\":\"x\"}}}}]")
         };
-        let built = grown("jsonl-transcript-first", first.as_bytes(), &[first.len()]);
-        let gone_on = grown("jsonl-transcript", format!("{first}{more}").as_bytes(), &[first.len()]);
-        assert!(graph(&built).0 && graph(&built).2 == 3, "{:?}", graph(&built));
-        assert_eq!(graph(&gone_on), graph(&built), "the graph went on");
-        let p = gone_on.progress.read().unwrap();
-        assert_eq!((p.lines, p.parsed, p.claude, p.done), (5, 5, 5, true));
+        let result = |id: &str| format!("[{{\"type\":\"tool_result\",\"tool_use_id\":\"{id}\",\"content\":\"r\"}}]");
+        [
+            "{\"type\":\"summary\",\"summary\":\"s\",\"leafUuid\":\"a3\"}\n".to_string(),
+            record("user", "u0", "null", "", "\"start\""),
+            record("assistant", "a1", "\"u0\"", "", &call("t1")),
+            "{\"type\":\"system\",\"uuid\":\"e1\",\"parentUuid\":\"a1\"}\n".to_string(),
+            record("user", "u1", "\"a1\"", "", &result("t1")),
+            record("user", "s0", "\"a1\"", ",\"isSidechain\":true", "\"task\""),
+            record("assistant", "s1", "\"s0\"", ",\"isSidechain\":true", "\"found\""),
+            record("assistant", "p", "\"u1\"", "", &call("t2")).replace("\"message\":{", "\"message\":{\"id\":\"M\","),
+            record("assistant", "q", "\"p\"", "", &call("t3")).replace("\"message\":{", "\"message\":{\"id\":\"M\","),
+            record("user", "r2", "\"p\"", "", &result("t2")),
+            record("user", "r3", "\"q\"", "", &result("t3")),
+            record("assistant", "b1", "\"r3\"", "", "\"old\""),
+            "{\"type\":\"bridge-session\",\"sessionId\":\"s\"}\n".to_string(),
+            record("user", "u0", "null", ",\"slug\":\"rerun\"", "\"start\""),
+            record("assistant", "a3", "\"r3\"", "", "[{\"type\":\"text\",\"text\":\"answer\"}]"),
+        ]
+        .concat()
+    }
+    /// OpenAI chat messages: a call, its result, and a reply.
+    fn chat() -> String {
+        [
+            "{\"role\":\"system\",\"content\":\"s\"}\n",
+            "{\"role\":\"user\",\"content\":\"q\"}\n",
+            "{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"f\",\"arguments\":\"{}\"}}]}\n",
+            "{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"r\"}\n",
+            "{\"role\":\"assistant\",\"content\":\"done\"}\n",
+        ]
+        .concat()
+    }
+    /// Live tail (Z95): a session cut anywhere (at a record boundary, inside a record, before the third record that
+    /// matches its schema, between a tool call and its result, inside a sidechain), built to the cut, gone on with and
+    /// finished again, leaves the graph a build of the whole file leaves: its entries with their links, items, order,
+    /// census, readiness and reason. So does one cut twice, and one that grows a byte at a time, finished again each
+    /// time or only at the end. Its last record still without its newline is one the graph takes back.
+    #[test]
+    fn a_transcript_followed_after_any_cut_is_the_whole_files_build() {
+        for (name, body) in [("claude", session()), ("chat", chat())] {
+            let files = [body.clone(), body.trim_end().to_string()];
+            for (k, bytes) in files.iter().map(|file| file.as_bytes()).enumerate() {
+                let whole = graph(&grown(&format!("jsonl-graph-{name}-{k}"), bytes, &[bytes.len()]));
+                assert!(whole.starts_with("true None"), "{name}: {whole}");
+                // Without its last newline, the file differs only in its last record: those cuts are the new ones.
+                for cut in (0..=bytes.len()).filter(|cut| k == 0 || cut + 300 >= bytes.len()) {
+                    let index = followed(&format!("jsonl-graph-{name}-{k}-{cut}"), bytes, &[cut], false);
+                    assert_eq!(graph(&index), whole, "{name} {k} cut at {cut}");
+                }
+                for first in (0..bytes.len()).step_by(97) {
+                    for second in (first + 1..bytes.len()).step_by(89) {
+                        let each = (first + second) % 2 == 0;
+                        let name = format!("jsonl-graphs-{name}-{k}-{first}-{second}");
+                        let index = followed(&name, bytes, &[first, second], each);
+                        assert_eq!(
+                            graph(&index),
+                            whole,
+                            "{name} cut at {first} and {second}, finished each time: {each}"
+                        );
+                    }
+                }
+                let every: Vec<_> = (0..bytes.len()).collect();
+                for each in [false, true] {
+                    let index = followed(&format!("jsonl-graph-bytes-{name}-{k}-{each}"), bytes, &every, each);
+                    assert_eq!(graph(&index), whole, "{name} {k} a byte at a time, finished each time: {each}");
+                }
+            }
+        }
+    }
+    /// Live tail (Z95): until 200 parsed records are sampled, a file with no schema yet can still get one. Here the
+    /// 200th parses only until its line goes on (`{"a":1}`, then `x`), so the next record, the third of Claude Code's,
+    /// is the 200th: cut after `{"a":1}`, the graph waits rather than turn off. A file of 200 with none stays off.
+    #[test]
+    fn a_file_with_no_schema_yet_gets_one_until_200_records_are_sampled() {
+        let claude = |i: usize| {
+            format!(
+                "{{\"type\":\"user\",\"uuid\":\"u{i}\",\"parentUuid\":{},\"message\":{{\"role\":\"user\",\"content\":\"q\"}}}}\n",
+                if i == 0 { "null".into() } else { format!("\"u{}\"", i - 1) }
+            )
+        };
+        let generic: String = (0..197).map(|i| format!("{{\"n\":{i}}}\n")).collect();
+        let late = format!("{}{}{generic}{{\"a\":1}}x\n{}{}", claude(0), claude(1), claude(2), claude(3));
+        let whole = graph(&grown("jsonl-schema-late", late.as_bytes(), &[late.len()]));
+        assert!(whole.starts_with("true None Some(\"claude-code-v1\")"), "{whole}");
+        let at = late.find("{\"a\":1}x").unwrap();
+        for cut in (at..late.len()).chain([0, 5, claude(0).len() + 3]) {
+            let index = followed(&format!("jsonl-schema-late-{cut}"), late.as_bytes(), &[cut], false);
+            assert_eq!(graph(&index), whole, "cut at {cut}");
+        }
+        let full: String = (0..200).map(|i| format!("{{\"n\":{i}}}\n")).collect();
+        let none = format!("{full}{}{}{}", claude(0), claude(1), claude(2));
+        let whole = graph(&grown("jsonl-schema-none", none.as_bytes(), &[none.len()]));
+        assert!(
+            whole.starts_with("false Some(\"No supported transcript schema was detected in the first 200"),
+            "{whole}"
+        );
+        assert_eq!(graph(&followed("jsonl-schema-none-cut", none.as_bytes(), &[full.len()], false)), whole);
+        assert_eq!(
+            grown("jsonl-schema-none-charge", none.as_bytes(), &[full.len()]).transcript.lock().unwrap().charged(),
+            0
+        );
     }
     /// Live tail (Z95): a continuation's `bytes` reaches the length, where `describe` reads `done`, only once its last
     /// record, without a newline, is counted. After its last block that record isn't yet.

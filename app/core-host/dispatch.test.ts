@@ -26,6 +26,9 @@ const close = vi.fn()
 const startIndex = vi.fn((_cancel: Cancel, _onProgress: (p: IndexProgress) => void) => {})
 const refresh = vi.fn(async (_gen: number, _cancel: Cancel): Promise<{ start: number; end: number } | null> => null)
 const structuredContinue = vi.fn((_gen: number, _retry: boolean) => false)
+const structuredTranscriptFinish = vi.fn(async (_gen: number, _cancel: Cancel) => ({ revision: 1, format: 'jsonl', status: 'ready', done: true, problems: [],
+  transcript: { adapter: 'claude-code-v1', mode: 'messages', confidence: 1, ready: true, messages: 3, events: 0, branches: 0, sidechains: 0, calls: 1,
+    matchedResults: 1, unmatchedResults: 0, revision: 2, stale: false } }))
 const sourceFindStart = vi.fn((_gen: number, _query: string, _matchCase: boolean) => 1)
 const sourceFindClose = vi.fn((_gen: number, _id: number) => {})
 const doc = {
@@ -53,6 +56,7 @@ const doc = {
   startIndex,
   refresh,
   structuredContinue,
+  structuredTranscriptFinish,
   sourceFindStart,
   sourceFindClose
 } as unknown as Doc
@@ -1688,6 +1692,15 @@ describe('live tail: refresh (Z95)', () => {
     refresh.mockRejectedValueOnce(Object.assign(new Error('frozen: changed on disk (chunk 0)'), { code: 'Frozen' }))
     expect(await call('refresh', { view })).toMatchObject({ error: { code: 'Frozen' } })
     expect(structuredContinue).toHaveBeenCalledTimes(4)
+  })
+
+  it('finishes a transcript graph again through the live view only, with its generation; a replaced view never reaches the addon', async () => {
+    const { view } = await opened()
+    expect(await call('structuredTranscriptFinish', { view })).toMatchObject({ result: { ref: { session: 7, doc: 1, gen: 1, revision: 1 }, transcript: { revision: 2, stale: false } } })
+    expect(structuredTranscriptFinish.mock.calls.map(([gen]) => gen)).toEqual([1])
+    expect(await call('close', { doc: 1 })).toMatchObject({ result: true })
+    expect(await call('structuredTranscriptFinish', { view })).toMatchObject({ error: { code: 'Stale' } })
+    expect(structuredTranscriptFinish).toHaveBeenCalledOnce()
   })
 
   it('close cancels the extend and the run that continues the index, and ends a refresh at once; an extend that ends after it starts nothing', async () => {

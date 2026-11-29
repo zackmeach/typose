@@ -50,7 +50,28 @@ interface Pane {
   abort: AbortController
   signal: AbortSignal
   images: RenderedImages
+  /** Live tail (Z95): the order its items were asked under (`TranscriptInfo.revision`). */
+  revision: number
 }
+/** Live tail (Z95): where the reader was, kept across a new order. Following: the last page was at its end. Else the
+ *  first item on screen, by its record, its place in the page and its offset from the top; and in either case the
+ *  open details and the focus, each by its item's record. */
+interface Place {
+  follow: boolean
+  line?: number
+  slot?: number
+  offset?: number
+  open: Set<string>
+  focus?: { line: string; at: number }
+}
+/** Z95: whether a page drawn under `drawn` is drawn again for `info`: a new order, or a new count of failed lines. */
+export function redraws(drawn: { revision: number; failed: number } | undefined, info: StructuredSource['info']): boolean {
+  const t = info.transcript
+  return !!t?.ready && !!drawn && (t.revision !== drawn.revision || (info.failed ?? 0) !== drawn.failed)
+}
+/** A query asked under an order a re-finish replaced: the next page drawn asks again (`update`). */
+const stale = (error: unknown): boolean => error instanceof CoreCallError && error.code === 'Stale'
+const FOCUSABLE = 'summary, button, a[href], input, [tabindex]'
 /** The snapshot's allowance for one character of mounted HTML: its DOM nodes, its text and the HTML string. Literal
  *  text is one text node: Rendered's allowance for a unit of text (`RENDERED_PER_UNIT`). */
 const CHAR_BYTES = 1280
@@ -66,6 +87,9 @@ export class TranscriptView {
   private history: number[] = []
   private shown?: Pane
   private building?: Pane
+  /** The shown page's order and failed count, and whether it reaches the end (Z95). */
+  private drawn?: { revision: number; failed: number }
+  private last = false
   constructor(
     private readonly host: HTMLElement,
     private readonly core: CoreClient,
@@ -77,7 +101,7 @@ export class TranscriptView {
 
   /** Only the shown page and the one being built are reserved: reading to the end holds one page's charge, and the lens
    *  releases it when it unmounts. `commit` runs as the page is shown: Next and Previous move the history then. */
-  async show(start = this.start, commit?: () => void): Promise<void> {
+  async show(start = this.start, commit?: () => void, keep?: Place): Promise<void> {
     const epoch = ++this.serial,
       abort = new AbortController(),
       pane: Pane = {
@@ -87,7 +111,8 @@ export class TranscriptView {
         // An image's allowance is its page's. A frozen or closed lens reserves nothing more (`charge`), so it loads none.
         images: this.options.images((bytes) =>
           this.signal.aborted ? Promise.resolve(false) : this.charge(pane, bytes).then(() => true, () => false)
-        )
+        ),
+        revision: this.source.info.transcript?.revision ?? 0
       }
     // Its images wait until it's shown and the pages before it have let go of the core's image slots (`build`).
     pane.images.pause()
@@ -108,9 +133,10 @@ export class TranscriptView {
     this.building?.abort.abort()
     this.building = pane
     try {
-      await this.build(start, epoch, pane, commit)
+      await this.build(start, epoch, pane, commit, keep)
     } catch (error) {
-      if (!abort.signal.aborted) throw error
+      // Z95: asked under an order a re-finish replaced; the new order's info draws the page again (`update`).
+      if (!abort.signal.aborted && !stale(error)) throw error
     } finally {
       // The page this one replaced is released, or this one, if a newer page replaced it first.
       if (this.building === pane) this.building = undefined
@@ -124,10 +150,62 @@ export class TranscriptView {
     this.shown?.abort.abort()
     this.building?.abort.abort()
   }
-  /** A page's later load failed: it says so, unless the page was replaced or superseded, which aborted it. */
+  /** Z95: the source's info changed. A new order, once ready, or a new count of failed lines, draws the page again
+   *  where the reader was (`place`); anything else leaves the page as it is, its open details and its scroll. */
+  async update(): Promise<void> {
+    const pane = this.shown ?? this.building,
+      revision = this.source.info.transcript?.revision
+    if (!pane || !this.source.info.transcript?.ready) return // a first page not yet asked asks under the new order
+    if (this.shown ? !redraws(this.drawn, this.source.info) : revision === pane.revision) return
+    await this.show(this.start, undefined, this.shown ? this.place() : undefined)
+  }
+  /** Z95: where the reader is on the shown page: at its end, if it's the last, or its first item on screen; with the
+   *  open details and the focus, each by the record of the item it's in. */
+  private place(): Place {
+    const scroller = this.host.parentElement!,
+      top = scroller.getBoundingClientRect().top
+    const items = [...this.host.querySelectorAll<HTMLElement>('.transcript-pane > [data-record]')]
+    const follow = this.last && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 4
+    const slot = items.findIndex((item) => item.getBoundingClientRect().bottom > top)
+    const open = new Set<string>()
+    for (const item of items) {
+      if (item instanceof HTMLDetailsElement && item.open) open.add(`${item.dataset.record}:`)
+      item.querySelectorAll<HTMLDetailsElement>(':scope > details').forEach((details, at) => {
+        if (details.open) open.add(`${item.dataset.record}:${at}`)
+      })
+    }
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null,
+      holder = active && this.host.contains(active) ? active.closest<HTMLElement>('.transcript-pane > [data-record]') : null
+    const focus = holder ? { line: holder.dataset.record!, at: [...holder.querySelectorAll(FOCUSABLE)].indexOf(active!) } : undefined
+    if (follow || slot < 0) return { follow, open, focus }
+    return { follow, line: Number(items[slot]!.dataset.record), slot, offset: items[slot]!.getBoundingClientRect().top - top, open, focus }
+  }
+  /** Z95: the reader's place again, on the page just drawn: at its end, or its item on screen where it was, if the
+   *  new order still has it; its open details reopened; and the focus where it was, or in the lens. */
+  private restore(keep: Place, focused: boolean): void {
+    const scroller = this.host.parentElement!
+    const item = (line: number | string) =>
+      this.host.querySelector<HTMLElement>(`.transcript-pane > [data-record="${line}"]`)
+    if (keep.follow) scroller.scrollTop = scroller.scrollHeight
+    else if (keep.line !== undefined) {
+      const at = item(keep.line)
+      if (at) scroller.scrollTop += at.getBoundingClientRect().top - scroller.getBoundingClientRect().top - keep.offset!
+    }
+    for (const key of keep.open) {
+      const [line, at] = key.split(':'),
+        holder = item(line!)
+      const details = at ? holder?.querySelectorAll<HTMLDetailsElement>(':scope > details')[Number(at)] : holder
+      if (details instanceof HTMLDetailsElement) details.open = true
+    }
+    if (!focused) return
+    const target = keep.focus && item(keep.focus.line)?.querySelectorAll<HTMLElement>(FOCUSABLE)[keep.focus.at]
+    ;(target ?? scroller).focus({ preventScroll: true })
+  }
+  /** A page's later load failed: it says so, unless the page was replaced or superseded, which aborted it, or asked
+   *  under an order a re-finish replaced, whose page is drawn again. */
   private lost(pane: Pane): (error: unknown) => void {
     return (error) => {
-      if (!pane.signal.aborted) this.options.frozen(error)
+      if (!pane.signal.aborted && !stale(error)) this.options.frozen(error)
     }
   }
   private held(): number {
@@ -142,13 +220,22 @@ export class TranscriptView {
     throw new Error('Transcript display exceeds the memory budget · use Rows or Raw')
   }
   /** A page `commit` moves to (Next, Previous) starts at its top, not where the last one was scrolled to. */
-  private async build(start: number, epoch: number, pane: Pane, commit?: () => void): Promise<void> {
+  private async build(start: number, epoch: number, pane: Pane, commit?: () => void, keep?: Place): Promise<void> {
+    const anchor = keep?.line === undefined ? {} : { line: keep.line, slot: keep.slot }
     const page = await this.core.call(
       'structuredTranscript',
-      { ref: this.source.info.ref, start, count: 20, events: this.showEvents },
+      { ref: this.source.info.ref, transcript: pane.revision, start, count: 20, events: this.showEvents, ...anchor },
       pane.signal
     )
     if (pane.signal.aborted || epoch !== this.serial) return
+    // Z95: following, a page the new order filled turns to the next, as Raw follows the end.
+    if (keep?.follow && page.next !== undefined) {
+      this.history.push(page.start)
+      return this.build(page.next, epoch, pane, commit, keep)
+    }
+    // Its item kept in place moved the page: the pages before it move as far.
+    if (page.start !== start) this.history = this.history.map((at) => Math.max(0, at + page.start - start))
+    start = page.start
     this.start = start
     const body = make('div', undefined, 'transcript-pane'),
       controls = make('div', undefined, 'transcript-controls')
@@ -176,7 +263,9 @@ export class TranscriptView {
     body.append(controls)
     for (const item of page.items) {
       if (pane.signal.aborted || epoch !== this.serial) return
-      body.append(await this.item(item, pane))
+      const element = await this.item(item, pane)
+      element.dataset.record = String(item.record) // its place, kept across a new order (`place`)
+      body.append(element)
     }
     if (pane.signal.aborted || epoch !== this.serial) return
     // The history moves as the page is shown, so its navigation is made after.
@@ -204,9 +293,13 @@ export class TranscriptView {
     // The page this one replaces stops what it still had loading, and gives back its Trees' nodes.
     this.shown?.abort.abort()
     this.options.unmounted(this.host.querySelectorAll('.tree-entry').length)
+    const focused = this.host.contains(document.activeElement)
     this.host.replaceChildren(body)
     if (commit) this.host.parentElement!.scrollTop = 0
+    if (keep) this.restore(keep, focused)
     this.shown = pane
+    this.drawn = { revision: pane.revision, failed: this.source.info.failed ?? 0 }
+    this.last = page.next === undefined
     void (draining.get(`${this.opened.doc}:${this.opened.gen}`) ?? Promise.resolve()).then(() => pane.images.resume())
   }
   /** One item, or why it couldn't be shown: one item's failure never fails its page. */
@@ -214,7 +307,7 @@ export class TranscriptView {
     try {
       return await this.render(item, pane)
     } catch (error) {
-      if (pane.signal.aborted || (error instanceof CoreCallError && error.code === 'Frozen')) throw error
+      if (pane.signal.aborted || stale(error) || (error instanceof CoreCallError && error.code === 'Frozen')) throw error
       return this.problem(item, error)
     }
   }
@@ -253,13 +346,13 @@ export class TranscriptView {
       let loaded = false
       // A load the reader asked for that fails says so in the group, as a failing item does on its page.
       const failed = (error: unknown) => {
-        if (pane.signal.aborted || (error instanceof CoreCallError && error.code === 'Frozen')) this.lost(pane)(error)
+        if (pane.signal.aborted || stale(error) || (error instanceof CoreCallError && error.code === 'Frozen')) this.lost(pane)(error)
         else children.append(this.problem(item, error))
       }
       const load = async (start: number) => {
         const page = await this.core.call(
           'structuredTranscript',
-          { ref: this.source.info.ref, start, count: 20, group: item.id, events: this.showEvents },
+          { ref: this.source.info.ref, transcript: pane.revision, start, count: 20, group: item.id, events: this.showEvents },
           pane.signal
         )
         if (pane.signal.aborted) return
@@ -314,7 +407,7 @@ export class TranscriptView {
     if (item.tools) {
       const first = await this.core.call(
         'structuredTranscriptTools',
-        { ref: this.source.info.ref, item: item.id, start: 0, count: 32 },
+        { ref: this.source.info.ref, transcript: pane.revision, item: item.id, start: 0, count: 32 },
         pane.signal
       )
       tools = first.tools
@@ -340,7 +433,7 @@ export class TranscriptView {
   private async moreTools(parent: HTMLElement, item: TranscriptItem, start: number, pane: Pane): Promise<void> {
     const page = await this.core.call(
       'structuredTranscriptTools',
-      { ref: this.source.info.ref, item: item.id, start, count: 32 },
+      { ref: this.source.info.ref, transcript: pane.revision, item: item.id, start, count: 32 },
       pane.signal
     )
     for (const tool of page.tools) parent.append(await this.tool(item, tool, pane))
@@ -376,7 +469,7 @@ export class TranscriptView {
     const results = async (start: number) => {
       const page = await this.core.call(
         'structuredTranscriptTools',
-        { ref: this.source.info.ref, item: item.id, call: tool.ordinal, start, count: 32 },
+        { ref: this.source.info.ref, transcript: pane.revision, item: item.id, call: tool.ordinal, start, count: 32 },
         pane.signal
       )
       for (const result of page.results) {

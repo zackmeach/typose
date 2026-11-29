@@ -108,6 +108,11 @@ impl Reservation {
         LEDGER.release(n);
         self.0 -= n;
     }
+
+    /// Takes over `other`'s bytes, which stay charged throughout: nothing else can take them in between.
+    pub fn absorb(&mut self, mut other: Reservation) {
+        self.0 += std::mem::take(&mut other.0);
+    }
 }
 
 impl Drop for Reservation {

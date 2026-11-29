@@ -2,7 +2,7 @@
 // fine-tuning dataset): every page, group, tool, result, text block and content array, walked as diag's drive.cjs
 // walked the parked addon, which crashed the core host on the first text, tools or group query.
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { Cancel, Doc, coreVersion, limits, reserveCache, setBudget } from 'typose-node'
@@ -60,7 +60,7 @@ async function client() {
     const lines = bytes.split('\n').length - 1
     while (!(await value<StructuredRows>('structuredRows', { ref: info.ref, start: lines - 1, count: 1 })).done && Date.now() < deadline)
       await new Promise((resolve) => setTimeout(resolve, 5))
-    return { info, path }
+    return { info, path, opened }
   }
   return { open, value, call }
 }
@@ -78,7 +78,7 @@ async function nativeTranscript(path: string) {
 type Client = Awaited<ReturnType<typeof client>>
 /** drive.cjs's walk: each page with events off then on, each group, each turn's tools and each call's results, each
  * text block's Markdown and each content array's text blocks. */
-async function walk(c: Client, ref: StructuredRef) {
+async function walk(c: Client, ref: StructuredRef, transcript: number) {
   const counts = { pages: 0, items: 0, tools: 0, results: 0, texts: 0, children: 0 }
   const html = new Map<number, string[]>()
   const content = async (node: StructuredNode | undefined, record: number): Promise<void> => {
@@ -103,17 +103,17 @@ async function walk(c: Client, ref: StructuredRef) {
     for (const events of [false, true]) {
       let start: number | undefined = 0
       while (start !== undefined) {
-        const p: TranscriptPage = await c.value<TranscriptPage>('structuredTranscript', { ref, start, count: 20, events, ...(group === undefined ? {} : { group }) })
+        const p: TranscriptPage = await c.value<TranscriptPage>('structuredTranscript', { ref, transcript, start, count: 20, events, ...(group === undefined ? {} : { group }) })
         counts.pages++
         for (const item of p.items) {
           counts.items++
           if (item.kind === 'branch' || item.kind === 'sidechain' || item.kind === 'conversation') { await page(item.id); continue }
           if (item.tools) {
-            const tools = await c.value<TranscriptTools>('structuredTranscriptTools', { ref, item: item.id, start: 0, count: 32 })
+            const tools = await c.value<TranscriptTools>('structuredTranscriptTools', { ref, transcript, item: item.id, start: 0, count: 32 })
             counts.tools += tools.tools.length
             for (const tool of tools.tools) {
               if (!tool.results) continue
-              const results = await c.value<TranscriptTools>('structuredTranscriptTools', { ref, item: item.id, start: 0, count: 32, call: tool.ordinal })
+              const results = await c.value<TranscriptTools>('structuredTranscriptTools', { ref, transcript, item: item.id, start: 0, count: 32, call: tool.ordinal })
               counts.results += results.results.length
               for (const result of results.results) await content(result.content ?? result.block, result.record)
             }
@@ -128,8 +128,8 @@ async function walk(c: Client, ref: StructuredRef) {
   return { counts, html }
 }
 
-const page = (c: Client, ref: StructuredRef, params: Record<string, unknown> = {}) =>
-  c.value<TranscriptPage>('structuredTranscript', { ref, start: 0, count: 128, ...params })
+const page = (c: Client, ref: StructuredRef, params: Record<string, unknown> = {}, transcript = 1) =>
+  c.value<TranscriptPage>('structuredTranscript', { ref, transcript, start: 0, count: 128, ...params })
 const shape = (p: TranscriptPage) => p.items.map((item) => [item.kind, item.role ?? null, item.record])
 
 describe('Transcript through the core host', () => {
@@ -139,7 +139,7 @@ describe('Transcript through the core host', () => {
     expect(info).toMatchObject({ done: true, schema: 'claude-code-v1' })
     expect(info.transcript).toEqual(await nativeTranscript(path))
     expect(await nativeTranscript(path)).toEqual({ adapter: 'claude-code-v1', mode: 'messages', confidence: 9 / 11, ready: true,
-      messages: 9, events: 2, branches: 1, sidechains: 1, calls: 2, matchedResults: 2, unmatchedResults: 0 })
+      messages: 9, events: 2, branches: 1, sidechains: 1, calls: 2, matchedResults: 2, unmatchedResults: 0, revision: 1, stale: false })
 
     // u3 and u5 carry only tool results, so they nest under u2's and u4's calls instead of showing as user turns.
     const main = await page(c, info.ref)
@@ -152,13 +152,13 @@ describe('Transcript through the core host', () => {
     expect(shape(await page(c, info.ref, { group: sidechain!.id }))).toEqual([['turn', 'user', 6], ['turn', 'assistant', 7]])
 
     for (const [turn, id, result] of [[u2!, 'toolu_01', 3], [u4!, 'toolu_02', 5]] as const) {
-      const tools = await c.value<TranscriptTools>('structuredTranscriptTools', { ref: info.ref, item: turn.id, start: 0, count: 32 })
+      const tools = await c.value<TranscriptTools>('structuredTranscriptTools', { ref: info.ref, transcript: 1, item: turn.id, start: 0, count: 32 })
       expect(tools.tools).toMatchObject([{ ordinal: 0, name: 'Read', id, results: 1, input: { kind: 'object' } }])
-      const results = await c.value<TranscriptTools>('structuredTranscriptTools', { ref: info.ref, item: turn.id, start: 0, count: 32, call: 0 })
+      const results = await c.value<TranscriptTools>('structuredTranscriptTools', { ref: info.ref, transcript: 1, item: turn.id, start: 0, count: 32, call: 0 })
       expect(results).toMatchObject({ total: 1, results: [{ record: result, content: { kind: 'string' } }] })
     }
 
-    const { counts, html } = await walk(c, info.ref)
+    const { counts, html } = await walk(c, info.ref, 1)
     expect(counts).toEqual({ pages: 10, items: 26, tools: 4, results: 4, texts: 22, children: 14 }) // drive.cjs's, after the crash fix
     const blocks = [...html.values()]
     expect(blocks).toContainEqual([expect.stringContaining('Read launch-plan.md and tasks.csv.')])
@@ -174,26 +174,26 @@ describe('Transcript through the core host', () => {
     expect(info).toMatchObject({ done: true, schema: 'openai-chat-v1' })
     expect(info.transcript).toEqual(await nativeTranscript(path))
     expect(await nativeTranscript(path)).toEqual({ adapter: 'openai-chat-v1', mode: 'dataset', confidence: 1, ready: true,
-      messages: 200, events: 0, branches: 0, sidechains: 0, calls: 40, matchedResults: 40, unmatchedResults: 0 })
+      messages: 200, events: 0, branches: 0, sidechains: 0, calls: 40, matchedResults: 40, unmatchedResults: 0, revision: 1, stale: false })
 
-    const first = await c.value<TranscriptPage>('structuredTranscript', { ref: info.ref, start: 0, count: 20 })
-    expect(first).toMatchObject({ total: 40, next: 20 })
+    const first = await c.value<TranscriptPage>('structuredTranscript', { ref: info.ref, transcript: 1, start: 0, count: 20 })
+    expect(first).toMatchObject({ start: 0, total: 40, next: 20 })
     expect(shape(first)).toEqual(Array.from({ length: 20 }, (_, line) => ['conversation', null, line]))
     expect(first.items.every((item) => item.children === 4)).toBe(true)
     // The tool message nests under the call with its tool_call_id, so it isn't a turn of its own.
     const turns = await page(c, info.ref, { group: first.items[0]!.id })
     expect(turns.items.map((item) => item.role)).toEqual(['system', 'user', 'assistant', 'assistant'])
     const call = turns.items[2]!
-    expect(await c.value('structuredTranscriptTools', { ref: info.ref, item: call.id, start: 0, count: 32 })).toMatchObject({ total: 1, tools: [{ name: 'lookup_order', id: 'call_1', results: 1 }] })
-    expect(await c.value('structuredTranscriptTools', { ref: info.ref, item: call.id, start: 0, count: 32, call: 0 })).toMatchObject({ results: [{ record: 0, content: { kind: 'string' } }] })
+    expect(await c.value('structuredTranscriptTools', { ref: info.ref, transcript: 1, item: call.id, start: 0, count: 32 })).toMatchObject({ total: 1, tools: [{ name: 'lookup_order', id: 'call_1', results: 1 }] })
+    expect(await c.value('structuredTranscriptTools', { ref: info.ref, transcript: 1, item: call.id, start: 0, count: 32, call: 0 })).toMatchObject({ results: [{ record: 0, content: { kind: 'string' } }] })
     // Its arguments, parsed from their JSON string: their children page with the string's span as the scope.
-    const input = (await c.value<TranscriptTools>('structuredTranscriptTools', { ref: info.ref, item: call.id, start: 0, count: 32 })).tools[0]!.input!
+    const input = (await c.value<TranscriptTools>('structuredTranscriptTools', { ref: info.ref, transcript: 1, item: call.id, start: 0, count: 32 })).tools[0]!.input!
     expect(DATASET.slice(input.span.start, input.span.end)).toBe(String.raw`"{\"order_id\": \"A-1001\"}"`)
     expect(input).toMatchObject({ kind: 'object', container: 0, children: 1, scope: input.span })
     const args = await c.value<StructuredChildren>('structuredChildren', { ref: info.ref, record: 0, container: 0, start: 0, count: 128, scope: input.scope })
     expect(args).toEqual({ nodes: [{ ordinal: 0, kind: 'string', key: 'order_id', keyMore: false, text: '"A-1001"', more: false, duplicate: false, span: input.span, scope: input.span }] })
 
-    const { counts, html } = await walk(c, info.ref)
+    const { counts, html } = await walk(c, info.ref, 1)
     expect(counts).toEqual({ pages: 164, items: 720, tools: 160, results: 160, texts: 640, children: 0 })
     expect([...html.values()]).toContainEqual([expect.stringContaining('Where is my order A-1040?')])
   })
@@ -205,13 +205,18 @@ describe('Transcript through the core host', () => {
     const u2 = (await page(c, ref)).items[1]!
     const text = { ref, start: 1, end: 2, block: 0 }
     for (const [method, params, field] of [
-      ['structuredTranscript', { ref, start: 0, count: 20, group: -1 }, 'group'],
-      ['structuredTranscript', { ref, start: 0, count: 20, group: 2 ** 32 - 1 }, 'group'],
-      ['structuredTranscript', { ref, start: 0, count: 129 }, 'count'],
-      ['structuredTranscript', { ref, start: 0.5, count: 20 }, 'start'],
-      ['structuredTranscriptTools', { ref, item: 2 ** 32 - 1, start: 0, count: 32 }, 'item'],
-      ['structuredTranscriptTools', { ref, item: u2.id, start: 0, count: 33 }, 'count'],
-      ['structuredTranscriptTools', { ref, item: u2.id, start: 0, count: 32, call: 1024 }, 'call'],
+      ['structuredTranscript', { ref, transcript: 1, start: 0, count: 20, group: -1 }, 'group'],
+      ['structuredTranscript', { ref, transcript: 1, start: 0, count: 20, group: 2 ** 32 - 1 }, 'group'],
+      ['structuredTranscript', { ref, transcript: 1, start: 0, count: 129 }, 'count'],
+      ['structuredTranscript', { ref, transcript: 1, start: 0.5, count: 20 }, 'start'],
+      ['structuredTranscript', { ref, start: 0, count: 20 }, 'transcript'],
+      ['structuredTranscript', { ref, transcript: 2 ** 32, start: 0, count: 20 }, 'transcript'],
+      ['structuredTranscript', { ref, transcript: 1, start: 0, count: 20, line: -1 }, 'line'],
+      ['structuredTranscript', { ref, transcript: 1, start: 0, count: 20, line: 0, slot: 128 }, 'slot'],
+      ['structuredTranscriptTools', { ref, transcript: 1, item: 2 ** 32 - 1, start: 0, count: 32 }, 'item'],
+      ['structuredTranscriptTools', { ref, transcript: 1, item: u2.id, start: 0, count: 33 }, 'count'],
+      ['structuredTranscriptTools', { ref, transcript: 1, item: u2.id, start: 0, count: 32, call: 1024 }, 'call'],
+      ['structuredTranscriptTools', { ref, transcript: -1, item: u2.id, start: 0, count: 32 }, 'transcript'],
       ['structuredTranscriptText', { ...text, block: 65_537 }, 'block'],
       ['structuredTranscriptText', { ...text, end: 1 }, 'end'],
       ['structuredTranscriptText', { ...text, end: SESSION.length + 1 }, 'end'],
@@ -221,11 +226,14 @@ describe('Transcript through the core host', () => {
       ['structuredChildren', { ref, container: 0, start: 0, count: 1, scope: { start: 0, end: SESSION.length + 1 } }, 'scope'],
     ] as const) expect(await c.call(method, params), `${method} ${field}`).toMatchObject({ error: { code: 'InvalidParams', field } })
     // In range but not in this graph: refused by the core.
-    expect(await c.call('structuredTranscript', { ref, start: 0, count: 20, group: 2 ** 32 - 2 })).toMatchObject({ error: { code: 'InvalidParams' } })
-    expect(await c.call('structuredTranscriptTools', { ref, item: u2.id, start: 0, count: 32, call: 1023 })).toMatchObject({ error: { code: 'InvalidParams' } })
+    expect(await c.call('structuredTranscript', { ref, transcript: 1, start: 0, count: 20, group: 2 ** 32 - 2 })).toMatchObject({ error: { code: 'InvalidParams' } })
+    expect(await c.call('structuredTranscriptTools', { ref, transcript: 1, item: u2.id, start: 0, count: 32, call: 1023 })).toMatchObject({ error: { code: 'InvalidParams' } })
+    // In range but not this graph's order (Z95): refused by the core as stale.
+    expect(await c.call('structuredTranscript', { ref, transcript: 2, start: 0, count: 20 })).toMatchObject({ error: { code: 'Stale' } })
+    expect(await c.call('structuredTranscriptTools', { ref, transcript: 0, item: u2.id, start: 0, count: 32 })).toMatchObject({ error: { code: 'Stale' } })
 
     const generic = await c.open('generic.jsonl', '{"a":1}\n{"b":2}\n')
-    expect(await c.call('structuredTranscript', { ref: generic.info.ref, start: 0, count: 20 }))
+    expect(await c.call('structuredTranscript', { ref: generic.info.ref, transcript: 0, start: 0, count: 20 }))
       .toMatchObject({ error: { code: 'Refused', message: expect.stringContaining('No supported transcript schema') } })
   })
 
@@ -238,7 +246,7 @@ describe('Transcript through the core host', () => {
       message: { role: i % 2 ? 'assistant' : 'user', content: i % 2 ? [{ type: 'tool_use', id: `t${i}`, name: 'Bash', input }] : 'hi' } })}\n`).join('')
     const session = (await c.open('claude-string-input.jsonl', claude)).info.ref
     const call = (await page(c, session)).items[1]!
-    expect((await c.value<TranscriptTools>('structuredTranscriptTools', { ref: session, item: call.id, start: 0, count: 32 })).tools[0]!.input).toMatchObject({ kind: 'string' })
+    expect((await c.value<TranscriptTools>('structuredTranscriptTools', { ref: session, transcript: 1, item: call.id, start: 0, count: 32 })).tools[0]!.input).toMatchObject({ kind: 'string' })
     const at = claude.indexOf(token)
     expect(await c.call('structuredChildren', { ref: session, record: 1, container: 0, start: 0, count: 128, scope: { start: at, end: at + token.length } })).toMatchObject(refused)
     // An OpenAI dataset: line 0's arguments parse in record 0, and are refused in another record or in none.
@@ -267,9 +275,47 @@ describe('Transcript through the core host', () => {
     const lines = [{ role: 'user', content: 'q' }, { role: 'assistant', content: null, function_call: { name, arguments: '{}' } }, { role: 'function', name, content: 'r' }]
     const { info } = await c.open('legacy-name.jsonl', lines.map((line) => `${JSON.stringify(line)}\n`).join(''))
     const call = (await page(c, info.ref)).items[1]!
-    const [tool] = (await c.value<TranscriptTools>('structuredTranscriptTools', { ref: info.ref, item: call.id, start: 0, count: 32 })).tools
+    const [tool] = (await c.value<TranscriptTools>('structuredTranscriptTools', { ref: info.ref, transcript: 1, item: call.id, start: 0, count: 32 })).tools
     expect(tool).toMatchObject({ name: expect.stringMatching(/^f{4000,4096}$/), results: 1 })
     expect(tool!.id).toBe(`function:${tool!.name}`.slice(0, 4096))
     expect(tool!.id).toHaveLength(4096)
+  })
+
+  it('Z95, a session that grows: recognised at its third record, finished again as it grows, an older order refused', async () => {
+    const c = await client()
+    const record = (type: string, uuid: string, parentUuid: string | null, content: unknown) =>
+      JSON.stringify({ type, uuid, parentUuid, message: { role: type, content } }) + '\n'
+    const { info, path, opened } = await c.open('growing.jsonl', record('user', 'u0', null, 'start') + record('assistant', 'a1', 'u0', 'reply'))
+    expect(info.transcript).toBeUndefined() // two records: no schema yet
+    const view = opened.view
+    const grow = async (bytes: string) => {
+      appendFileSync(path, bytes)
+      await c.value('refresh', { view })
+      let next: StructuredInfo
+      do next = await c.value<StructuredInfo>('structuredBuild', { view }); while (!next.done)
+      return next
+    }
+    const finish = async () => (await c.value<StructuredInfo>('structuredTranscriptFinish', { view })).transcript!
+    expect((await grow(record('user', 'u1', 'a1', 'more'))).transcript).toMatchObject({ ready: false, stale: true, messages: 0 })
+    const first = await finish()
+    expect(first).toMatchObject({ ready: true, stale: false, messages: 3, calls: 0 })
+    expect(shape(await page(c, info.ref, {}, first.revision))).toEqual([['turn', 'user', 0], ['turn', 'assistant', 1], ['turn', 'user', 2]])
+    // A call, then its result: matched once the graph is finished again, each time under a new order.
+    expect((await grow(record('assistant', 'a2', 'u1', [{ type: 'tool_use', id: 't1', name: 'Read', input: {} }]))).transcript)
+      .toMatchObject({ ready: true, stale: true, calls: 0, revision: first.revision })
+    const call = await finish()
+    expect(call).toMatchObject({ calls: 1, matchedResults: 0, revision: first.revision + 1 })
+    await grow(record('user', 'r1', 'a2', [{ type: 'tool_result', tool_use_id: 't1', content: 'r' }]))
+    const result = await finish()
+    expect(result).toMatchObject({ messages: 5, calls: 1, matchedResults: 1, revision: call.revision + 1 })
+    expect(await c.call('structuredTranscript', { ref: info.ref, transcript: call.revision, start: 0, count: 20 })).toMatchObject({ error: { code: 'Stale' } })
+    const main = await page(c, info.ref, {}, result.revision)
+    expect(shape(main)).toEqual([['turn', 'user', 0], ['turn', 'assistant', 1], ['turn', 'user', 2], ['turn', 'assistant', 3]]) // r1 nests under its call
+    const tools = await c.value<TranscriptTools>('structuredTranscriptTools', { ref: info.ref, transcript: result.revision, item: main.items[3]!.id, start: 0, count: 32 })
+    expect(tools.tools).toMatchObject([{ id: 't1', results: 1 }])
+    // Record 3's item kept as the second on its page: the page starts a place before it.
+    expect(await page(c, info.ref, { line: 3, slot: 1, count: 2 }, result.revision)).toMatchObject({ start: 2, items: [{ record: 2 }, { record: 3 }] })
+    expect(await page(c, info.ref, { start: 1, line: 99, slot: 1, count: 2 }, result.revision)).toMatchObject({ start: 1 }) // no such record: at `start`
+    expect(await finish()).toMatchObject({ revision: result.revision, stale: false }) // nothing new, nothing to finish
   })
 })

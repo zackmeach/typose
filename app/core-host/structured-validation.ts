@@ -66,10 +66,11 @@ export function structuredInfo(value: unknown, base: Omit<StructuredRef, 'revisi
 
 export function transcriptInfo(value: unknown): TranscriptInfo {
   if (!isRecord(value) || !['claude-code-v1', 'openai-chat-v1'].includes(String(value.adapter)) || !['messages', 'dataset'].includes(String(value.mode)) ||
-    typeof value.ready !== 'boolean' || typeof value.confidence !== 'number' || !(value.confidence >= 0 && value.confidence <= 1)) invalid('transcript metadata')
+    typeof value.ready !== 'boolean' || typeof value.confidence !== 'number' || !(value.confidence >= 0 && value.confidence <= 1) || typeof value.stale !== 'boolean') invalid('transcript metadata')
   return { adapter: value.adapter as TranscriptInfo['adapter'], mode: value.mode as TranscriptInfo['mode'], ready: value.ready, confidence: value.confidence,
     messages: number(value.messages), events: number(value.events), branches: number(value.branches), sidechains: number(value.sidechains), calls: number(value.calls),
-    matchedResults: number(value.matchedResults), unmatchedResults: number(value.unmatchedResults), ...(value.reason == null ? {} : { reason: text(value.reason, 2048) }) }
+    matchedResults: number(value.matchedResults), unmatchedResults: number(value.unmatchedResults), revision: number(value.revision, 0xffff_ffff), stale: value.stale,
+    ...(value.reason == null ? {} : { reason: text(value.reason, 2048) }) }
 }
 
 export function transcriptPage(value: unknown, size: number): TranscriptPage {
@@ -81,7 +82,7 @@ export function transcriptPage(value: unknown, size: number): TranscriptPage {
       ...(item.role == null ? {} : { role: text(item.role, 4096) }), ...(item.timestamp == null ? {} : { timestamp: text(item.timestamp, 4096) }),
       ...(item.content == null ? {} : { content: structuredNode(item.content, size) }), ...(item.messageContainer == null ? {} : { messageContainer: number(item.messageContainer, 0xffff_ffff) }) }
   })
-  return { items, total: number(value.total), events: number(value.events), ...(value.next == null ? {} : { next: number(value.next) }) }
+  return { items, start: number(value.start), total: number(value.total), events: number(value.events), ...(value.next == null ? {} : { next: number(value.next) }) }
 }
 
 export function transcriptTools(value: unknown, size: number): TranscriptTools {

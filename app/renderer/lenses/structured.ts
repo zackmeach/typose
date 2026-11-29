@@ -108,11 +108,14 @@ export class StructuredLens {
     this.unsubscribe = source.subscribe?.(() => {
       if (this.stopped || !this.paid || this.mode === 'tree') return
       if (this.mode === 'rows') this.schedule()
-      else if (this.transcript) void this.transcript.show().catch(error => this.error(error))
+      // Z95: drawn again only for a new order (a re-finish) or failed count, where the reader was.
+      else if (this.transcript) void this.transcript.update().catch(error => this.error(error))
       // Z95: Table pages again from its own start, and only when what it shows can change: the rows of its last page,
       // its columns, or their "discovering keys…" once the build is done.
       else if (this.lastPage || (this.source.info.columns ?? 0) !== this.shown.columns || this.source.info.done && !this.shown.done) void this.page(this.pageStart, true).catch(error => this.error(error))
     })
+    // Z95: while Transcript shows, its graph is finished again as the file grows (`structured-source`).
+    if (this.transcript) source.showing?.(true)
     void this.start(options.atLine ?? 0)
   }
   private async start(at: number): Promise<void> {
@@ -574,7 +577,7 @@ export class StructuredLens {
   freeze(): void { this.stopped = true; this.abort.abort(); this.copies.cancel(); this.find.freeze('source changed') }
   yieldReservation(): void { this.copies.cancel() }
   resumeReservation(): void { if (this.waiting && !this.stopped) { this.waiting = false; void this.start(this.options.atLine ?? 0) } }
-  dispose(): void { this.stopped = true; cancelAnimationFrame(this.frame); this.resize?.disconnect(); this.unsubscribe?.(); this.abort.abort(); this.copies.cancel(); this.find.destroy(); this.context?.remove(); this.element.remove(); if (this.transcript) { this.transcript.dispose(); void this.options.budget?.reserveRendered(this.opened.gen, 0) } }
+  dispose(): void { this.stopped = true; cancelAnimationFrame(this.frame); this.resize?.disconnect(); this.unsubscribe?.(); this.abort.abort(); this.copies.cancel(); this.find.destroy(); this.context?.remove(); this.element.remove(); if (this.transcript) { this.transcript.dispose(); this.source.showing?.(false); void this.options.budget?.reserveRendered(this.opened.gen, 0) } }
   printPlan(): PrintPlan { const pages = Math.ceil(this.lines / PRINT_LINES_PER_PAGE); return { unit: 'line', total: this.lines, current: this.line, indexed: this.indexed, totalPages: pages, allFits: pages <= MAX_PRINT_PAGES && this.opened.size <= MAX_PRINT_BYTES } }
   printRange(start: number, end: number, signal: AbortSignal): Promise<PrintPayload> {
     return printLines(this.core, this.opened, this.options.budget, start, end, this.lines, () => !this.stopped && this.indexed, signal)
