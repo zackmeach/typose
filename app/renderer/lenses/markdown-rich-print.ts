@@ -31,6 +31,15 @@ function mathPrintTree(math: Element): MathPrintNode {
   return convert(math, 0)[0]
 }
 
+// Generated SVG is sanitized again. No foreignObject, links, images, scripts, animation or URL paints survive.
+function sanitizeDiagramSvg(svg: string): string {
+  return rasterPurify.sanitize(svg, { USE_PROFILES: { svg: true },
+    FORBID_TAGS: ['foreignObject', 'image', 'a', 'script', 'style', 'animate', 'set', 'animateMotion', 'animateTransform', 'mpath'], FORBID_ATTR: ['href', 'xlink:href', 'src'], ALLOW_DATA_ATTR: false })
+    .replace(/url\((?!#[\w-]+\))[^)]*\)/gi, 'none')
+    .replace(/(<svg\b[^>]*>)/, '$1<style>text,tspan{fill:#111;font:14px Arial,sans-serif}rect,circle,ellipse,polygon{fill:#f1f3f5;stroke:#343a40}path,line,polyline{stroke:#343a40;fill:none}marker path{fill:#343a40}</style>')
+}
+if (__TEST_HOOKS__) Object.assign(window, { typoseSanitizeDiagramSvg: sanitizeDiagramSvg })
+
 async function diagramImage(frame: HTMLIFrameElement): Promise<string> {
   const source = frame.getAttribute('src') ?? ''
   const encoded = /^data:text\/html;(?:charset=UTF-8;)?base64,(.*)$/is.exec(source)?.[1]
@@ -44,11 +53,7 @@ async function diagramImage(frame: HTMLIFrameElement): Promise<string> {
   const height = Math.min(1800, Math.max(1, view?.[3] ?? Number.parseFloat(diagram.getAttribute('height') ?? '600')))
   if (!Number.isFinite(width) || !Number.isFinite(height) || width * height > 4_000_000) throw new Error('Diagram print dimensions are invalid')
   diagram.setAttribute('width', String(width)); diagram.setAttribute('height', String(height))
-  // Generated SVG is sanitized again. No foreignObject, links, images, scripts or URL paints survive.
-  const safe = rasterPurify.sanitize(diagram.outerHTML, { USE_PROFILES: { svg: true },
-    FORBID_TAGS: ['foreignObject', 'image', 'a', 'script', 'style', 'animate', 'set'], FORBID_ATTR: ['href', 'xlink:href', 'src'], ALLOW_DATA_ATTR: false })
-    .replace(/url\((?!#[\w-]+\))[^)]*\)/gi, 'none')
-    .replace(/(<svg\b[^>]*>)/, '$1<style>text,tspan{fill:#111;font:14px Arial,sans-serif}rect,circle,ellipse,polygon{fill:#f1f3f5;stroke:#343a40}path,line,polyline{stroke:#343a40;fill:none}marker path{fill:#343a40}</style>')
+  const safe = sanitizeDiagramSvg(diagram.outerHTML)
   const image = new Image()
   image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safe)}`
   await image.decode()

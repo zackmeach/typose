@@ -113,3 +113,15 @@ test('print refuses a source that changes after its Markdown plan was built', as
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })
+
+test('the print diagram sanitizer drops SMIL animation, links and images but keeps the drawing', async () => {
+  const l = await launch({ file: fixture('print-svg.txt', 'x\n'), hooks: true })
+  await waitOpen(l.win)
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0L5 5"><animateMotion dur="1s" path="M0 0L1 1"><mpath href="#p"/></animateMotion>'
+    + '<animateTransform attributeName="transform" type="scale" values="1;1" dur="1s"/><animate attributeName="d" dur="1s"/><set attributeName="d" to="M0 0"/></path></svg>'
+  const out = await l.win.evaluate(svg => (window as unknown as { typoseSanitizeDiagramSvg: (svg: string) => string }).typoseSanitizeDiagramSvg(svg), svg)
+  for (const name of ['animateMotion', 'animateTransform', 'mpath', 'animate', 'set']) expect(out.toLowerCase()).not.toContain(`<${name.toLowerCase()}`)
+  expect(out).toContain('<path d="M0 0L5 5"')
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
