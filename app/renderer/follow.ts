@@ -43,7 +43,7 @@ export function follower(core: Pick<CoreClient, 'call'>, shown: () => { card: Ca
     try {
       let share = network.get(opened)
       if (!share) network.set(opened, share = core.call('networkPath', { path: card.path }).catch(() => true))
-      if (await share) return
+      if ((await share) && !retry) return // a click on Retry is one refresh, not polling
       tell(opened, await core.call('refresh', retry ? { view, retry } : { view }))
     } catch (e) {
       if (e instanceof CoreCallError && e.code === 'Memory') tell(opened, { memory: true })

@@ -110,3 +110,12 @@ it('never asks for a file on a network share, a frozen card, or a tab that is no
   await retried
   expect(stopped.told).toHaveBeenCalledWith(expect.anything(), { size: 10 })
 })
+
+it('Retry asks for a file on a network share, which the poll never does', async () => {
+  const share = setup({ card: card({ cantFollow: true }), view: VIEW, visible: true }, true)
+  const retried = share.tick(true)
+  await vi.waitFor(() => expect(share.refreshes()).toEqual([['refresh', { view: VIEW, retry: true }]]))
+  share.answers[0].resolve(10)
+  await retried
+  expect(share.told).toHaveBeenCalledWith(expect.anything(), { size: 10 })
+})
