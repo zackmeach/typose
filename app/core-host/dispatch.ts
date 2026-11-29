@@ -944,13 +944,24 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
       const start = csvRequestNumber(p.start, 'start', 0, doc.size)
       const end = csvRequestNumber(p.end, 'end', start, doc.size)
       return read(req, lease.ref.doc, async (cancel) => {
-        const result = await doc.sourceVerify(lease.ref.gen, start, end, cancel)
-        // A file rewritten longer counts as growth until the extend re-reads its old end, so the check above passes it.
-        // The extend runs first, and answers Frozen for a rewrite; an append extends and the old range stands.
+        let result = await doc.sourceVerify(lease.ref.gen, start, end, cancel)
+        // The range is checked, then, if the file has grown, the extend re-reads the old end (Frozen for a rewrite that
+        // reaches it), then the range is checked again, from disk: the extend emptied the cache. A Memory refusal of the
+        // extend leaves the document as it was, and the answer stands, as print's refresh treats it.
         if (doc.grown) {
           const ext = extendAfter(lease.ref.doc, doc, lease.ref.gen)
           ext.waiters++ // a freeze's cleanup is then this read's (`extend`)
-          try { await ext.settled } finally { ext.waiters-- }
+          try {
+            await new Promise((ok, fail) => {
+              reads.get(req)!.onStop = () => fail(new Refusal('Cancelled', 'the verification was cancelled'))
+              ext.settled.then(ok, fail)
+            })
+          } catch (e) {
+            if (codeOf(e) !== 'Memory') throw e
+          } finally {
+            ext.waiters--
+          }
+          result = await doc.sourceVerify(lease.ref.gen, start, end, cancel)
         }
         if (findLease(lease.ref) !== lease) throw new Refusal('Stale', 'the source view was replaced while verifying')
         if (result !== true) throw new Refusal('Internal', 'the core did not verify the source range')

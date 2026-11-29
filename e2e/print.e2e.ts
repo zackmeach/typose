@@ -1,7 +1,7 @@
 import { type Page, expect } from '@playwright/test'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { FIXTURES, assertNetLog, finish, fixture, launch, test, waitIndexed, waitOpen } from './app'
+import { FIXTURES, assertNetLog, debugStats, finish, fixture, launch, test, waitIndexed, waitOpen } from './app'
 
 type PrintApi = {
   typose: { printDocument(title: string, blocks: unknown[], pages: number, confirmed: boolean): Promise<{ kind: string; pages?: number; reason?: string }> }
@@ -158,6 +158,32 @@ for (const [name, content, notice] of [
     await finish(l)
   })
 }
+
+// The refresh a print asks answers Memory when the budget can't hold the growth, and print goes on with what it laid out.
+// The verification after it must not fail for the same refusal: the growth's extend is refused for memory there too.
+test('print over an append whose extend the budget refuses still sends what was laid out', async () => {
+  const path = fixture('print-race-memory.md', '# Stable source\n\nThe original content.\n')
+  const l = await launch({ file: path, hooks: true, env: { TYPOSE_TEST_PRINT: '1' } })
+  await expect(l.win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 60_000 })
+  await waitIndexed(l.win)
+  await holdAsks(l.win)
+  const card = l.win.getByRole('region', { name: 'Reader card 1' })
+  await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('command', 'print'))
+  const sheet = card.getByRole('dialog', { name: /^Print / })
+  await expect(sheet).toBeVisible()
+  const before = await asked(l.win)
+  await sheet.getByRole('button', { name: 'Continue to print…' }).click()
+  await expect.poll(() => asked(l.win)).toBeGreaterThan(before)
+  const { ledger } = await debugStats(l.win)
+  await debugStats(l.win, { limit: ledger.used })
+  appendFileSync(path, '\nA paragraph written later.\n')
+  await letThrough(l.win)
+  await expect(card.getByRole('status').filter({ hasText: 'Print job sent' })).toBeVisible()
+  await expect(card.getByRole('status').filter({ hasText: /Print failed/ })).toHaveCount(0)
+  await debugStats(l.win, { limit: ledger.limit })
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
 
 test('Refresh, then print: Rendered built again over the longer file opens its sheet, with its lines', async () => {
   const path = fixture('print-after-refresh.md', '# One\n\nfirst\n')

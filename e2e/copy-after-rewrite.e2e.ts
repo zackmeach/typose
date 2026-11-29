@@ -51,3 +51,36 @@ for (const lens of ['Rendered', 'Raw'] as const) for (const [name, content, copi
     expect(live.pageErrors).toEqual([])
   })
 }
+
+// The extend re-reads only the old last chunk, then empties the cache. The verification passed from the cache before it
+// ran, so a rewrite in an early chunk the copy had cached still copied bytes the file no longer held: it checks again
+// from disk, against the hashes the copy's own read recorded.
+test('Raw copy of a line in chunk 0 of a multi-chunk file rewritten longer there is refused', async () => {
+  const row = (n: number) => { const s = `line ${String(n).padStart(7, '0')} `; return s + 'x'.repeat(63 - s.length) + '\n' } // 64 bytes
+  const big = Array.from({ length: 57344 }, (_, n) => row(n)).join('') // 3.5 MiB: chunks 0 to 3, the last one short
+  const file = fixture('copy-after-rewrite-chunks.txt', big)
+  const live = await launch({ file, hooks: true })
+  const clipboard = await recordClipboard(live.app)
+  const card = live.win.getByRole('region', { name: 'Reader card 1' })
+  await waitOpen(live.win); await waitIndexed(live.win)
+  await holdAsks(live.win)
+  await holdReply(live.win, 'sourceBytes', 'releaseRead', true)
+  await card.locator('.vl-scroller').click()
+  // The rows can be drawn again after the index settles, which detaches a selection: select and copy until the read is held.
+  await expect.poll(async () => {
+    await card.locator('.vl-row .text').first().evaluate(span => {
+      const node = span.firstChild!, range = document.createRange()
+      range.setStart(node, 0); range.setEnd(node, node.textContent!.length)
+      const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range)
+    })
+    await live.win.keyboard.press('ControlOrMeta+c')
+    await live.win.waitForTimeout(300)
+    return live.win.evaluate(() => typeof (window as unknown as { releaseRead?: unknown }).releaseRead)
+  }, { timeout: 15_000 }).toBe('function')
+  writeFileSync(file, 'LINE' + big.slice(4) + 'appended later\n')
+  await live.win.evaluate(() => (window as unknown as { releaseRead: () => void }).releaseRead())
+  await expect(card.getByRole('status').filter({ hasText: /Copy (failed|refused)/ })).toBeVisible()
+  await expect(card.getByRole('status').filter({ hasText: 'Copied source text' })).toHaveCount(0)
+  expect(await clipboard()).toEqual([])
+  expect(live.pageErrors).toEqual([])
+})
