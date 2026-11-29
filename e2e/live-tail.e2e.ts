@@ -328,3 +328,51 @@ test('JSONL Table at the end, drawn again as its file grows: focus on a paging b
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })
+
+test('Transcript follows a growing Claude Code session: scrolled up it stays put, at the end it follows, a tool result written later nests under its open call, and a file of two records becomes a Transcript at its third', async () => {
+  const record = (type: string, uuid: string, parentUuid: string | null, content: unknown) =>
+    JSON.stringify({ type, uuid, parentUuid, timestamp: '2026-11-29T10:00:00.000Z', message: { role: type, content } }) + '\n'
+  const turns = Array.from({ length: 12 }, (_, n) => record(n % 2 ? 'assistant' : 'user', `m${n}`, n ? `m${n - 1}` : null, `Turn ${n}`)).join('')
+  const file = fixture('live-tail-transcript.jsonl', turns)
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  const transcript = win.locator('[data-lens="transcript"]'), scroller = transcript.locator('.structured-view')
+  const turn = (n: number) => transcript.locator(`.transcript-turn[data-line="${n}"]`)
+  await expect(transcript.getByText('Turn 11', { exact: true })).toBeAttached({ timeout: 30_000 })
+  await settled(win)
+  // Scrolled up, turn 4 at the top: a turn appended comes in below, and turn 4 stays where it was.
+  const top = async () => turn(4).evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest('.structured-view')!.getBoundingClientRect().top))
+  await scroller.evaluate((el) => { el.scrollTop = (el.querySelector('.transcript-turn[data-line="4"]') as HTMLElement).offsetTop })
+  const before = await top()
+  appendFileSync(file, record('assistant', 'a12', 'm11', [{ type: 'text', text: 'Reading the notes' }, { type: 'tool_use', id: 't1', name: 'Read', input: { path: 'notes.md' } }]))
+  const call = transcript.locator('.transcript-tool[data-tool-id="t1"]')
+  await expect(call).toBeAttached()
+  expect(Math.abs(await top() - before)).toBeLessThanOrEqual(1) // a rounded pixel
+
+  // At the end, with the call open: its result, written later, nests under it, which stays open, and the view follows.
+  await call.locator('summary').click()
+  await settled(win)
+  await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight })
+  appendFileSync(file, record('user', 'r13', 'a12', [{ type: 'tool_result', tool_use_id: 't1', content: 'Result of the read' }]) + record('assistant', 'a14', 'r13', 'The last answer'))
+  await expect(call.locator('.transcript-tool-result')).toHaveText(/Result of the read/)
+  await expect(transcript.getByText('The last answer', { exact: true })).toBeInViewport()
+  await expect(turn(13)).toHaveCount(0) // never a turn of its own
+  await expect(transcript.locator('.transcript-turn')).toHaveCount(14)
+
+  // Two records: not a transcript yet. The third adds the lens, and the view stays in Rows.
+  const short = fixture('live-tail-transcript-short.jsonl', record('user', 'v0', null, 'Only question') + record('assistant', 'v1', 'v0', 'Only answer'))
+  await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), short)
+  await expect(win.locator('.card-name')).toHaveText('live-tail-transcript-short.jsonl')
+  await expect(win.locator('[data-lens="rows"]')).toBeVisible({ timeout: 30_000 })
+  await expect(win.getByRole('tab', { name: 'Transcript', exact: true })).toHaveCount(0)
+  await settled(win)
+  appendFileSync(short, record('user', 'v2', 'v1', 'A third record'))
+  await expect(win.getByRole('tab', { name: 'Transcript', exact: true })).toBeEnabled()
+  await expect(win.locator('[data-lens="rows"]')).toBeVisible()
+  await win.getByRole('tab', { name: 'Transcript', exact: true }).click()
+  await expect(transcript.locator('.transcript-turn')).toHaveCount(3)
+  await expect(transcript.getByText('A third record', { exact: true })).toBeVisible()
+  await expect(win.locator('.banner')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})

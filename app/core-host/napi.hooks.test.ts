@@ -541,6 +541,39 @@ it("Z95, through the core host: a session's graph follows its file; a re-finish 
   expect(core.debugStats().ledger.used).toBe(base)
 })
 
+it("Z95: a continuation whose record the graph can't hold stops there with Memory, the Transcript as it was, and Retry goes on", async () => {
+  const { used: base, limit } = core.debugStats().ledger
+  const path = join(dir, 'graph-refused.jsonl')
+  writeFileSync(path, session(2))
+  const doc = core.Doc.open(path)
+  try {
+    expect((await structuredDone(doc)).transcript).toMatchObject({ ready: true, messages: 4, revision: 1 })
+    await expect.poll(() => core.debugStats().jobs).toBe(0)
+    // 1,024 calls of 4,000-byte ids: little to scan, 4 MiB of ids in the graph.
+    const call = Buffer.from(`{"type":"tool_use","id":"${'x'.repeat(4000)}","name":"read","input":{}}`)
+    const calls = Buffer.concat(Array.from({ length: 1024 }, (_, i) => i ? Buffer.concat([Buffer.from(','), call]) : call))
+    appendFileSync(path, Buffer.concat([Buffer.from('{"type":"assistant","uuid":"big","parentUuid":"a1","message":{"role":"assistant","content":['), calls, Buffer.from(']}}\n')]))
+    await doc.refresh(1, new core.Cancel())
+    try {
+      core.setLimit(core.debugStats().ledger.used + (17 << 20)) // its 16 MiB temporary and the record's scan, not the graph's 4 MiB of ids
+      expect(doc.structuredContinue(doc.generation, false)).toBe(true)
+      await expect.poll(() => core.debugStats().jobs).toBe(0)
+    } finally {
+      core.setLimit(limit)
+    }
+    const info = () => doc.structuredBuild(doc.generation, new core.Cancel())
+    expect(await info()).toMatchObject({ rows: 4, done: false, memory: true, transcript: { ready: true, stale: false, messages: 4, revision: 1 } })
+    expect(doc.structuredContinue(doc.generation, true)).toBe(true) // Retry
+    await expect.poll(async () => (await info()).done).toBe(true)
+    expect(await info()).toMatchObject({ rows: 5, transcript: { ready: true, stale: true, revision: 1 } })
+    expect((await doc.structuredTranscriptFinish(doc.generation, new core.Cancel())).transcript).toMatchObject({ ready: true, messages: 5, calls: 1026, revision: 2 })
+  } finally {
+    doc.close()
+  }
+  await expect.poll(() => alive()).toEqual({ jobs: 0, tasks: 0, handles: 0 })
+  expect(core.debugStats().ledger.used).toBe(base)
+})
+
 /** A JSONL document built, with `bytes` appended and taken in by an extend. */
 const grownJsonl = async (name: string, bytes: string) => {
   const path = join(dir, name)

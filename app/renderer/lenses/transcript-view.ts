@@ -181,13 +181,20 @@ export class TranscriptView {
     return { follow, line: Number(items[slot]!.dataset.record), slot, offset: items[slot]!.getBoundingClientRect().top - top, open, focus }
   }
   /** Z95: the reader's place again, on the page just drawn: at its end, or its item on screen where it was, if the
-   *  new order still has it; its open details reopened; and the focus where it was, or in the lens. */
-  private restore(keep: Place, focused: boolean): void {
+   *  new order still has it; its open details reopened; and the focus where it was, or in the lens. Following, what
+   *  loads after (the details reopened, images) keeps the end in view, until the reader moves or the page goes. */
+  private restore(keep: Place, focused: boolean, pane: Pane): void {
     const scroller = this.host.parentElement!
     const item = (line: number | string) =>
       this.host.querySelector<HTMLElement>(`.transcript-pane > [data-record="${line}"]`)
-    if (keep.follow) scroller.scrollTop = scroller.scrollHeight
-    else if (keep.line !== undefined) {
+    if (keep.follow) {
+      const resize = new ResizeObserver(() => { scroller.scrollTop = scroller.scrollHeight }),
+        stop = () => resize.disconnect()
+      resize.observe(this.host.firstElementChild!)
+      pane.signal.addEventListener('abort', stop, { once: true })
+      for (const type of ['wheel', 'pointerdown', 'keydown']) scroller.addEventListener(type, stop, { once: true, signal: pane.signal })
+      scroller.scrollTop = scroller.scrollHeight
+    } else if (keep.line !== undefined) {
       const at = item(keep.line)
       if (at) scroller.scrollTop += at.getBoundingClientRect().top - scroller.getBoundingClientRect().top - keep.offset!
     }
@@ -296,7 +303,7 @@ export class TranscriptView {
     const focused = this.host.contains(document.activeElement)
     this.host.replaceChildren(body)
     if (commit) this.host.parentElement!.scrollTop = 0
-    if (keep) this.restore(keep, focused)
+    if (keep) this.restore(keep, focused, pane)
     this.shown = pane
     this.drawn = { revision: pane.revision, failed: this.source.info.failed ?? 0 }
     this.last = page.next === undefined
