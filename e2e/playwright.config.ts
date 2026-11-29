@@ -12,6 +12,7 @@ for (const q of active) {
 export default defineConfig({
   testDir: '.',
   testMatch: '*.e2e.ts',
+  globalSetup: './warm-up.ts',
   // rendered-memory is known to pass on a hosted Linux runner and alone outlasts a macOS step; hosted Windows is untried.
   // CI runs it on Linux only.
   testIgnore: process.env.CI && process.platform !== 'linux' ? 'rendered-memory.e2e.ts' : undefined,
