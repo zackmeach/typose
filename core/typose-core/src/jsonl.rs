@@ -144,6 +144,8 @@ impl Index {
     fn scan(&self, doc: &Document, store: &ByteStore, continuing: bool) -> Result<Option<OverBudget>, StoreError> {
         // Held for the scan, across its reads: it comes before the document's locks, as `transcript` does.
         let mut resume = self.resume.lock().unwrap();
+        // ponytail: a last record without its newline is read again from its start on every continuation, so a line
+        // that never ends is rescanned whole each time, unbounded; resume inside the record if that bites.
         let (mut at, len) = (resume.from, store.len());
         while at < len {
             if cancelled() || doc.frozen().is_some() {
@@ -162,7 +164,9 @@ impl Index {
                 resume.line += 1;
             }
             at += bytes.len() as u64;
-            self.progress.write().unwrap().bytes = at;
+            if at < len {
+                self.progress.write().unwrap().bytes = at; // the length waits for the last record, below
+            }
             #[cfg(test)]
             if let Some(block) = BLOCK.take() {
                 block();
@@ -183,6 +187,8 @@ impl Index {
             self.record(store, &index, span, resume.line, continuing)?;
             resume.tail = Some(before);
         }
+        // `done` at the length (`describe`) only once every record is counted: one the budget refused leaves it short.
+        self.progress.write().unwrap().bytes = len;
         Ok(None)
     }
     /// What the last record added while it had no newline goes, now that it's read again: the counters, the columns
@@ -191,8 +197,13 @@ impl Index {
         let Some(tail) = resume.tail.take() else { return };
         let mut columns = self.columns.lock().unwrap();
         let Columns { values, by_key } = &mut *columns;
-        for column in values.drain(tail.columns..) {
-            by_key.remove(&column.key);
+        if values.len() > tail.columns {
+            for column in values.drain(tail.columns..) {
+                by_key.remove(&column.key);
+            }
+            // Their capacity goes with their charge, below.
+            values.shrink_to_fit();
+            by_key.shrink_to_fit();
         }
         drop(columns);
         let mut charge = self.charge.lock().unwrap();
@@ -558,5 +569,27 @@ mod tests {
         assert_eq!(graph(&gone_on), graph(&built), "the graph went on");
         let p = gone_on.progress.read().unwrap();
         assert_eq!((p.lines, p.parsed, p.claude, p.done), (5, 5, 5, true));
+    }
+    /// Live tail (Z95): a continuation's `bytes` reaches the length, where `describe` reads `done`, only once its last
+    /// record, without a newline, is counted. After its last block that record isn't yet.
+    #[test]
+    fn a_continuation_reaches_the_length_only_once_its_unterminated_last_record_is_counted() {
+        use std::io::Write;
+        let path = temp_file("jsonl-tail-done", b"{\"a\":1}\n");
+        let doc = Document::open(&path).unwrap();
+        let index = std::sync::Arc::new(Index::with_encoding(encoding_rs::UTF_8).unwrap());
+        index.build_reserved(&doc, 1, Reservation::none()).unwrap();
+        std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(b"{\"b\":2}\n{\"c\":").unwrap();
+        assert!(doc.extend().unwrap().is_some());
+        let (seen, at) = (std::sync::Arc::new(Mutex::new(None)), index.clone());
+        let saw = seen.clone();
+        BLOCK.set(Some(Box::new(move || {
+            let p = at.progress.read().unwrap();
+            *saw.lock().unwrap() = Some((p.lines, p.bytes));
+        })));
+        index.go_on_reserved(&doc, 1, Reservation::none()).unwrap();
+        assert_eq!(*seen.lock().unwrap(), Some((2, 8)), "after the last block: 2 lines, and short of the length");
+        let p = index.progress.read().unwrap();
+        assert_eq!((p.lines, p.failed, p.bytes, p.done), (3, 1, doc.len(), true));
     }
 }

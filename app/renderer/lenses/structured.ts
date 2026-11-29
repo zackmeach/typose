@@ -82,6 +82,10 @@ export class StructuredLens {
   private size: number
   private drawn = 0
   private lastPage = false
+  /** Table: where its page starts, set only by `page()` (a row click sets `line`), and the columns and `done` it was
+   *  asked with. */
+  private pageStart = 0
+  private shown = { columns: 0, done: false }
 
   constructor(host: HTMLElement, private readonly core: CoreClient, private readonly opened: Opened,
     private readonly source: StructuredSource, private readonly mode: StructuredMode, private readonly options: Options) {
@@ -104,7 +108,10 @@ export class StructuredLens {
     this.unsubscribe = source.subscribe?.(() => {
       if (this.stopped || !this.paid || this.mode === 'tree') return
       if (this.mode === 'rows') this.schedule()
-      else void (this.transcript ? this.transcript.show() : this.page(this.line, true)).catch(error => this.error(error))
+      else if (this.transcript) void this.transcript.show().catch(error => this.error(error))
+      // Z95: Table pages again from its own start, and only when what it shows can change: the rows of its last page,
+      // its columns, or their "discovering keys…" once the build is done.
+      else if (this.lastPage || (this.source.info.columns ?? 0) !== this.shown.columns || this.source.info.done && !this.shown.done) void this.page(this.pageStart, true).catch(error => this.error(error))
     })
     void this.start(options.atLine ?? 0)
   }
@@ -401,11 +408,12 @@ export class StructuredLens {
   private async page(start: number, follow = false): Promise<void> {
     if (!this.paid) return
     const epoch = ++this.serial, end = follow && this.lastPage && this.size > this.opened.size
+    this.shown = { columns: this.source.info.columns ?? 0, done: this.source.info.done }
     const result = await this.core.call('structuredRows', { ref: this.source.info.ref, start, count: 100 }, this.abort.signal)
     if (this.stopped || epoch !== this.serial) return
     if (end && result.nextLine !== undefined && result.rows.length >= 100) { this.history.push(start); return this.page(result.nextLine, true) }
     this.lastPage = result.done || result.rows.length < 100
-    this.line = result.rows[0]?.line ?? start; this.mounted = 0
+    this.line = result.rows[0]?.line ?? start; this.pageStart = start; this.mounted = 0
     const pageBody = el('div')
     if (this.mode === 'table') await this.table(result.rows, pageBody)
     else for (const row of result.rows) pageBody.append(this.row(row))
@@ -413,7 +421,11 @@ export class StructuredLens {
     const nav = el('div', undefined, 'structured-pagination')
     if (this.history.length) { const previous = el('button', 'Previous rows'); previous.onclick = () => { const back = this.history.pop()!; void this.page(back).catch(e => this.error(e)) }; nav.append(previous) }
     if (result.nextLine !== undefined) { const next = el('button', 'Next rows'); next.onclick = () => { this.history.push(start); void this.page(result.nextLine!).catch(e => this.error(e)) }; nav.append(next) }
-    nav.append(el('span', `Source lines ${result.rows[0] ? result.rows[0].line + 1 : start + 1}–${result.rows.at(-1) ? result.rows.at(-1)!.line + 1 : start + 1}${result.done ? '' : ' · indexing…'}`)); pageBody.append(nav); this.content.replaceChildren(pageBody)
+    nav.append(el('span', `Source lines ${result.rows[0] ? result.rows[0].line + 1 : start + 1}–${result.rows.at(-1) ? result.rows.at(-1)!.line + 1 : start + 1}${result.done ? '' : ' · indexing…'}`)); pageBody.append(nav)
+    // Z95: drawn again as the file grows, the keyboard stays on its row, or in the lens once the row is off the page.
+    const focused = this.content.contains(document.activeElement) ? document.activeElement!.closest<HTMLElement>('tr[data-line]') : null
+    this.content.replaceChildren(pageBody)
+    if (focused) (pageBody.querySelector<HTMLElement>(`tr[data-line="${focused.dataset.line}"]`) ?? this.element).focus({ preventScroll: true })
   }
   private row(record: StructuredRow): HTMLElement {
     const wrapper = el('div', undefined, 'jsonl-entry'), line = el('div', undefined, `jsonl-row ${record.status === 'failed' ? 'structured-problem' : ''}`)
@@ -463,6 +475,8 @@ export class StructuredLens {
     const body = el('tbody')
     for (const { row, fields } of projections) {
       const line = el('tr'); line.tabIndex = 0; line.onclick = () => { this.select(line, row.span); this.line = row.line }; line.append(el('th', String(row.line + 1)))
+      line.dataset.line = String(row.line)
+      if (this.selected?.start === row.span.start && this.selected.end === row.span.end) line.setAttribute('aria-selected', 'true')
       for (const key of keys) {
         const values = fields.filter(node => (node.key ?? String(node.ordinal)) === key)
         line.append(el('td', values.map(node => node.text + (node.more ? ' … (preview)' : '')).join(' · ')))
@@ -543,7 +557,7 @@ export class StructuredLens {
   indexDone(): void {
     this.indexed = true
     if (this.mode === 'rows') this.schedule()
-    else if (this.mode === 'table' && this.lastPage) void this.page(this.line, true).catch(error => this.error(error)) // the rows Raw indexed since
+    else if (this.mode === 'table' && this.lastPage) void this.page(this.pageStart, true).catch(error => this.error(error)) // the rows Raw indexed since
   }
   /** Z95: the document grew to `size`. Rows: the last line may have been unterminated, so its record, and any read past
    *  Raw's count, is dropped, closed and read again; its row shows what it had until then. */

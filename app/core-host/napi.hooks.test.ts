@@ -491,6 +491,75 @@ it("Z95, through the core host: a JSONL index follows its file and takes back a 
   expect(core.debugStats().ledger.used).toBe(base)
 })
 
+/** A JSONL document built, with `bytes` appended and taken in by an extend. */
+const grownJsonl = async (name: string, bytes: string) => {
+  const path = join(dir, name)
+  writeFileSync(path, '{"a":1}\n')
+  const doc = core.Doc.open(path)
+  await structuredDone(doc)
+  await expect.poll(() => core.debugStats().jobs).toBe(0)
+  appendFileSync(path, bytes)
+  await doc.refresh(1, new core.Cancel())
+  return doc
+}
+const counts = ({ rows, parsed, failed, done, memory }: Core.StructuredInfo) => ({ rows, parsed, failed, done, memory })
+
+it('Z95: a JSONL continuation is done only once its last record, still without its newline, is counted', async () => {
+  const { used: base } = core.debugStats().ledger
+  // 64 MiB of a last record: its scan is the window a `done` read before it was counted would show in.
+  const doc = await grownJsonl('tail-done.jsonl', '{"b":2}\n{"big":"' + 'x'.repeat(64 << 20))
+  try {
+    expect(doc.structuredContinue(doc.generation, false)).toBe(true)
+    let first = await doc.structuredBuild(doc.generation, new core.Cancel())
+    while (!first.done) first = await doc.structuredBuild(doc.generation, new core.Cancel())
+    expect(counts(first)).toEqual({ rows: 3, parsed: 2, failed: 1, done: true, memory: undefined }) // the first done answer
+  } finally {
+    doc.close()
+  }
+  await expect.poll(() => alive()).toEqual({ jobs: 0, tasks: 0, handles: 0 })
+  expect(core.debugStats().ledger.used).toBe(base)
+})
+
+it("Z95: a JSONL continuation the budget refuses at its last record isn't done, and Retry goes on", async () => {
+  const { used: base, limit } = core.debugStats().ledger
+  const doc = await grownJsonl('tail-refused.jsonl', '{"c":3}\n{"many":[' + Array(1_000_000).fill('{}').join(','))
+  try {
+    try {
+      core.setLimit(core.debugStats().ledger.used + (17 << 20)) // its 16 MiB temporary and the record before, not the scan of a million objects
+      expect(doc.structuredContinue(doc.generation, false)).toBe(true)
+      await expect.poll(() => core.debugStats().jobs).toBe(0)
+    } finally {
+      core.setLimit(limit)
+    }
+    const info = () => doc.structuredBuild(doc.generation, new core.Cancel())
+    expect(counts(await info())).toEqual({ rows: 2, parsed: 2, failed: 0, done: false, memory: true })
+    expect(doc.structuredContinue(doc.generation, false)).toBe(false) // neither grown nor asked
+    expect(doc.structuredContinue(doc.generation, true)).toBe(true) // Retry
+    await expect.poll(async () => counts(await info())).toEqual({ rows: 3, parsed: 2, failed: 1, done: true, memory: undefined })
+  } finally {
+    doc.close()
+  }
+  await expect.poll(() => alive()).toEqual({ jobs: 0, tasks: 0, handles: 0 })
+  expect(core.debugStats().ledger.used).toBe(base)
+})
+
+it('Z95: one JSONL continuation goes at a time: a start while one goes starts nothing', async () => {
+  const { used: base } = core.debugStats().ledger
+  const doc = await grownJsonl('continue-once.jsonl', '{"b":2}\n{"big":"' + 'x'.repeat(64 << 20))
+  try {
+    expect(doc.structuredContinue(doc.generation, false)).toBe(true)
+    // Unguarded, each would start a run of its own, and each run, ending, would find the length not reached from
+    // another's rescan of the last record, and go again.
+    expect([doc.structuredContinue(doc.generation, false), doc.structuredContinue(doc.generation, true)]).toEqual([false, false])
+    expect(core.debugStats().jobs).toBe(1)
+    expect(counts(await structuredDone(doc))).toEqual({ rows: 3, parsed: 2, failed: 1, done: true, memory: undefined })
+  } finally {
+    doc.close()
+  }
+  await expect.poll(() => alive()).toEqual({ jobs: 0, tasks: 0, handles: 0 })
+  expect(core.debugStats().ledger.used).toBe(base)
+})
+
 // libuv's default pool has as many threads as there are page slots (`budget.rs`), so a fifth refresh would wait for a
 // thread whether or not it takes a slot. A node process of its own gets a bigger pool: libuv reads the size when its
 // pool starts.
