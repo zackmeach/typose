@@ -17,32 +17,30 @@ function showSource(el: HTMLElement, source: string, problem?: string): void {
   el.replaceChildren(marker, pre)
 }
 
-/** Diagram types whose parse lists subgraphs by member, and whose layout cannot place subgraphs that contain each other. */
-const NESTING = new Set(['flowchart-v2', 'flowchart-elk', 'er'])
-
 /**
- * Whether a subgraph contains itself, directly or through others (A in B in … in A). Iterative, with a visited set, so
- * a long or looping membership list can neither loop the check nor overflow the stack.
+ * Whether a group contains itself, directly or through others (A in B in … in A), given each node and the group it sits
+ * in. An id listed twice is one node, as in the layout, so it sits in both groups. Iterative, with a visited set, so a
+ * long or looping list can neither loop the check nor overflow the stack.
  */
-export function subgraphsContainEachOther(subgraphs: readonly { id: string; nodes: readonly string[] }[]): boolean {
-  const members = new Map<string, readonly string[]>()
-  for (const { id, nodes } of subgraphs) members.set(id, (members.get(id) ?? []).concat(nodes))
+export function groupContainsItself(nodes: readonly { id: string; parentId?: string }[]): boolean {
+  const parents = new Map<string, readonly string[]>()
+  for (const { id, parentId } of nodes) parents.set(id, (parents.get(id) ?? []).concat(parentId ?? []))
   const done = new Set<string>()
-  for (const root of members.keys()) {
+  for (const root of parents.keys()) {
     if (done.has(root)) continue
     const path = new Set([root])
     const stack: [string, number][] = [[root, 0]]
     while (stack.length) {
       const top = stack[stack.length - 1]
-      const child = members.get(top[0])![top[1]++]
-      if (child === undefined) {
+      const parent = parents.get(top[0])![top[1]++]
+      if (parent === undefined) {
         path.delete(top[0])
         done.add(top[0])
         stack.pop()
-      } else if (path.has(child)) return true
-      else if (members.has(child) && !done.has(child)) {
-        path.add(child)
-        stack.push([child, 0])
+      } else if (path.has(parent)) return true
+      else if (parents.has(parent) && !done.has(parent)) {
+        path.add(parent)
+        stack.push([parent, 0])
       }
     }
   }
@@ -61,12 +59,14 @@ export async function renderDiagram(el: HTMLElement, source: string): Promise<vo
   })
   try {
     const mermaid = await loading
-    // Mermaid cannot lay out subgraphs that contain each other, so its own parse is asked first; a parse error throws
-    // here. Parse and render share one turn, as in Mermaid's own queue: a parse resets state a render in flight may read.
+    // Mermaid cannot lay out a group that contains itself, so its own parse is asked first, for the nodes its layout will
+    // place and the group each sits in; a parse error throws here. Parse and render share one turn, as in Mermaid's own
+    // queue: a parse resets state a render in flight may read.
     const drawn = turn.then(async () => {
-      const { type, db } = await mermaid.mermaidAPI.getDiagramFromText(source)
-      const subgraphs = NESTING.has(type) ? (db as { getSubGraphs(): { id: string; nodes: string[] }[] }).getSubGraphs() : []
-      if (subgraphsContainEachOther(subgraphs)) throw new Error('Diagram source kept · its subgraphs contain each other')
+      const { db } = await mermaid.mermaidAPI.getDiagramFromText(source)
+      const layout = db as { getData?: () => { nodes?: { id: string; parentId?: string }[] } }
+      const nodes = typeof layout.getData === 'function' ? (await layout.getData())?.nodes ?? [] : []
+      if (groupContainsItself(nodes)) throw new Error('Diagram source kept · a group in it contains itself')
       return mermaid.render(`mermaid-${nextId++}`, source)
     })
     turn = drawn.catch(() => {})

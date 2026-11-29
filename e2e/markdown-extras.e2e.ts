@@ -171,27 +171,30 @@ test('every hostile Mermaid diagram type and hostile TeX settle in script-less f
   expect(assertNetLog(netlog)).toContain('PASS: no Chromium network-stack activity')
 })
 
-test('diagrams whose subgraphs contain each other keep their source and say why, and the diagram after them renders', async () => {
+test('diagrams with a group that contains itself keep their source and say why, and the diagrams after them render', async () => {
   const pair = (head: string) => [head, '  subgraph A', '    B', '  end', '  subgraph B', '    A', '  end', '  C --> T', '  A --> T']
-  const source = ['# Nested subgraphs', '', ...[
+  const source = ['# Nested groups', '', ...[
     pair('flowchart TD'),
     pair('flowchart-elk TD'),
     ['flowchart LR', '  subgraph A', '    B', '  end', '  subgraph B', '    C', '  end', '  subgraph C', '    A', '  end', '  X --> T', '  A --> T'],
     ['erDiagram', '  subgraph A', '    B', '  end', '  subgraph B', '    A', '  end', '  C ||--o{ T : x', '  A ||--o{ T : y'],
+    ['stateDiagram-v2', '  state A {', '    B', '  }', '  state B {', '    A', '  }', '  C --> T', '  A --> T'],
+    ['stateDiagram-v2', '  state A {', '    state B {', '      state A {', '        x', '      }', '    }', '  }', '  C --> x', '  A --> x'],
+    ['stateDiagram-v2', '  state A {', '    state B {', '      x --> y', '    }', '  }', '  [*] --> A', '  A --> z'],
     ['flowchart TD', '  subgraph A', '    subgraph B', '      x', '    end', '  end', '  y --> x', '  B --> x']
   ].flatMap(lines => ['```mermaid', ...lines, '```', ''])].join('\n')
-  const live = await launch({ file: fixture('markdown-extras-subgraphs.md', source), hooks: true })
+  const live = await launch({ file: fixture('markdown-extras-groups.md', source), hooks: true })
   await expect(live.win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 60_000 })
-  // Blocks are enhanced one after another, so the last diagram's frame means every diagram before it has settled.
-  await expect(live.win.locator('.md-diagram iframe')).toHaveAttribute('sandbox', '', { timeout: 60_000 })
+  // Blocks are enhanced one after another, so the last two diagrams' frames mean every diagram before them has settled.
+  await expect(live.win.locator('.md-diagram iframe')).toHaveCount(2, { timeout: 60_000 })
   const diagrams = live.win.locator('.md-diagram')
-  await expect(diagrams).toHaveCount(5)
-  await expect(diagrams.nth(4).locator('iframe')).toHaveCount(1)
-  for (let i = 0; i < 4; i++) {
-    await expect(diagrams.nth(i).locator('.problem')).toHaveAttribute('title', 'Diagram source kept · its subgraphs contain each other')
-    await expect(diagrams.nth(i).locator('pre.diagram-source')).toContainText('subgraph B')
+  await expect(diagrams).toHaveCount(8)
+  for (const i of [6, 7]) await expect(diagrams.nth(i).locator('iframe')).toHaveAttribute('sandbox', '')
+  for (let i = 0; i < 6; i++) {
+    await expect(diagrams.nth(i).locator('.problem')).toHaveAttribute('title', 'Diagram source kept · a group in it contains itself')
+    await expect(diagrams.nth(i).locator('pre.diagram-source')).toContainText(i < 4 ? 'subgraph A' : 'state A {')
   }
-  expect(await live.win.evaluate(() => document.querySelectorAll('iframe').length)).toBe(1)
+  expect(await live.win.evaluate(() => document.querySelectorAll('iframe').length)).toBe(2)
   expect(live.pageErrors).toEqual([])
   await finish(live)
 })
