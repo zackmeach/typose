@@ -280,3 +280,51 @@ test('JSONL Table not at the end, drawn again as its file grows: the same page, 
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })
+
+test('JSONL Table: a source update while Go to is answering keeps the navigation', async () => {
+  const record = (n: number) => JSON.stringify({ type: 'info', msg: `record ${n}` }) + '\n'
+  const file = fixture('live-tail-table-goto.jsonl', Array.from({ length: 300 }, (_, n) => record(n + 1)).join(''))
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  await expect(win.locator('[data-lens="rows"]')).toBeVisible({ timeout: 30_000 })
+  await expect(win.locator('.card-status')).toHaveText('300 lines · 300 parsed · 0 failed · 0 blank')
+  await win.getByRole('tab', { name: 'Table', exact: true }).click()
+  const range = win.locator('.structured-pagination span', { hasText: 'Source lines' })
+  await expect(range).toHaveText(/^Source lines 1–100/)
+  await settled(win)
+  await holdReply(win, 'structuredRows', 'releaseRows', true)
+  await win.keyboard.press('ControlOrMeta+g')
+  await win.locator('.go-to-bar input').fill('250')
+  await win.locator('.go-to-bar input').press('Enter')
+  await expect.poll(() => win.evaluate(() => typeof (window as unknown as Record<string, unknown>).releaseRows), { timeout: 10_000 }).toBe('function')
+  // A record with a key of its own: the source takes it in, and the held answer is the only one still to come.
+  appendFileSync(file, JSON.stringify({ type: 'info', msg: 'record 301', extra: 1 }) + '\n')
+  await expect(win.locator('.card-status')).toHaveText('301 lines · 301 parsed · 0 failed · 0 blank')
+  await win.evaluate(() => (window as unknown as { releaseRows: () => void }).releaseRows())
+  await expect(range).toHaveText(/^Source lines 250–/)
+  await expect(win.locator('table.jsonl-table tbody tr').filter({ has: win.locator('th:text-is("250")') })).toBeVisible()
+  await expect(win.locator('.banner')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('JSONL Table at the end, drawn again as its file grows: focus on a paging button stays on it', async () => {
+  const record = (n: number) => JSON.stringify({ type: 'info', msg: `record ${n}` }) + '\n'
+  const file = fixture('live-tail-table-button.jsonl', Array.from({ length: 150 }, (_, n) => record(n + 1)).join(''))
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  await expect(win.locator('[data-lens="rows"]')).toBeVisible({ timeout: 30_000 })
+  await expect(win.locator('.card-status')).toHaveText('150 lines · 150 parsed · 0 failed · 0 blank')
+  await win.getByRole('tab', { name: 'Table', exact: true }).click()
+  await win.getByRole('button', { name: 'Next rows', exact: true }).click()
+  await expect(win.getByRole('cell', { name: '"record 150"', exact: true })).toBeVisible()
+  const previous = win.getByRole('button', { name: 'Previous rows', exact: true })
+  await previous.focus()
+  await settled(win)
+  appendFileSync(file, record(151))
+  await expect(win.getByRole('cell', { name: '"record 151"', exact: true })).toBeVisible()
+  await expect(previous).toBeFocused()
+  await expect(win.locator('.banner')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
