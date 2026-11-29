@@ -49,7 +49,7 @@
 | # | Decision |
 |---|---|
 | Z20 | **Keep** the md **Outline pill and rail** (§5.2). |
-| Z21 | **Transcript detects two schemas:** Claude Code sessions **and** the OpenAI chat format (§5.4). |
+| Z21 | **Transcript detects** Claude Code sessions **and** the OpenAI chat format (§5.4), and Codex sessions since 2026-11-29. |
 | Z22 | **Keep wikilinks** (§4.4). |
 | Z23 | **Multi-GB files:** a heavy lens may stay unavailable when indexing it would exceed the memory budget. The reason is stated (§8.3). |
 
@@ -432,9 +432,9 @@ Every opened file is untrusted, including files written by your own agents.
 - Columns are the union of top-level keys over the first 1,000 lines. They **grow as indexing finds new keys**.
 - Until indexing completes, a final **"…other keys"** column holds each row's unlisted keys as compact JSON. Nothing is dropped.
 
-**Transcript [Z4, Z21]** (one lens, two schemas)
+**Transcript [Z4, Z21]** (one lens, three schemas)
 - **When detected**, Transcript is inserted first and becomes the default. Otherwise it doesn't appear.
-- Lines that fail to parse are handled the same way in both schemas; see the last bullet of each.
+- Lines that fail to parse are handled the same way in every schema; see the last bullet of each.
 
 *Claude Code sessions*
 - **Detection:** among the first 200 lines that parse, at least 3 lines must have `type` ∈ {user, assistant}, a `message.role`, `message.content`, and `uuid`/`parentUuid`.
@@ -475,7 +475,18 @@ Every opened file is untrusted, including files written by your own agents.
   - An array renders part by part: `text` parts as markdown; `image_url` parts as a thumbnail for a data URL, or behind the remote-image gate (§4.6) otherwise; any other part type as a collapsed `▸ <type>` Tree.
 - **Lines that fail to parse:** the same chip as for Claude Code sessions.
 
-*Both schemas*
+*Codex sessions*
+- **Detection:** among the first 200 lines that parse, at least 3 lines must have `type: "response_item"`, a `timestamp`, and a `payload` object with a string `type`. A file that the two schemas above detect is theirs.
+- **Order:** the items, in line order.
+- **Turns:**
+  - `message` items: `user` and `assistant` get role labels; `developer` messages collapse behind a "System prompt" disclosure. `input_text` and `output_text` parts render as markdown, and `input_image` parts as the OpenAI chat format's `image_url` parts do.
+  - `reasoning` items with a summary are assistant turns, each `summary_text` collapsed behind a "Thinking" disclosure.
+  - `function_call` and `custom_tool_call` items render as `▸ name(args summary)`; a `function_call`'s `arguments` parse from their JSON string.
+  - `function_call_output` and `custom_tool_call_output` items **nest under the call with the matching `call_id`**. One with no match renders as its own "Tool" turn.
+- **Non-message records** (every record that isn't a `response_item`, such as `session_meta`, `turn_context` and `event_msg`; a `reasoning` item without a summary; and every other `response_item` type, such as `compaction`) are session events, behind the same toggle as for Claude Code sessions.
+- **Lines that fail to parse:** the same chip as for Claude Code sessions.
+
+*All schemas*
 - **Width:** the same centered reading column as Rendered md.
 
 ### 5.5 JSON & YAML: Tree

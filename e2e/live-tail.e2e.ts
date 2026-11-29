@@ -377,6 +377,46 @@ test('Transcript follows a growing Claude Code session: scrolled up it stays put
   await finish(l)
 })
 
+test('a Codex session opens in Transcript: turns in file order, reasoning behind Thinking, a call with its output nested, and an appended record adds a turn', async () => {
+  const record = (n: number, type: string, payload: unknown) =>
+    JSON.stringify({ timestamp: `2026-11-29T10:00:0${n}.000Z`, ordinal: n, type, payload }) + '\n'
+  const item = (n: number, payload: unknown) => record(n, 'response_item', payload)
+  const blocks = (type: string, text: string) => [{ type, text }]
+  const file = fixture('live-tail-codex.jsonl', [
+    record(0, 'session_meta', { id: 'session-fixture', cwd: '/work', cli_version: '0.0.0', originator: 'fixture' }),
+    record(1, 'turn_context', { cwd: '/work', model: 'fixture-model' }),
+    item(2, { type: 'message', role: 'user', content: blocks('input_text', 'List the files') }),
+    item(3, { type: 'reasoning', summary: blocks('summary_text', 'Listing them first'), encrypted_content: 'x' }),
+    item(4, { type: 'function_call', name: 'list_files', arguments: '{"path":"."}', call_id: 'call_1' }),
+    record(5, 'event_msg', { type: 'token_count', info: null }),
+    item(6, { type: 'function_call_output', call_id: 'call_1', output: 'notes.md' }),
+    item(7, { type: 'message', role: 'assistant', content: blocks('output_text', 'One file: notes.md') })
+  ].join(''))
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  const transcript = win.locator('[data-lens="transcript"]')
+  await expect(transcript.getByText('One file: notes.md', { exact: true })).toBeVisible({ timeout: 30_000 })
+  await settled(win)
+  // The output is never a turn of its own; the records outside the conversation are session events, hidden.
+  await expect(transcript.locator('.transcript-turn > h3')).toHaveText([/^User · /, /^Assistant · /, /^Assistant · /, /^Assistant · /])
+  await expect(transcript.locator('.transcript-turn[data-line="6"]')).toHaveCount(0)
+  await expect(transcript.getByText('Show 3 session events')).toBeVisible()
+  await expect(transcript.locator('.transcript-turn[data-line="3"] > details > summary')).toHaveText(['Thinking', 'Message metadata'])
+  // The call's arguments parse from their JSON string, as an OpenAI call's do, and its output nests under it.
+  const call = transcript.locator('.transcript-tool[data-tool-id="call_1"]')
+  await expect(call.locator('summary')).toHaveText('list_files(path: ".")')
+  await call.locator('summary').click()
+  await expect(call.locator('.transcript-tool-result')).toContainText('notes.md')
+  // An appended record adds a turn, without a Reload.
+  await settled(win)
+  appendFileSync(file, item(8, { type: 'message', role: 'user', content: blocks('input_text', 'Thanks') }))
+  await expect(transcript.getByText('Thanks', { exact: true })).toBeVisible()
+  await expect(transcript.locator('.transcript-turn')).toHaveCount(5)
+  await expect(win.locator('.banner')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
 test('Transcript shown over a session that grew in Rows: a first page a re-finish made Stale is asked again, and follows', async () => {
   const record = (n: number) => {
     const role = n % 2 ? 'assistant' : 'user'

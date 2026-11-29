@@ -65,7 +65,7 @@ export function structuredInfo(value: unknown, base: Omit<StructuredRef, 'revisi
 }
 
 export function transcriptInfo(value: unknown): TranscriptInfo {
-  if (!isRecord(value) || !['claude-code-v1', 'openai-chat-v1'].includes(String(value.adapter)) || !['messages', 'dataset'].includes(String(value.mode)) ||
+  if (!isRecord(value) || !['claude-code-v1', 'openai-chat-v1', 'codex-v1'].includes(String(value.adapter)) || !['messages', 'dataset'].includes(String(value.mode)) ||
     typeof value.ready !== 'boolean' || typeof value.confidence !== 'number' || !(value.confidence >= 0 && value.confidence <= 1) || typeof value.stale !== 'boolean') invalid('transcript metadata')
   return { adapter: value.adapter as TranscriptInfo['adapter'], mode: value.mode as TranscriptInfo['mode'], ready: value.ready, confidence: value.confidence,
     messages: number(value.messages), events: number(value.events), branches: number(value.branches), sidechains: number(value.sidechains), calls: number(value.calls),

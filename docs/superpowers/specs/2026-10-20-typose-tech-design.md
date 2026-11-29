@@ -320,9 +320,10 @@ The library picks are proposals. Spike C confirms or replaces each one.
 - **Table:** the union of top-level keys over the first 1,000 lines, plus the "…other keys" column (brief §5.4).
 - **Transcript detection** follows brief §5.4. Each schema is a **versioned adapter** with fixtures, a confidence result, and fallback to Rows when detection fails.
   - **Claude Code adapter:**
-    - fixtures come from real `~/.claude/projects/*.jsonl` sessions on Zack's machine, since the schema is community-documented and unstable;
+    - its shapes come from real `~/.claude/projects/*.jsonl` sessions on Zack's machine, since the schema is community-documented and unstable; its fixtures are synthetic;
     - it builds the `uuid` → `parentUuid` graph in one pass (about 48 bytes per record), which is why Transcript unlocks after indexing for files over 100MB (brief §8.2).
   - **OpenAI adapter:** handles dataset lines and message lines (brief §5.4).
+  - **Codex adapter:** handles the Codex CLI's `{timestamp, type, payload}` session records, in line order, each output nested under its call by `call_id` (brief §5.4). Its shapes come from real Codex sessions on Zack's machine; its fixtures are synthetic.
 
 ### 4.5 YAML
 - **Parsed in a renderer Web Worker** with the JS `yaml` package (`parseDocument` plus its CST). Both reports found **no Rust crate** that combines comments, anchors and aliases, explicit tags, spans and a tree.

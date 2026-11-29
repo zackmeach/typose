@@ -24,13 +24,16 @@ pub struct TranscriptInfo {
 pub(super) fn describe(index: &jsonl::Index) -> Option<TranscriptInfo> {
     let progress = index.progress.read().unwrap();
     let schema = jsonl::detected_schema(&progress)?;
-    let matches =
-        if schema == "claude-code-v1" { progress.claude } else { progress.openai_messages + progress.openai_dataset };
+    let matches = match schema {
+        "claude-code-v1" => progress.claude,
+        "codex-v1" => progress.codex,
+        _ => progress.openai_messages + progress.openai_dataset,
+    };
     let confidence = (matches as f64 / progress.sample_parsed.max(1) as f64).min(1.);
     drop(progress);
     let graph = index.transcript.lock().unwrap();
     Some(TranscriptInfo {
-        adapter: if schema == "claude-code-v1" { "claude-code-v1" } else { "openai-chat-v1" }.into(),
+        adapter: if schema.starts_with("openai-") { "openai-chat-v1" } else { schema }.into(),
         mode: if schema == "openai-dataset-v1" { "dataset" } else { "messages" }.into(),
         confidence,
         ready: graph.ready,
@@ -168,9 +171,14 @@ fn parsed(
         scope: Some(span(scope)),
     }
 }
-/// Whether the graph is an OpenAI transcript's, whose tool calls' `arguments` parse (brief §5.4).
+/// Whether the graph is an OpenAI transcript's, whose tool calls' `arguments` parse (brief §5.4), or a Codex
+/// session's, whose `function_call`s carry theirs the same way.
 fn openai(graph: &model::Graph) -> bool {
-    graph.ready && graph.schema.is_some_and(|schema| schema.starts_with("openai-"))
+    graph.ready && graph.schema.is_some_and(json_arguments)
+}
+/// A schema whose calls' `arguments` are a JSON string of JSON.
+fn json_arguments(schema: &str) -> bool {
+    schema.starts_with("openai-") || schema == "codex-v1"
 }
 /// A page of a parsed `arguments` value's children, bounded as `Children` bounds a page.
 pub(super) fn argument_children(
@@ -182,8 +190,9 @@ pub(super) fn argument_children(
     start: u64,
     count: usize,
 ) -> std::result::Result<StructuredChildren, DocError> {
-    // Any string that holds JSON inside the named record of a ready OpenAI graph: a call's `arguments`, which the Tools
-    // query offers, or any other string there (a key, a tool result, another schema's line). Nothing outside it.
+    // Any string that holds JSON inside the named record of a ready OpenAI or Codex graph: a call's `arguments`, which
+    // the Tools query offers, or any other string there (a key, a tool result, another schema's line). Nothing outside
+    // it.
     let openai = entry.jsonl.as_ref().is_some_and(|index| openai(&index.transcript.lock().unwrap()));
     // The graph first: any other document is refused here, before its record's line is looked up.
     let range = match record {
@@ -191,7 +200,9 @@ pub(super) fn argument_children(
         _ => None,
     };
     if !range.is_some_and(|range| range.start <= scope.start && scope.end <= range.end) {
-        return Err(DocError::Invalid("A scope must be a string in the named record of an OpenAI transcript".into()));
+        return Err(DocError::Invalid(
+            "A scope must be a string in the named record of an OpenAI transcript or a Codex session".into(),
+        ));
     }
     let arguments = model::Arguments::read(raw.document(), entry.generation, scope, raw.source_encoding())?
         .ok_or_else(|| DocError::Invalid("The scope is not a JSON string that holds JSON".into()))?;
@@ -376,11 +387,12 @@ impl Query for Tools {
             }
         } else {
             total = turn.calls.len();
-            let openai = openai(&graph) && graph.entries[item.entry].schema.starts_with("openai-");
+            let openai = openai(&graph) && json_arguments(graph.entries[item.entry].schema);
             for (ordinal, call) in turn.calls.iter().enumerate().skip(self.start).take(self.count) {
                 let block = value(&c.raw, c.entry.generation, &call.block)?;
                 let input = match &call.input {
-                    // An OpenAI call's `arguments`, a JSON string of JSON (brief §5.4): parsed, or the string it is.
+                    // An OpenAI or Codex call's `arguments`, a JSON string of JSON (brief §5.4): parsed, or the string
+                    // it is.
                     Some(node) if openai && node.kind == json::Kind::String => {
                         let encoding = c.raw.source_encoding();
                         match model::Arguments::read(c.raw.document(), c.entry.generation, node.span, encoding) {
