@@ -153,10 +153,11 @@ export class TranscriptView {
   /** Z95: the source's info changed. A new order, once ready, or a new count of failed lines, draws the page again
    *  where the reader was (`place`); anything else leaves the page as it is, its open details and its scroll. */
   async update(): Promise<void> {
-    const pane = this.shown ?? this.building,
-      revision = this.source.info.transcript?.revision
-    if (!pane || !this.source.info.transcript?.ready) return // a first page not yet asked asks under the new order
-    if (this.shown ? !redraws(this.drawn, this.source.info) : revision === pane.revision) return
+    const pane = this.building ?? this.shown,
+      transcript = this.source.info.transcript
+    if (!pane || !transcript?.ready) return // a first page not yet asked asks under the new order
+    // A page under way to this order is the one to show: drawing it again on every source update could never end.
+    if (pane === this.building ? transcript.revision === pane.revision : !redraws(this.drawn, this.source.info)) return
     await this.show(this.start, undefined, this.shown ? this.place() : undefined)
   }
   /** Z95: where the reader is on the shown page: at its end, if it's the last, or its first item on screen; with the
