@@ -945,6 +945,13 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
       const end = csvRequestNumber(p.end, 'end', start, doc.size)
       return read(req, lease.ref.doc, async (cancel) => {
         const result = await doc.sourceVerify(lease.ref.gen, start, end, cancel)
+        // A file rewritten longer counts as growth until the extend re-reads its old end, so the check above passes it.
+        // The extend runs first, and answers Frozen for a rewrite; an append extends and the old range stands.
+        if (doc.grown) {
+          const ext = extendAfter(lease.ref.doc, doc, lease.ref.gen)
+          ext.waiters++ // a freeze's cleanup is then this read's (`extend`)
+          try { await ext.settled } finally { ext.waiters-- }
+        }
         if (findLease(lease.ref) !== lease) throw new Refusal('Stale', 'the source view was replaced while verifying')
         if (result !== true) throw new Refusal('Internal', 'the core did not verify the source range')
         return true
