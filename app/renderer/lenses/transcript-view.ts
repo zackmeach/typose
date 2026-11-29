@@ -619,7 +619,7 @@ export class TranscriptView {
         extra.append(
           make(
             'summary',
-            type === 'thinking' ? 'Thinking' : type === 'tool_result' ? 'Tool result (unmatched)' : type || block.kind
+            type === 'thinking' || type === 'summary_text' ? 'Thinking' : type === 'tool_result' ? 'Tool result (unmatched)' : type || block.kind
           )
         )
         this.lazyTree(extra, block, record)

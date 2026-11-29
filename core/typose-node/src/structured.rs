@@ -271,6 +271,8 @@ fn describe(raw: &Raw, entry: &Entry) -> std::result::Result<StructuredInfo, Doc
                 "claude-code-v1"
             } else if progress.openai_messages + progress.openai_dataset >= 3 {
                 "openai-chat-v1"
+            } else if progress.codex >= 3 {
+                "codex-v1"
             } else {
                 "generic"
             }

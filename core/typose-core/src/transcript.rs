@@ -272,6 +272,7 @@ impl Graph {
                 "tool_call_id",
                 "function_call",
                 "name",
+                "payload",
             ],
         )?;
         let string = |name: &str| -> Result<Option<String>, StoreError> {
@@ -352,6 +353,18 @@ impl Graph {
             refused = turn(store, index, 0, false, &mut held)?
                 .and_then(|turn| push(&mut entry.turns, &mut held, 0, turn))
                 .err();
+        } else if event_type == "response_item"
+            && let Some(payload) = fields.get("payload").filter(|node| node.kind == Kind::Object)
+        {
+            // A Codex item that is no turn stays an event, as the other schemas' records outside a conversation do.
+            refused = match codex(store, index, payload, &mut held)? {
+                Ok(None) => None,
+                Ok(Some(turn)) => {
+                    entry.schema = "codex-v1";
+                    push(&mut entry.turns, &mut held, 0, turn).err()
+                }
+                Err(over) => Some(over),
+            };
         }
         if entry.turns.iter().any(|turn| turn.results.len() > MAX_RESULTS || turn.calls.len() > MAX_CALLS) {
             return Ok(Some(Observed::Off(
@@ -1191,6 +1204,73 @@ fn turn(
     let fitted = fits.and_then(|()| fit(&mut turn.calls, held)).and_then(|()| fit(&mut turn.results, held));
     Ok(fitted.map(|()| turn))
 }
+/// A Codex `response_item`'s turn, from its `payload`: a `message` as `turn` reads one; `reasoning` with a summary, an
+/// assistant turn of its `summary_text` blocks; a `function_call` or `custom_tool_call`, an assistant turn of that call;
+/// and a call's output, a turn of one result, linked by `call_id` as an OpenAI tool message is by `tool_call_id`.
+/// `None` for any other item, which stays an event. What it holds is reserved in `held` as `turn` reserves it.
+fn codex(
+    store: &ByteStore,
+    index: &JsonIndex,
+    payload: &Child,
+    held: &mut Reservation,
+) -> Result<Result<Option<Turn>, OverBudget>, StoreError> {
+    let Some(container) = payload.container else { return Ok(Ok(None)) };
+    let fields =
+        named_fields(store, index, container, &["type", "summary", "call_id", "name", "arguments", "input", "output"])?;
+    let string = |name: &str| {
+        fields.get(name).filter(|node| node.kind == Kind::String).map(|node| read_string(store, node.value)).transpose()
+    };
+    let kind = string("type")?.unwrap_or_default();
+    let summary = fields
+        .get("summary")
+        .filter(|node| node.kind == Kind::Array)
+        .map(|node| reference(index, node))
+        .filter(|summary| summary.children > 0);
+    let role = match kind.as_str() {
+        "message" => return Ok(turn(store, index, container, false, held)?.map(Some)),
+        "reasoning" if summary.is_some() => "assistant",
+        "function_call" | "custom_tool_call" => "assistant",
+        "function_call_output" | "custom_tool_call_output" => "tool",
+        _ => return Ok(Ok(None)),
+    };
+    let role = String::from(role);
+    if let Err(over) = held.grow(role.capacity() as u64) {
+        return Ok(Err(over));
+    }
+    let mut turn = Turn { role, content: None, container, calls: Vec::new(), results: Vec::new(), only_results: false };
+    let id = string("call_id")?.unwrap_or_default();
+    let fits = match kind.as_str() {
+        "reasoning" => {
+            turn.content = summary;
+            Ok(())
+        }
+        "function_call" | "custom_tool_call" => {
+            let input = fields.get(if kind == "function_call" { "arguments" } else { "input" });
+            let call = ToolCall {
+                id,
+                name: string("name")?.unwrap_or_else(|| "Tool".into()),
+                block: reference(index, payload),
+                input: input.map(|node| reference(index, node)),
+                results: Vec::new(),
+            };
+            push(&mut turn.calls, held, call.id.capacity() + call.name.capacity(), call)
+        }
+        _ => {
+            // Its output is the turn's content and the result's, as an OpenAI tool message's content is.
+            turn.content = fields.get("output").map(|node| reference(index, node));
+            turn.only_results = turn.content.is_some();
+            match &turn.content {
+                Some(output) => {
+                    let result = ToolResult { id, block: output.clone(), content: Some(output.clone()), linked: false };
+                    push(&mut turn.results, held, result.id.capacity(), result)
+                }
+                None => Ok(()),
+            }
+        }
+    };
+    let fitted = fits.and_then(|()| fit(&mut turn.calls, held)).and_then(|()| fit(&mut turn.results, held));
+    Ok(fitted.map(|()| Some(turn)))
+}
 /// A legacy `function_call`'s id, which its result shares: `function:` and its function's name, cut to the core host's
 /// bound on a tool id, 4,096 UTF-16 units (structured-validation.ts).
 fn legacy_id(name: &str) -> String {
@@ -1381,6 +1461,141 @@ mod tests {
         assert_eq!(graph.census.matched_results, 3);
         for entry in &graph.entries {
             assert_eq!(entry.turns[0].calls[0].results.len(), 1);
+        }
+    }
+    /// A Codex session, synthetic, in the Codex CLI's `{timestamp, ordinal, type, payload}` records: its metadata, a
+    /// developer and a user message, reasoning with a summary and reasoning without, a call answered after an event, a
+    /// call never answered, a reply, and a compaction.
+    fn codex_session() -> Vec<String> {
+        let record = |n: usize, kind: &str, payload: &str| {
+            format!(
+                r#"{{"timestamp":"2026-11-29T10:00:{n:02}.000Z","ordinal":{n},"type":"{kind}","payload":{payload}}}"#
+            )
+        };
+        let item = |n: usize, payload: &str| record(n, "response_item", payload);
+        vec![
+            record(0, "session_meta", r#"{"id":"s1","cwd":"/work","cli_version":"0.0.0","originator":"fixture"}"#),
+            record(1, "turn_context", r#"{"cwd":"/work","model":"fixture-model"}"#),
+            record(2, "event_msg", r#"{"type":"task_started","turn_id":"t1"}"#),
+            item(3, r#"{"type":"message","role":"developer","content":[{"type":"input_text","text":"Be brief."}]}"#),
+            item(4, r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"List the files"}]}"#),
+            item(
+                5,
+                r#"{"type":"reasoning","summary":[{"type":"summary_text","text":"Listing."}],"encrypted_content":"x"}"#,
+            ),
+            item(6, r#"{"type":"reasoning","summary":[],"content":null,"encrypted_content":"x"}"#),
+            item(
+                7,
+                r#"{"type":"function_call","name":"list_files","arguments":"{\"path\":\".\"}","call_id":"call_1"}"#,
+            ),
+            record(8, "event_msg", r#"{"type":"token_count","info":null}"#),
+            item(9, r#"{"type":"function_call_output","call_id":"call_1","output":"a.txt\nb.txt"}"#),
+            item(
+                10,
+                r#"{"type":"custom_tool_call","status":"completed","name":"run_snippet","input":"echo hi","call_id":"call_2"}"#,
+            ),
+            item(11, r#"{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Two files."}]}"#),
+            item(12, r#"{"type":"compaction","encrypted_content":"x"}"#),
+        ]
+    }
+    /// A Codex session reads in file order: each message, reasoning with a summary and call is a turn, and each output
+    /// nests under its call by `call_id`, one call left unanswered. The records outside the conversation are events, and
+    /// a last record cut off mid-line is a failed line, which Rows shows.
+    #[test]
+    fn a_codex_session_reads_in_file_order_with_reasoning_and_its_calls_linked() {
+        let mut lines = codex_session();
+        lines.push(r#"{"timestamp":"2026-11-29T10:00:13.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_te"#.into());
+        let index = fixture("transcript-codex", &lines.iter().map(String::as_str).collect::<Vec<_>>());
+        let p = index.progress.read().unwrap();
+        assert_eq!((p.parsed, p.failed, p.codex), (13, 1, 9));
+        drop(p);
+        let graph = index.transcript.lock().unwrap();
+        assert!(graph.ready, "{:?}", graph.reason);
+        assert_eq!(graph.schema, Some("codex-v1"));
+        let c = &graph.census;
+        assert_eq!((c.messages, c.events, c.calls, c.matched_results, c.unmatched_results), (7, 6, 2, 1, 0));
+        let shown: Vec<_> = graph
+            .main
+            .iter()
+            .map(|&id| {
+                let item = &graph.items[id];
+                let role = item.turn.map(|turn| graph.entries[item.entry].turns[turn].role.as_str());
+                (item.kind, graph.entries[item.entry].line, role)
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("event", 0, None),
+                ("event", 1, None),
+                ("event", 2, None),
+                ("turn", 3, Some("developer")),
+                ("turn", 4, Some("user")),
+                ("turn", 5, Some("assistant")),
+                ("event", 6, None),
+                ("turn", 7, Some("assistant")),
+                ("event", 8, None),
+                ("turn", 10, Some("assistant")),
+                ("turn", 11, Some("assistant")),
+                ("event", 12, None),
+            ]
+        );
+        let thinking = &graph.entries[5].turns[0];
+        assert_eq!(
+            thinking.content.as_ref().map(|summary| (summary.kind, summary.children)),
+            Some((json::Kind::Array, 1))
+        );
+        let (call, output) = (&graph.entries[7].turns[0].calls[0], &graph.entries[9].turns[0]);
+        assert_eq!((call.id.as_str(), call.name.as_str()), ("call_1", "list_files"));
+        assert_eq!(call.input.as_ref().map(|input| input.kind), Some(json::Kind::String));
+        assert_eq!(call.results.iter().map(|link| link.entry).collect::<Vec<_>>(), [9]);
+        assert!(output.only_results && output.results[0].linked);
+        let unanswered = &graph.entries[10].turns[0].calls[0];
+        assert_eq!((unanswered.name.as_str(), unanswered.results.len()), ("run_snippet", 0));
+    }
+    /// Detection: Codex counts only a `response_item` with a `timestamp` and a `payload` with a `type`. No other
+    /// schema's record counts as one, no Codex record counts toward another schema, and a file with both is the other
+    /// schema's, as it would be without the Codex records.
+    #[test]
+    fn codex_detection_claims_no_other_schemas_file_and_theirs_claim_no_codex_file() {
+        use crate::jsonl::detected_schema;
+        let codex = codex_session();
+        let codex: Vec<_> = codex.iter().map(String::as_str).collect();
+        let index = fixture("transcript-codex-detect", &codex);
+        let p = index.progress.read().unwrap();
+        assert_eq!((p.claude, p.openai_messages, p.openai_dataset, p.codex), (0, 0, 0, 9));
+        assert_eq!(detected_schema(&p), Some("codex-v1"));
+        drop(p);
+        let claude = [START.to_string(), call("a", "u0", "t1", "M"), result("r", "a", "t1"), reply("r")];
+        let claude: Vec<_> = claude.iter().map(String::as_str).collect();
+        let chat = [
+            r#"{"role":"user","content":"q"}"#,
+            r#"{"role":"assistant","content":"a"}"#,
+            r#"{"role":"user","content":"q"}"#,
+        ];
+        let dataset = [r#"{"messages":[{"role":"user","content":"q"}]}"#; 3];
+        let near = [
+            r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[]}}"#,
+            r#"{"timestamp":"t","type":"response_item","payload":[{"type":"message"}]}"#,
+            r#"{"timestamp":"t","type":"response_item","payload":{"type":7,"role":"user","content":[]}}"#,
+            r#"{"timestamp":"t","type":"response_items","payload":{"type":"message","role":"user","content":[]}}"#,
+        ];
+        for (name, lines, schema) in [
+            ("transcript-codex-claude", claude.clone(), Some("claude-code-v1")),
+            ("transcript-codex-chat", chat.to_vec(), Some("openai-chat-v1")),
+            ("transcript-codex-dataset", dataset.to_vec(), Some("openai-dataset-v1")),
+            ("transcript-codex-near", near.to_vec(), None),
+            ("transcript-codex-and-claude", [&codex[3..6], &claude[..]].concat(), Some("claude-code-v1")),
+            ("transcript-codex-and-chat", [&codex[3..6], &chat[..]].concat(), Some("openai-chat-v1")),
+        ] {
+            let index = fixture(name, &lines);
+            let mixed = u64::from(name.starts_with("transcript-codex-and")) * 3;
+            let p = index.progress.read().unwrap();
+            assert_eq!((detected_schema(&p), p.codex), (schema, mixed), "{name}");
+            drop(p);
+            let graph = index.transcript.lock().unwrap();
+            // The Codex records in another schema's file are its events.
+            assert_eq!((graph.schema, graph.census.events), (schema, mixed), "{name}");
         }
     }
     /// Live tail (Z95): a file with no schema yet keeps its records, for a finish once it has one; past 200 records with
@@ -1950,7 +2165,9 @@ mod tests {
             [40, 24, 152, 112, 120, 200, 64, 24]
         );
         let line = r#"{"messages":[{"role":"system","content":"s"},{"role":"assistant","content":null,"tool_calls":[{"id":"t","function":{"name":"lookup","arguments":"{}"}},{"id":"u","function":{"name":"find","arguments":"{}"}}]},{"role":"tool","tool_call_id":"t","content":"one"},{"role":"tool","tool_call_id":"u","content":"two"}]}"#;
+        let codex = codex_session();
         for (name, lines) in [
+            ("transcript-charge-codex", codex.iter().map(String::as_str).collect()),
             ("transcript-charge-dataset", vec![line; 3]),
             (
                 "transcript-charge-claude",

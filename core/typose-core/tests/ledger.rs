@@ -475,6 +475,45 @@ fn lanes_session() -> String {
     lines.join("\n") + "\n"
 }
 
+/// A Codex session (`{timestamp, ordinal, type, payload}` records): 4,000 rounds of session events, a question,
+/// reasoning, a function call and a custom tool call each with its output, and a reply. Every 100th function call's
+/// `call_id` and `name` are 4,096 invalid bytes each, which lossy decoding makes 12 KiB strings.
+fn codex_session() -> Vec<u8> {
+    let bad = [0xFF; 4096];
+    let mut out = Vec::new();
+    let mut n = 0;
+    let mut record = |kind: &str, payload: &[&[u8]]| {
+        let head = format!(r#"{{"timestamp":"2026-11-29T10:00:00.000Z","ordinal":{n},"type":"{kind}","payload":"#);
+        out.extend([head.as_bytes(), &payload.concat(), b"}\n"].concat());
+        n += 1;
+    };
+    for i in 0..4000 {
+        let id = format!("f{i}");
+        let (id, name): (&[u8], &[u8]) = if i % 100 == 0 { (&bad, &bad) } else { (id.as_bytes(), b"read") };
+        let custom = format!(r#""c{i}""#);
+        record("event_msg", &[br#"{"type":"task_started","turn_id":"t"}"#]);
+        record("response_item", &[br#"{"type":"message","role":"user","content":[{"type":"input_text","text":"q"}]}"#]);
+        record("response_item", &[br#"{"type":"reasoning","summary":[{"type":"summary_text","text":"t"}]}"#]);
+        let call: [&[u8]; 5] =
+            [br#"{"type":"function_call","name":""#, name, br#"","arguments":"{}","call_id":""#, id, b"\"}"];
+        record("response_item", &call);
+        record("event_msg", &[br#"{"type":"token_count","info":null}"#]);
+        record("response_item", &[br#"{"type":"function_call_output","call_id":""#, id, br#"","output":"r"}"#]);
+        let custom_call =
+            format!(r#"{{"type":"custom_tool_call","name":"run_snippet","input":"echo hi","call_id":{custom}}}"#);
+        record("response_item", &[custom_call.as_bytes()]);
+        let output = format!(
+            r#"{{"type":"custom_tool_call_output","call_id":{custom},"output":[{{"type":"input_text","text":"r"}}]}}"#
+        );
+        record("response_item", &[output.as_bytes()]);
+        record(
+            "response_item",
+            &[br#"{"type":"message","role":"assistant","content":[{"type":"output_text","text":"a"}]}"#],
+        );
+    }
+    out
+}
+
 /// Indexes `path` as JSONL, with its transcript graph, checked throughout; holds it, then drops it and the document:
 /// the ledger is back to its baseline.
 fn transcript_shape(step: usize, name: &str, path: &Path) {
@@ -1495,12 +1534,14 @@ fn main() {
         ("lossy tool calls", at("lossy.jsonl")),
         ("lossy dataset calls", at("lossy-dataset.jsonl")),
         ("interleaved lanes", at("lanes.jsonl")),
+        ("Codex session", at("codex.jsonl")),
     ];
     fs::write(&transcripts[0].1, claude_session()).unwrap();
     fs::write(&transcripts[1].1, openai_dataset()).unwrap();
     fs::write(&transcripts[2].1, lossy_session()).unwrap();
     fs::write(&transcripts[3].1, lossy_dataset()).unwrap();
     fs::write(&transcripts[4].1, lanes_session()).unwrap();
+    fs::write(&transcripts[5].1, codex_session()).unwrap();
 
     budget::set_limit(8 << 30).unwrap();
     // A first build makes the statics a build uses once for the process (ammonia's builder, html5ever's atoms).

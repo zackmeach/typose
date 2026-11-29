@@ -27,6 +27,7 @@ pub struct Progress {
     pub claude: u64,
     pub openai_messages: u64,
     pub openai_dataset: u64,
+    pub codex: u64,
     pub error: Option<String>,
     pub table_off: Option<String>,
 }
@@ -290,7 +291,7 @@ impl Index {
                 store,
                 index,
                 0,
-                &["type", "message", "uuid", "parentUuid", "messages", "role", "content"],
+                &["type", "message", "uuid", "parentUuid", "messages", "role", "content", "timestamp", "payload"],
             )?;
             let value = |name: &str| {
                 fields.get(name).filter(|c| c.kind == Kind::String).map(|c| read_string(store, c.value)).transpose()
@@ -329,12 +330,23 @@ impl Index {
                 })?;
                 dataset = count > 0 && valid;
             }
+            // A Codex session's item: `{timestamp, type: "response_item", payload: {type, …}}`.
+            let mut codex = false;
+            if value("type")?.as_deref() == Some("response_item")
+                && fields.contains_key("timestamp")
+                && let Some(container) =
+                    fields.get("payload").filter(|c| c.kind == Kind::Object).and_then(|c| c.container)
+            {
+                let payload = named_fields(store, index, container, &["type"])?;
+                codex = payload.get("type").is_some_and(|c| c.kind == Kind::String);
+            }
             let mut progress = self.progress.write().unwrap();
             progress.sample_parsed += 1;
             progress.claude += u64::from(claude);
             // A dataset line with a role and content of its own is a dataset line, once.
             progress.openai_messages += u64::from(openai_message && !dataset);
             progress.openai_dataset += u64::from(dataset);
+            progress.codex += u64::from(codex);
         }
         let progress = self.progress.read().unwrap();
         let undetected = progress.sample_parsed >= 200 && detected_schema(&progress).is_none();
@@ -350,12 +362,14 @@ impl Index {
 }
 
 /// Brief §5.4's detection: 3 of the first 200 parsed records match a schema. Dataset lines and message lines are both
-/// OpenAI chat; the more numerous names the mode.
+/// OpenAI chat; the more numerous names the mode. Codex comes last, so it never takes a file the other two would.
 pub fn detected_schema(progress: &Progress) -> Option<&'static str> {
     if progress.claude >= 3 {
         Some("claude-code-v1")
     } else if progress.openai_dataset + progress.openai_messages >= 3 {
         Some(if progress.openai_dataset >= progress.openai_messages { "openai-dataset-v1" } else { "openai-chat-v1" })
+    } else if progress.codex >= 3 {
+        Some("codex-v1")
     } else {
         None
     }
@@ -646,6 +660,31 @@ mod tests {
         ]
         .concat()
     }
+    /// A Codex session: its metadata, a question, reasoning, a call whose output comes after an event, and a reply.
+    fn codex() -> String {
+        let record = |n: usize, kind: &str, payload: &str| {
+            format!(r#"{{"timestamp":"2026-11-29T10:00:0{n}.000Z","ordinal":{n},"type":"{kind}","payload":{payload}}}"#)
+                + "\n"
+        };
+        [
+            record(0, "session_meta", r#"{"id":"s1","cwd":"/work"}"#),
+            record(
+                1,
+                "response_item",
+                r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"q"}]}"#,
+            ),
+            record(2, "response_item", r#"{"type":"reasoning","summary":[{"type":"summary_text","text":"t"}]}"#),
+            record(3, "response_item", r#"{"type":"function_call","name":"f","arguments":"{}","call_id":"c1"}"#),
+            record(4, "event_msg", r#"{"type":"token_count","info":null}"#),
+            record(5, "response_item", r#"{"type":"function_call_output","call_id":"c1","output":"r"}"#),
+            record(
+                6,
+                "response_item",
+                r#"{"type":"message","role":"assistant","content":[{"type":"output_text","text":"a"}]}"#,
+            ),
+        ]
+        .concat()
+    }
     /// Live tail (Z95): a session cut anywhere (at a record boundary, inside a record, before the third record that
     /// matches its schema, between a tool call and its result, inside a sidechain), built to the cut, gone on with and
     /// finished again, leaves the graph a build of the whole file leaves: its entries with their links, items, order,
@@ -653,7 +692,7 @@ mod tests {
     /// time or only at the end. Its last record still without its newline is one the graph takes back.
     #[test]
     fn a_transcript_followed_after_any_cut_is_the_whole_files_build() {
-        for (name, body) in [("claude", session()), ("chat", chat())] {
+        for (name, body) in [("claude", session()), ("chat", chat()), ("codex", codex())] {
             let files = [body.clone(), body.trim_end().to_string()];
             for (k, bytes) in files.iter().map(|file| file.as_bytes()).enumerate() {
                 let whole = graph(&grown(&format!("jsonl-graph-{name}-{k}"), bytes, &[bytes.len()]));
