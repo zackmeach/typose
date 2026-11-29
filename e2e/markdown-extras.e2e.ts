@@ -171,6 +171,38 @@ test('every hostile Mermaid diagram type and hostile TeX settle in script-less f
   expect(assertNetLog(netlog)).toContain('PASS: no Chromium network-stack activity')
 })
 
+test('diagrams with a group that contains itself keep their source and say why, and the diagrams after them render', async () => {
+  const pair = (head: string) => [head, '  subgraph A', '    B', '  end', '  subgraph B', '    A', '  end', '  C --> T', '  A --> T']
+  const source = ['# Nested groups', '', ...[
+    pair('flowchart TD'),
+    pair('flowchart-elk TD'),
+    ['flowchart LR', '  subgraph A', '    B', '  end', '  subgraph B', '    C', '  end', '  subgraph C', '    A', '  end', '  X --> T', '  A --> T'],
+    ['erDiagram', '  subgraph A', '    B', '  end', '  subgraph B', '    A', '  end', '  C ||--o{ T : x', '  A ||--o{ T : y'],
+    ['stateDiagram-v2', '  state A {', '    B', '  }', '  state B {', '    A', '  }', '  C --> T', '  A --> T'],
+    ['stateDiagram-v2', '  state A {', '    state B {', '      state A {', '        x', '      }', '    }', '  }', '  C --> x', '  A --> x'],
+    ['%%{init: {"class": {"hierarchicalNamespaces": false}}}%%', 'classDiagram', '  class Q'],
+    ['classDiagram', '  namespace A {', '    namespace B {', '      class A', '    }', '  }', '  class C', '  class T', '  C --> T', '  A --> T'],
+    ['%%{init: {"class": {"hierarchicalNamespaces": false}}}%%', 'classDiagram', '  namespace A.B {', '    class A', '  }', '  class C', '  class T', '  C --> T', '  A --> T'],
+    ['stateDiagram-v2', '  state A {', '    state B {', '      x --> y', '    }', '  }', '  [*] --> A', '  A --> z'],
+    ['flowchart TD', '  subgraph A', '    subgraph B', '      x', '    end', '  end', '  y --> x', '  B --> x']
+  ].flatMap(lines => ['```mermaid', ...lines, '```', ''])].join('\n')
+  const live = await launch({ file: fixture('markdown-extras-groups.md', source), hooks: true })
+  await expect(live.win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 60_000 })
+  // The lens runs two workers, but renderDiagram runs one diagram at a time, in order, so the last two diagrams' frames
+  // mean every diagram before them has settled.
+  await expect(live.win.locator('.md-diagram iframe')).toHaveCount(4, { timeout: 60_000 })
+  const diagrams = live.win.locator('.md-diagram')
+  await expect(diagrams).toHaveCount(11)
+  for (const i of [6, 8, 9, 10]) await expect(diagrams.nth(i).locator('iframe')).toHaveAttribute('sandbox', '')
+  for (const i of [0, 1, 2, 3, 4, 5, 7]) {
+    await expect(diagrams.nth(i).locator('.problem')).toHaveAttribute('title', 'Diagram source kept · a group in it contains itself')
+    await expect(diagrams.nth(i).locator('pre.diagram-source')).toContainText(i < 4 ? 'subgraph A' : i === 7 ? 'namespace A {' : 'state A {')
+  }
+  expect(await live.win.evaluate(() => document.querySelectorAll('iframe').length)).toBe(4)
+  expect(live.pageErrors).toEqual([])
+  await finish(live)
+})
+
 test('math bombs, oversized formulas and hostile sanitizer input stay bounded and keep the reader responsive', async () => {
   const cell = (i: number) => String.raw`\frac{a_${i}}{b_${i}}`
   const matrix = (n: number) => String.raw`\begin{pmatrix}` + Array.from({ length: n }, () => Array.from({ length: n }, (_, i) => cell(i)).join(' & ')).join(String.raw`\\`) + String.raw`\end{pmatrix}`

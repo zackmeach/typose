@@ -3,6 +3,7 @@
 type Mermaid = (typeof import('mermaid'))['default']
 let loading: Promise<Mermaid> | undefined
 let nextId = 0
+let turn: Promise<unknown> = Promise.resolve()
 
 function showSource(el: HTMLElement, source: string, problem?: string): void {
   const pre = document.createElement('pre')
@@ -16,6 +17,40 @@ function showSource(el: HTMLElement, source: string, problem?: string): void {
   el.replaceChildren(marker, pre)
 }
 
+/**
+ * Whether a group contains itself, directly or through others (A in B in … in A), given each node and the group it sits
+ * in. An id listed twice is one node, as in the layout, so it sits in both groups. Iterative, with a visited set, so a
+ * long or looping list can neither loop the check nor overflow the stack.
+ */
+export function groupContainsItself(nodes: readonly { id: string; parentId?: string }[]): boolean {
+  const parents = new Map<string, string[]>()
+  for (const { id, parentId } of nodes) {
+    const list = parents.get(id) ?? []
+    if (parentId !== undefined) list.push(parentId)
+    parents.set(id, list)
+  }
+  const done = new Set<string>()
+  for (const root of parents.keys()) {
+    if (done.has(root)) continue
+    const path = new Set([root])
+    const stack: [string, number][] = [[root, 0]]
+    while (stack.length) {
+      const top = stack[stack.length - 1]
+      const parent = parents.get(top[0])![top[1]++]
+      if (parent === undefined) {
+        path.delete(top[0])
+        done.add(top[0])
+        stack.pop()
+      } else if (path.has(parent)) return true
+      else if (parents.has(parent) && !done.has(parent)) {
+        path.add(parent)
+        stack.push([parent, 0])
+      }
+    }
+  }
+  return false
+}
+
 /** The source shows until the diagram is ready; a render error shows the source plus a problem marker. */
 export async function renderDiagram(el: HTMLElement, source: string): Promise<void> {
   showSource(el, source)
@@ -27,7 +62,22 @@ export async function renderDiagram(el: HTMLElement, source: string): Promise<vo
     return mermaid
   })
   try {
-    const { svg } = await (await loading).render(`mermaid-${nextId++}`, source)
+    const mermaid = await loading
+    // Mermaid cannot lay out a group that contains itself, so its own parse is asked first, for the nodes its layout will
+    // place and the group each sits in; a parse error throws here. The first parse is Mermaid's public one, which resets the
+    // configuration and applies this source's own directives and front matter, as a render does, so the check reads the
+    // diagram under the configuration it will be drawn under. Parse and render share one turn, as in Mermaid's own queue:
+    // a parse resets state a render in flight may read.
+    const drawn = turn.then(async () => {
+      await mermaid.parse(source)
+      const { db } = await mermaid.mermaidAPI.getDiagramFromText(source)
+      const layout = db as { getData?: () => { nodes?: { id: string; parentId?: string }[] } }
+      const nodes = typeof layout.getData === 'function' ? (await layout.getData())?.nodes ?? [] : []
+      if (groupContainsItself(nodes)) throw new Error('Diagram source kept · a group in it contains itself')
+      return mermaid.render(`mermaid-${nextId++}`, source)
+    })
+    turn = drawn.catch(() => {})
+    const { svg } = await drawn
     // Sandbox mode returns one <iframe sandbox src="data:text/html;base64,…"> with the SVG encoded inside.
     // Parse it inert and insert nothing else, so a Mermaid change can't put markup into the app's DOM.
     const t = document.createElement('template')
