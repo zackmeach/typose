@@ -157,7 +157,8 @@ Then, for each component, with `Q` the path so far:
 
 1. **Table test.** If `Q/name` is a mount point in the table, of any type, the walk refuses it here. Nothing has touched it.
 2. **Each inner component** opens for search only, so a directory the user may traverse but not read still works. W13 likewise asks for traverse access, not list access (`local.rs:496-497`).
-   - Linux: `openat2(parent, name, O_PATH | O_DIRECTORY | O_CLOEXEC)` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV | RESOLVE_NO_MAGICLINKS`. `O_RDONLY` fails with `EACCES` on an execute-only directory, while `O_PATH` passes it and the next `openat` through it reads the file [run L32] [doc D1].
+   - Linux: `openat2(parent, name, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV | RESOLVE_NO_MAGICLINKS`. `O_NOFOLLOW` changes nothing under `openat2`. It matters on the `openat` fallback, where nothing else stops a symlinked directory: without it the fallback follows the link out of the root, and with it the open fails with `ENOTDIR` [run L34].
+   - Why `O_PATH` on Linux: `O_RDONLY` fails with `EACCES` on an execute-only directory, while `O_PATH` passes it and the next `openat` through it reads the file [run L32] [doc D1].
    - macOS: `openat(parent, name, O_SEARCH | O_NOFOLLOW | O_NOFOLLOW_ANY | O_CLOEXEC)`. `O_SEARCH` includes `O_DIRECTORY` [doc D5]. Whether a search-only fd works as a `dirfd` on a directory without read permission is [not confirmed: run on a Mac].
    - Then `fstat`: it must be a directory. The mount backstop follows below.
 3. **The leaf, first.** The table test, then `fstatat(parent, name, AT_SYMLINK_NOFOLLOW)` must say `S_ISREG`.
@@ -190,7 +191,7 @@ Then, for each component, with `Q` the path so far:
 
 **Decision.** The table-tested, per-name walk is the rule on both systems.
 
-- **Linux.** At core start, one `openat2` call decides for the whole run. If it fails, every step uses `openat`, and the backstop becomes `statx`, or `st_dev` before Linux 5.8 [doc D4]. Whether a seccomp filter answers `openat2` with `ENOSYS` or `EPERM` is [not confirmed: run under the Flatpak and Snap sandboxes]; either answer to the start-up probe selects the fallback. A later `EPERM` is a refusal, never a switch. The fallback's limit (a mount made after the table read is crossed before the backstop refuses it) is stated once in the UI, as AGENTS.md rule 4 asks. Where it appears is the POSIX implementation's choice.
+- **Linux.** At core start, one `openat2` call decides for the whole run. If it fails, every step uses `openat` with every open flag it had, `O_NOFOLLOW` included, and drops only the `RESOLVE_*` set [run L34]. The backstop becomes `statx`, or `st_dev` before Linux 5.8 [doc D4]. Whether a seccomp filter answers `openat2` with `ENOSYS` or `EPERM` is [not confirmed: run under the Flatpak and Snap sandboxes]; either answer to the start-up probe selects the fallback. A later `EPERM` is a refusal, never a switch. The fallback's limit (a mount made after the table read is crossed before the backstop refuses it) is stated once in the UI, as AGENTS.md rule 4 asks. Where it appears is the POSIX implementation's choice.
 - **macOS.** Each step adds `O_NOFOLLOW_ANY`, which costs nothing and survives a later change to multi-name opens. `O_RESOLVE_BENEATH` is not used.
 
 **What the user sees.** "Not opened: symbolic links and mount points are not followed". This is new wording, replacing Windows' "reparse and cloud-backed paths are not supported" (`local.rs:565`). Escape keeps "local path escapes the selected folder" (`local.rs:207`).
@@ -241,7 +242,8 @@ The fallback applies only below a root. Root membership (§3.9) compares bytes e
 
 **POSIX rule.** Pending OP1, the proposal is option (d): the source's mount, but never above the user's home folder when the source is under it.
 
-- **The capability root.** It is the root of the mount that holds the source: the deepest mount point the mount table lists on the source's path (§3.5). On Linux 5.8+, `STATX_ATTR_MOUNT_ROOT` cross-checks it. `st_dev` changes are not used, because a btrfs subvolume changes `st_dev` without being a mount [doc D22]. Under (d), when the source lies under the home folder from `getpwuid_r(getuid())`, the root is the deeper of that mount root and the home folder.
+- **The capability root.** It is the root of the mount that holds the source: the deepest mount point the mount table lists on the source's path (§3.5). On Linux 5.8+, `STATX_ATTR_MOUNT_ROOT` cross-checks it. `st_dev` changes are not used, because a btrfs subvolume changes `st_dev` without being a mount [doc D22]. Under (d), when the source lies under the home folder, the root is the deeper of that mount root and the home folder.
+- **"Under the home folder"** is decided by handle paths, not by the home string. The home folder from `getpwuid_r(getuid())` is opened through the capture walk below, and its handle's own path is read as the source's is. The source is under it if the source handle's path lies below that handle path. Where `/home` is a symlink (Fedora Silverblue's `/home → /var/home`, for example [doc D29]), the source's handle path never lies below the string `/home/…`, so a string test would silently turn (d) into (a).
 - **Relative links.** They may climb with `..` up to the root, never past it.
 - **Absolute paths.** They follow §3.9, not this capability.
 
@@ -250,7 +252,7 @@ The fallback applies only below a root. Root membership (§3.9) compares bytes e
 1. **Table test.** If `Q/name` is a mount point, its type must be on the local allowlist (§3.5); otherwise capture is refused before the name is touched.
 2. `fstatat(parent, name, AT_SYMLINK_NOFOLLOW)`. That stat runs only after the table test, so it lands on a local file system.
 3. If it is a symlink, OP3 decides. Under (a), `readlinkat(parent, name)` and splice the target in, at most 32 links, as `store.rs:202` allows. The spliced path continues from `/` for an absolute target, or from `Q` for a relative one.
-4. Otherwise open the directory as §3.1's inner step, but without `RESOLVE_NO_XDEV`, since capture may cross into a listed mount. Check its `fstatfs` type against the allowlist as a backstop.
+4. Otherwise open the directory as §3.1's inner step, with all its open flags, `O_NOFOLLOW` included, so a symlink swapped in after the `fstatat` is refused, not followed [run L34]. Drop only `RESOLVE_NO_XDEV`, since capture may cross into a listed mount. Check its `fstatfs` type against the allowlist as a backstop.
 
 No by-path open is made, so nothing can be re-pointed between a network test and an open.
 
@@ -271,7 +273,7 @@ On macOS, `F_GETPATH` may return a firmlinked path such as `/Users/…`, and `F_
 - whether `O_NOFOLLOW` walks through a firmlink;
 - which form `getfsstat` uses for a mount under a firmlinked folder.
 
-Until that run, macOS table lookups test both forms of a path.
+Until that run, macOS table lookups test both forms of a path. The second form comes from `fcntl(fd, F_GETPATH_NOFIRMLINK)` on the same fd [doc D5].
 
 **What the user sees.** A failed capture keeps today's behaviour: the document opens, and its links say "local files are unavailable for this source; select it manually again" (`doc.rs:471-473`).
 
@@ -333,13 +335,19 @@ There are two jobs. Capture must never give a capability on a network or FUSE fi
 - **Linux:** `/proc/self/mountinfo`. Field 5 is the mount point, relative to the process's root, and field 9, after the `-` separator, is the type [doc D21]. Names carry octal escapes such as `\040` for a space [run L28] [doc D21].
 - **macOS:** `getfsstat(…, MNT_NOWAIT)`. It lists all mounted file systems [doc D12] and returns what the kernel holds without asking any file system [doc D12]. Each entry gives `f_mntonname`, `f_fstypename` and `f_flags`.
 
-Whether reading `mountinfo` can block on a dead NFS server is [not confirmed: read it with a hard NFS mount whose server is down].
+Reading `mountinfo` asks no file system anything. The only file-system code `show_mountinfo` calls is each file system's `show_*` hooks (`fs/proc_namespace.c:135-195`). NFS's and CIFS's hooks format state held in memory and send nothing (`fs/nfs/super.c:550-639`, `fs/smb/client/cifsfs.c:518-720`) [doc D28: read, not run].
 
 **When it is read.** The table is read again at the start of every walk, every listing page, every capture, every restore step and every launch test. A walk keeps it for its own steps only.
 
-`/proc/self/mounts` is pollable, signalling a change with `POLLPRI` [doc D21], so an implementation may keep the table until that signal. Whether `mountinfo` signals the same way is [not confirmed: poll it across a mount].
+`/proc/self/mounts` is pollable, signalling a change with `POLLPRI` [doc D21], and `mountinfo` polls the same way: both files use `mounts_poll` (`fs/proc_namespace.c:330`, `:339`) [doc D28]. So an implementation may keep the table until that signal.
 
-**What a stale table costs.** A mount made between the read and a step is reached by that step's lookup once, on that file system's server. The backstops of §3.1 then refuse it. On Linux, an automount trigger fires during that lookup [doc D23]. Making a mount needs privilege, or a FUSE mount by a process running as the user.
+**What a stale table costs.** A mount made between the read and a step is reached by that step's lookup once, on that file system's server. The backstops of §3.1 then refuse it. On Linux, an automount trigger fires during that lookup [doc D23]. Such a mount does not need privilege:
+
+- FUSE, on both systems;
+- on macOS, a network share or a disk image mounted by the user on a folder they own;
+- on Linux, a desktop user's mount through udisks.
+
+The macOS and udisks cases are [not confirmed: mount each as an ordinary user]. The backstops refuse every one of them all the same.
 
 **Automount points.** An automount point is in the table: as an autofs mount at the trigger directory itself (for a direct map such as `x-systemd.automount`), or at the map's root (an indirect map such as macOS `/home` and `/Network/Servers` [doc D17]). The table test refuses it as a mount point, so no lookup below it runs. The macOS `/net -hosts` line, under which a lookup of a host name would mount that host, is commented out [doc D17]. On Linux the same map is a distribution choice.
 
@@ -353,7 +361,7 @@ The test runs at two points:
 The proposed lists are in OP9:
 
 - **Linux:** `f_type` values and mountinfo type names [doc D22] [doc D24].
-- **macOS:** `MNT_LOCAL` plus type names [not confirmed: the names, read with `mount` on a Mac].
+- **macOS:** both `MNT_LOCAL` and an allowlisted type name are required, and either alone fails. A type not on the list is refused even if it reports `MNT_LOCAL`. The names are [not confirmed: read them with `mount` on a Mac].
 
 The network types the statfs(2) man page lists fail the allowlist, and so do these, which it omits [doc D22]:
 
@@ -377,7 +385,17 @@ After capture, no walk can leave the root's mount (§3.1), so a root on a local 
 
 This follows links; Windows' `network()` does not (OP8). A network answer leaves the tab or root unopened at launch with W22's words, "Not opened at launch" and Retry, and the live-tail poll skips it.
 
-**(3) A manual document's later checks.** Today a POSIX manual document's identity check stats its path by name (`doc.rs:614`, `:68-73`); `route_refusal` does nothing on Unix (`store.rs:187-191`). The rule makes the check a table-tested walk from `/`, as at restore. That walk may reach only the mount the document was opened on (its mount point recorded at open), or a listed local one. A path that now leads into any other non-local mount freezes the document: "changed on disk: now on a network file system". A document the user opened on a network mount keeps working, as a Windows manual open of a share does, and the live-tail poll skips it (W22).
+**(3) A manual document's later checks.** Today a POSIX manual document's identity check stats its path by name (`doc.rs:614`, `:68-73`); `route_refusal` does nothing on Unix (`store.rs:187-191`). The rule makes the check a table-tested walk from `/`, as at restore.
+
+- **At open**, the core records, from the table, every mount point on the opened path, from `/` down to the file's own mount.
+- **A later check** may cross exactly those mounts, or listed local ones.
+- **Anything else** freezes the document: "changed on disk: now on a network file system".
+
+Recording one mount is not enough. A network home reached by an automounter crosses two: the autofs mount at the map's root, then the NFS or SMB mount below it. macOS's default automounter map lists `/Network/Servers` this way [doc D17]. With only the deepest recorded, its first check would freeze it.
+
+A document the user opened on a network mount keeps working, as a Windows manual open of a share does, and the live-tail poll skips it (W22).
+
+**This reverses a recorded behaviour on macOS and Linux.** Today only Windows skips network paths on the live-tail timer (design brief `:684`). On the other systems, tech design Z95 records that "a network mount can't be told from a local one and is checked like a local file" (tech design `:106`). The rule above skips them, so the maintainer is asked to change Z95's POSIX half (OP10).
 
 **Hosted-runner test.**
 
@@ -470,6 +488,8 @@ An absolute path is any of these:
 The path is first normalised lexically (§3.2). Then:
 
 1. **The candidate root.** The path picks a root if it lies byte for byte below either of that root's two strings: the selected path or the handle's own path (§3.3). The longest match over all roots wins. A tool-call path recorded as `/tmp/p/a.md` therefore matches a root selected as `/tmp/p` whose handle path is `/private/tmp/p`.
+   - A root's strings are fixed at capture, so a root takes part only while its fd's current path, read at each walk (§3.1), still equals its handle string.
+   - A root that has moved picks nothing. It says "Folder moved · select it again using Locate…", so a path under its old location never routes into the folder at its new place.
 2. **The walk.** The rest of the path is walked from that root's held fd (§3.1), and must reach a regular file. The strings only pick a candidate; the walk decides membership, as `folder.rs:136` says of Windows: "A pathname is only a membership candidate".
 3. **Scope.** The document it opens is scoped to that root, as W31 scopes a bound document. The sidebar shows the root's selected path.
 
@@ -500,11 +520,11 @@ Each asserts its outcome from the table above.
 
 This replaces W29 and W30 on POSIX.
 
-**The scan.** A listing reaches its directory by the walk of §3.1. It opens that directory with `O_RDONLY | O_DIRECTORY | O_CLOEXEC`, which needs read permission; an unreadable folder lists as unreadable, as quick open already says on Windows ("1 unreadable folder skipped", `e2e/workspace-controls.e2e.ts:267`). It reads that fresh fd with `fdopendir` and `readdir`, never a `dup` of a held fd [run L29]. Bounds stay W29's: 4,096 nodes per root, 64 pending scans and 128 entries a page (`local/folder.rs:12-15`).
+**The scan.** A listing reaches its directory by the walk of §3.1. It then opens `openat(walked fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)`, as §3.2's fallback does. It never re-opens the directory by name, where a swap could list a folder outside the root. The open needs read permission; an unreadable folder lists as unreadable, as quick open already says on Windows ("1 unreadable folder skipped", `e2e/workspace-controls.e2e.ts:267`). It reads that fresh fd with `fdopendir` and `readdir`, never a `dup` of a held fd [run L29]. Bounds stay W29's: 4,096 nodes per root, 64 pending scans and 128 entries a page (`local/folder.rs:12-15`).
 
 **Each entry, in order.**
 
-1. Skip `.` and `..`, names that fail W2 or W4, and names that aren't UTF-8 (W29's rule, `local/folder.rs:384-386`).
+1. Skip `.` and `..`, and names that fail W2 or W4, as W29 does (`local/folder.rs:384-386`). Also skip names that aren't UTF-8. Here the POSIX rule differs from Windows: there a name that isn't valid UTF-16 fails the whole listing page (`local/folder.rs:484`).
 2. **Mount points.** If `dir/name` is a mount point in the table, the entry lists as unsupported, with nothing stat-ed or opened. A stat would be answered by the mounted file system [run L24], and `readdir`'s inode is the covered directory's [run L25] [doc D20].
 3. **Kind.** It comes from `d_type`. When `d_type` is `DT_UNKNOWN`, which some file systems return [doc D20], it comes from `fstatat(dir, name, AT_SYMLINK_NOFOLLOW)`.
    - `DT_LNK`, `DT_FIFO`, `DT_SOCK`, `DT_CHR` and `DT_BLK` list as unsupported and are never walked.
@@ -523,7 +543,14 @@ It is compared at three points:
 - **When a listing meets the name again.** A node is reused only when its path and identity both match, as `local/folder.rs:408-410` does.
 - **When a quick-open pick opens** (below).
 
-**Quick-open picks.** On Windows, a pick opens by absolute path as a manual record (Z90, tech design `:101`; `app/renderer/App.tsx:882`). The POSIX equivalent would be a by-path open that follows symlinks (§3.7), so on POSIX a pick does not open by path. It opens as an absolute path through §3.9: its root is the open root it was listed under, and the walk from that root's fd opens it, refusing symlinks and mount points. The document is scoped to that root, like a sidebar entry. The quick-open index walks with its own scratch root (`app/renderer/workspace-search.ts:10-13`), which it releases when the walk ends, so the pick goes through the sidebar root at the same path. Windows keeps Z90 unless OP2 extends this rule to it.
+**Quick-open picks.** On Windows, a pick opens by absolute path as a manual record (Z90, tech design `:101`; `app/renderer/App.tsx:882`). The POSIX equivalent would be a by-path open that follows symlinks (§3.7), so on POSIX a pick does not open by path. It opens through a root's held fd, by §3.9's walk, refusing symlinks and mount points.
+
+- **Which root.** The root the pick was listed under, not §3.9's longest match. The quick-open index walks one sidebar root at a time (`app/renderer/workspace-search.ts:11`), so each pick belongs to exactly one root. A longest match could instead pick a root nested inside it, which would scope the document differently from the result the user chose. So a pick must carry that sidebar root's id. Today its `ref` names the scratch root instead (`workspace-search.ts:4`, `:20`).
+- **No scratch root.** The index walks with its own scratch root, which it releases when the walk ends (`app/renderer/workspace-search.ts:10-13`). The pick therefore goes through the sidebar root with the same id. If that root has been removed, or has moved (§3.9), the pick is refused.
+- **Identity.** Each pick carries the `(st_dev, st_ino, birth)` the scan recorded for it. When it opens, the walk's `fstat` must give that identity, or "folder entry changed; refresh the folder".
+- **Scope.** The document is scoped to that root, like a sidebar entry.
+
+Windows keeps Z90 unless OP2 extends this rule to it.
 
 **Hosted-runner test.** On both runners, list a folder holding a file, a symlink, a FIFO, a socket, a dotfile, an execute-only folder and a tmpfs mount point (Linux, under sudo). Assert each entry's kind, and that no stat touches the mount point. Replace a file after listing and assert "folder entry changed". A pick whose file was swapped for a symlink must be refused.
 
@@ -539,7 +566,8 @@ These are the rules that bind tool-call path links on Windows today, so the feat
 2. **Absolute paths open only inside an open root (§3.9).** A relative tool-call path needs an absolute base, and the result must pass the same test. Trusting a working directory recorded in the file widens nothing only because the joined path is tested again.
 3. **A tool-call path is a literal OS path, not an href.** W1 is a Windows href parser and does not apply as it stands.
    - **No decoding.** No percent-decoding and no `?`/`#` rule: decoding would turn a real `a%20b.md` into `a b.md`, a different file (`local-target.ts:25-35`).
-   - **Line suffix.** A trailing `:line` or `:line:col` is stripped first; W4 would otherwise refuse the `:` (`local.rs:285`).
+   - **Line suffix.** A trailing `:line` or `:line:col` is stripped first; W4 would otherwise refuse the `:` (`local.rs:285`). Stripping can turn a real POSIX name such as `notes:12` into another file, `notes`. So a link whose suffix was stripped shows the target it will open, without the suffix, before the click opens it.
+   - **No `..`.** A tool-call path containing a `..` component is refused, not resolved. The tool ran against the real file system, where a `..` after a symlinked component climbs from the link's target. Typose resolves `..` lexically (W5), so it would open a different file than the one the tool touched. Showing the resolved path instead would still put that wrong file one click away.
    - **Characters.** Then the character and name checks of `local-target.ts:10` and `:16-20` apply, but not its rooted rule (`:11-12`), and then W2–W4.
    - **Absolute form.** Then W5's normaliser runs on the OS's own absolute form: `X:\` or `X:/` on Windows, `/` on POSIX. A leading `/` is absolute here, never root-relative as in a link (design brief `:289`).
    - **Backslash.** On POSIX a path containing `\` is refused, not split. W5 and W6 split on `\` (`local.rs:215`, `:304`), but on POSIX it is a name character [run L20], so splitting would name a different file.
@@ -556,7 +584,7 @@ These are the rules that bind tool-call path links on Windows today, so the feat
   - (a) *The source's mount.* Parity with Windows' drive. It costs a mount-root lookup, and on macOS a firmlink question (§3.3). On a single-partition Linux install it means `/`, so a manual Markdown file's links and images reach `/etc` and other users' world-readable home folders. Windows' default profile permissions usually keep other users' folders closed [not confirmed: read another user's profile ACL on Windows].
   - (b) *The source's own folder and below.* Simplest. `../x` links from a manually opened file break unless its folder's parent is a root.
   - (c) *No capability outside a root.* Strictest. Every link from a manual file breaks until its folder is added.
-  - (d) *The source's mount, but never above the user's home folder when the source is under it.* It keeps `../` links working within the home folder, and keeps manual files under it out of `/etc` and other users' homes. Files outside the home folder get (a).
+  - (d) *The source's mount, but never above the user's home folder when the source is under it.* It keeps `../` links working within the home folder, and keeps manual files under it out of `/etc` and other users' homes. Files outside the home folder get (a). "Under" compares handle paths: the source's against the home folder's own (§3.3), never the `getpwuid_r` string. Where `/home` is a symlink, the string would never match, and (d) would silently become (a).
   - **Recommendation:** (d). Links keep working as on Windows for the common case, without the reach (a) has on a one-partition install.
 - [ ] **OP2. Absolute paths: which roots count, and does Windows change (§3.9).**
   - (a) *Any open root, for every source, on every OS.* Windows narrows: a manual source loses `file:///C:/…` anywhere on its drive, images included, and a folder source gains other roots. Users would read about it in the link's own refusal ("Not inside an open folder · add its folder to open it") and in the release's `CHANGELOG.md` entry, which is its notes (`docs/release-checklist.md:8`). It costs one Windows PR to a security rule. Whether quick-open picks on Windows also move from Z90's by-path open to §3.10's walk through their root belongs here too.
@@ -583,7 +611,7 @@ These are the rules that bind tool-call path links on Windows today, so the feat
   - (a) *Allow.* An image under another protected folder raises a system prompt at render, which nobody clicked for.
   - (b) *Refuse an image* whose path lies under a protected location other than the source's own, with "Image not loaded · in a protected folder". The locations are Desktop, Documents, Downloads, iCloud Drive and, if the run in §3.8 confirms the prompt, other apps' containers under `~/Library/Containers` [doc D27]. It costs a lexical check against those paths.
   - **Recommendation:** (b). A document should not be able to make macOS ask the user for access.
-- [ ] **OP8. Windows: links to shares at restore and in later checks (§2.5, W22, W26).**
+- [ ] **OP8. Windows: links to shares at restore and in later checks (§2.5, W22, W26).** The maintainer decided this point on 2026-11-30, choosing option (a); it is being fixed in its own change.
   - **The restore half is open.** `store::network` judges UNC and drive mappings only (`store.rs:238-254`), and W24 resolves links as text, reading the attributes along the path a link leads to (`store.rs:388`). So restoring a manual tab whose path passes through a link to a share would reach the share at launch. This comes from reading the code.
   - **The live-tail half is already decided.** Design brief `:325` and `:684` accept that a file whose path reaches a share through a link is checked about once a second.
   - (a) *In `route_refusal`, refuse a link whose target is a share before anything touches the target*, at restore and in every later identity check (W26). This also retires the `:325` exception: such files freeze instead of following. It costs one small Windows PR to a security path.
@@ -601,7 +629,8 @@ These are the rules that bind tool-call path links on Windows today, so the feat
   | tmpfs | `0x01021994` | `tmpfs` | [doc D22] [run L17] |
   | vfat, msdos | `0x4d44` | `vfat`, `msdos` | [doc D22] |
   | exfat (kernel driver) | `0x2011BAB0` | `exfat` | [doc D22] |
-  | ntfs3 | `0x7366746e` | `ntfs3` | [doc D22] |
+  | ntfs3 | `0x7366746e` | `ntfs3`, and its legacy name `ntfs` | [doc D22] |
+  | ecryptfs | `0xf15f` | `ecryptfs` | [doc D22] |
   | hfsplus | `0x482b` | `hfsplus` | [doc D22] |
   | iso9660 | `0x9660` | `iso9660` | [doc D22] |
   | udf | `0x15013346` | `udf` | [doc D22] |
@@ -610,11 +639,15 @@ These are the rules that bind tool-call path links on Windows today, so the feat
   | overlay | `0x794c7630` | `overlay` | [doc D22] [run L17] |
   | zfs (out of tree) | `0x2fc12fc1` | `zfs` | [doc D24] |
 
-  macOS takes `MNT_LOCAL` [doc D12] plus the type names `apfs`, `hfs`, `msdos`, `exfat`, `cd9660` and `udf` [not confirmed: read with `mount` on a Mac].
-  - (a) *The list above.* Any local file system not on it (jfs, nilfs2, reiserfs and the like) loses roots and links until it is added. overlay passes on its own `f_type`, whatever file systems its layers sit on.
+  macOS requires both `MNT_LOCAL` [doc D12] and one of the type names `apfs`, `hfs`, `msdos`, `exfat`, `cd9660` and `udf` [not confirmed: read with `mount` on a Mac].
+  - (a) *The list above.* Any local file system not on it (jfs, nilfs2, reiserfs and the like) loses roots and links until it is added. overlay passes on its own `f_type`, whatever file systems its layers sit on, and so does ecryptfs, whatever its lower file system.
   - (b) *A narrower list*, dropping overlay, tmpfs, squashfs and zfs. Container and live-session roots, and ZFS homes, lose roots.
   - (c) *A wider list.* Each addition is one more type whose locality is assumed.
   - **Recommendation:** (a).
+- [ ] **OP10. The live-tail poll on a network mount on macOS and Linux (§3.5).** Today's recorded behaviour polls it: only Windows skips network paths on the timer (design brief `:684`), and elsewhere "a network mount can't be told from a local one and is checked like a local file" (tech design `:106`, Z95).
+  - (a) *Skip it,* as Windows does, now that §3.5's mount table can tell a network mount from a local one. A file on a share stops following on its own and grows only on Retry or a read, as W22 does on Windows. Z95's POSIX half changes.
+  - (b) *Keep polling it*, as Z95 records. The share is touched about once a second without a click, beyond the one exception `:325` accepts.
+  - **Recommendation:** (a). It applies the brief's no-click rule (`:324-325`) on every OS now that POSIX can tell.
 
 ## 6. Not covered
 
@@ -627,7 +660,7 @@ These are the rules that bind tool-call path links on Windows today, so the feat
 
 ## Appendix A. Linux runs
 
-**Setup.** Docker Desktop 29.5.2 on a Windows 11 host; kernel `6.6.114.1-microsoft-standard-WSL2`, x86_64. Image `python:3.13-slim`, digest `sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7`. Options: `--network none`, plus `--cap-add SYS_ADMIN` for the test mounts. Each probe is a Python `ctypes` script calling `openat`, `openat2` (syscall 437), `fstatat`, `statx`, `fstatfs` and `readdir`. Both ran on 2026-11-30. The first run made L1–L22, the second L23–L33. Each ran as root, with the rows marked uid 1000 run in a child that dropped to uid 1000.
+**Setup.** Docker Desktop 29.5.2 on a Windows 11 host; kernel `6.6.114.1-microsoft-standard-WSL2`, x86_64. Image `python:3.13-slim`, digest `sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7`. Options: `--network none`, plus `--cap-add SYS_ADMIN` for the test mounts. Each probe is a Python `ctypes` script calling `openat`, `openat2` (syscall 437), `fstatat`, `statx`, `fstatfs` and `readdir`. All three ran on 2026-11-30. The first run made L1–L22, the second L23–L33, the third L34. Each ran as root, with the rows marked uid 1000 run in a child that dropped to uid 1000.
 
 **Tree.** `root/` holds the entries below. `outside/` (first run) and `other/` (second run) sit beside `root/`.
 
@@ -674,6 +707,7 @@ These are the rules that bind tool-call path links on Windows today, so the feat
 | L31 | uid 1000: `openat` of its own bound socket | `ENXIO` |
 | L32 | uid 1000, execute-only directory: `openat(O_RDONLY\|O_DIRECTORY)`; `openat(O_PATH\|O_DIRECTORY)` then `openat` of a file through it; `openat2(O_PATH\|O_DIRECTORY, NO_XDEV\|NO_SYMLINKS\|BENEATH)` | `EACCES`; reads the file; opens |
 | L33 | uid 1000: `openat` of its own FIFO with `O_DIRECTORY\|O_NOFOLLOW` and no `O_NONBLOCK`; `open("/dev/null", O_DIRECTORY)` | `ENOTDIR` at once; `ENOTDIR` |
+| L34 | `link_dir → ../outside` in the root: `openat(link_dir, O_PATH\|O_DIRECTORY\|O_CLOEXEC)` then `openat` + `read` of `secret.md` through it; the same with `O_NOFOLLOW` added | reads the file outside the root; `ENOTDIR` |
 
 ## Appendix B. Sources
 
@@ -738,7 +772,8 @@ The xnu links are pinned to commit `f6217f891ac0bb64f3d375211650a4c1ff8ca1ea` of
 - **D22.** Linux kernel sources at `v6.12`, under https://github.com/torvalds/linux/blob/v6.12/.
   - `include/uapi/linux/magic.h`, these lines: `AUTOFS_SUPER_MAGIC`, L8; `CEPH_SUPER_MAGIC`, L9; `TMPFS_MAGIC`, L18; `SQUASHFS_MAGIC`, L20; `EROFS_SUPER_MAGIC_V1`, L23; `EXT2_SUPER_MAGIC` and `EXT4_SUPER_MAGIC`, L24 and L27; `BTRFS_SUPER_MAGIC`, L28; `F2FS_SUPER_MAGIC`, L30; `ISOFS_SUPER_MAGIC`, L32; `XFS_SUPER_MAGIC`, L34; `OVERLAYFS_SUPER_MAGIC`, L38; `FUSE_SUPER_MAGIC`, L39; `BCACHEFS_SUPER_MAGIC`, L40; `MSDOS_SUPER_MAGIC`, L48; `EXFAT_SUPER_MAGIC`, L49; `AFS_FS_MAGIC` (kAFS), L56; `UDF_SUPER_MAGIC`, L101.
   - `fs/bcachefs/bcachefs_format.h:1084`: `BCACHEFS_STATFS_MAGIC` is `BCACHEFS_SUPER_MAGIC`.
-  - `fs/ntfs3/super.c:1180`: `s_magic = 0x7366746e`, which `statfs` reports (`:668`).
+  - `fs/ntfs3/super.c:1180`: `s_magic = 0x7366746e`, which `statfs` reports (`:668`). Its type names: `ntfs3`, L1794, and the legacy `ntfs`, L1814.
+  - `include/uapi/linux/magic.h:21`: `ECRYPTFS_SUPER_MAGIC` `0xf15f`, set at `fs/ecryptfs/main.c:560`; the `ecryptfs` type, `main.c:623`.
   - `fs/hfsplus/super.c:322`: `f_type = HFSPLUS_SUPER_MAGIC`, `0x482b` (`fs/hfsplus/hfsplus_raw.h:25`).
   - `include/uapi/linux/gfs2_ondisk.h:16`: `GFS2_MAGIC`. `fs/vboxsf/super.c:22`: `VBOXSF_SUPER_MAGIC`.
   - `fs/fuse/inode.c`: `fuse_sb_defaults` sets `FUSE_SUPER_MAGIC` (L1572-1574), called from `fuse_fill_super_common` (L1706); the `fuseblk` type, L2011. `fs/fuse/virtio_fs.c`: it calls `fuse_fill_super_common` (L1580); the `virtiofs` type, L1749.
@@ -749,3 +784,10 @@ The xnu links are pinned to commit `f6217f891ac0bb64f3d375211650a4c1ff8ca1ea` of
 - **D25.** Unicode `CaseFolding.txt`, version 18.0.0. Simple case folding uses statuses C and S. `00DF` (ß) and `FB01` (ﬁ) have only F (full) mappings, so simple folding leaves them unchanged. https://www.unicode.org/Public/UCD/latest/ucd/CaseFolding.txt
 - **D26.** xnu `bsd/vfs/vfs_subr.c`: opening a socket returns `EOPNOTSUPP`, L8362-8363; `O_DIRECTORY` on a non-directory returns `ENOTDIR` first, L8358-8359. https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/vfs/vfs_subr.c
 - **D27.** Apple Developer Forums, thread 742147. On macOS 14 and later, reading another app's data container prompts "would like to access data from other apps", and a Developer Technical Support reply says that access is granted per process. Not Apple documentation. https://developer.apple.com/forums/thread/742147
+- **D28.** Linux sources at `v6.6`, read, not run, under https://github.com/torvalds/linux/blob/v6.6/.
+  - `fs/proc_namespace.c`:
+    - `show_mountinfo`, L135-195: the only file-system code it calls is the `show_path`, `show_devname` and `show_options` hooks.
+    - `/proc/pid/mounts` and `mountinfo` both set `.poll = mounts_poll`, L330 and L339.
+  - `fs/nfs/super.c:550-639`: NFS's hooks print options, the server address under `rcu_read_lock`, and the path, all from memory.
+  - `fs/smb/client/cifsfs.c:518-720`: CIFS's hooks print the source and options from the mount's in-memory context, and send nothing.
+- **D29.** Fedora Silverblue documentation, `modules/ROOT/pages/technical-information.adoc`, L36: `/home` → `/var/home`. https://github.com/fedora-silverblue/silverblue-docs/blob/85d0cec778782412d07853525af2d8ef67ff21f5/modules/ROOT/pages/technical-information.adoc
