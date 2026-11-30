@@ -110,7 +110,7 @@ pub fn core_version() -> String {
     env!("CARGO_PKG_VERSION").to_string() // the workspace version, typose-core's too
 }
 
-/// Whether `path` reaches a network share, judged without opening anything (`store::network`).
+/// Whether `path` reaches a network share, judged without opening anything on one (`store::network`).
 #[napi]
 pub fn network_path(path: String) -> bool {
     typose_core::store::network(std::path::Path::new(&path))

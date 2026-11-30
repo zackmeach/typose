@@ -128,19 +128,22 @@ pub fn cancelled() -> bool {
 
 /// Spec §3.3 🔒: device and special files are refused before anything opens them. Opening a named pipe, or on
 /// Windows even stat-ing one, connects to its server, and opening a FIFO blocks. `Ok(Some(why))` is a refusal, which
-/// names a folder as one (a launch that names one makes it a root); `Err` is the path's own error (missing, permission
-/// denied).
+/// names a folder as one (a launch that names one makes it a root), except `SHARE`: a file whose path reaches a share
+/// through a link, which the open goes on to as it does to a UNC path. `Err` is the path's own error (missing,
+/// permission denied).
 pub fn refusal(path: &Path) -> io::Result<Option<&'static str>> {
-    if let Some(why) = route_refusal(path)? {
-        return Ok(Some(why));
+    let route = route_refusal(path)?;
+    if route.is_some_and(|why| why != SHARE) {
+        return Ok(route);
     }
     // A stat. On Unix it opens nothing. On Windows it opens a query handle (`query_open`), once `route_refusal` has
-    // followed every link in the path to a location that isn't a device.
+    // followed every link in the path to a location that isn't a device, or to a share, which the stat then reaches as
+    // a UNC path's does. Session restore leaves such paths unopened until a click (`network`, brief §4.6).
     #[cfg(windows)]
     let meta = query_open(path, 0)?.metadata()?;
     #[cfg(unix)]
     let meta = std::fs::metadata(path)?;
-    Ok((!meta.is_file()).then_some(if meta.is_dir() { "a folder" } else { "not a regular file" }))
+    Ok((!meta.is_file()).then_some(if meta.is_dir() { "a folder" } else { "not a regular file" }).or(route))
 }
 
 /// Opens `path` for queries only, as `std::fs::metadata` does (access 0, so nothing is locked or read; backup
@@ -162,8 +165,9 @@ pub(crate) fn query_open(path: &Path, flags: u32) -> io::Result<File> {
 }
 
 /// Whether `path` reaches a network share: a UNC path, or a drive letter (through any `subst` chain) that the
-/// network redirector serves. String work and `QueryDosDeviceW` only: nothing is opened, so a dead share can't stall
-/// it. Session restore uses it to leave such paths unopened until a click (brief §4.6).
+/// network redirector serves, whether the path names it or reaches it through a link. Links are read as
+/// `route_refusal` reads them, on the local part of the path only: nothing on a share is opened, so a dead share can't
+/// stall it. Session restore uses it to leave such paths unopened until a click (brief §4.6).
 pub fn network(path: &Path) -> bool {
     #[cfg(windows)]
     {
@@ -176,9 +180,14 @@ pub fn network(path: &Path) -> bool {
     }
 }
 
+/// `route_refusal`'s answer for a path whose links lead to a network share: the walk stops at the link, and nothing on
+/// the share is queried.
+pub const SHARE: &str = "a link to a network share";
+
 /// The part of `refusal` that opens nothing a device could answer, to run before any by-path access after the
 /// open too (plan PR 4): a path swapped for a link into the pipe namespace, or a drive letter remapped onto it,
-/// must not connect a later identity check. On Unix a stat opens nothing, so there's nothing to check.
+/// must not connect a later identity check. Nor does a link to a share make it query the share (`SHARE`). On Unix a
+/// stat opens nothing, so there's nothing to check.
 pub fn route_refusal(path: &Path) -> io::Result<Option<&'static str>> {
     #[cfg(windows)]
     {
@@ -208,13 +217,15 @@ mod windows {
     /// - the links: each component in turn, through `GetFileAttributesW`, which reads a link's own attributes, then
     ///   for a reparse point a `query_open` of the link itself, never its target, then `read_link`. A junction's or
     ///   symlink's target gets the same checks before anything past the link is touched, so a link into
-    ///   `\??\pipe\` is refused.
+    ///   `\??\pipe\` is refused. A target that reaches a share, by its UNC path or a drive letter, ends the walk
+    ///   with `SHARE` before anything on the share is queried.
     pub fn refusal(path: &Path) -> io::Result<Option<&'static str>> {
         // The raw form first: `absolute` would read `\??\C:\x` as a rooted path on the current drive.
         if let Some(why) = form(path) {
             return Ok(Some(why));
         }
         let mut path = std::path::absolute(path)?; // GetFullPathNameW: string work, no file access
+        let mut linked = false;
         for _ in 0..MAX_LINKS {
             if let Some(why) = form(&path) {
                 return Ok(Some(why));
@@ -227,19 +238,23 @@ mod windows {
                 }
                 Drive::Disk => {}
             }
+            if linked && unc(&path) {
+                return Ok(Some(super::SHARE));
+            }
             match first_link(&path)? {
-                Some(resolved) => path = std::path::absolute(resolved)?,
+                Some(resolved) => {
+                    path = std::path::absolute(resolved)?;
+                    linked = true;
+                }
                 None => return Ok(None),
             }
         }
         Ok(Some("too many links"))
     }
 
+    /// `refusal`'s walk, ending at the first share it reaches. A device path isn't walked, and a path whose walk fails
+    /// isn't a share's: the open's own walk fails there too.
     pub fn network(path: &Path) -> bool {
-        let unc = |p: &Path| match p.components().next() {
-            Some(Component::Prefix(x)) => matches!(x.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..)),
-            _ => false,
-        };
         let Ok(mut path) = std::path::absolute(path) else { return unc(path) }; // GetFullPathNameW: string work
         for _ in 0..MAX_LINKS {
             if unc(&path) {
@@ -247,10 +262,21 @@ mod windows {
             }
             match drive(&path) {
                 Ok(Drive::Path(mapped)) => path = mapped,
+                Ok(Drive::Disk) if form(&path).is_none() => match first_link(&path) {
+                    Ok(Some(resolved)) if let Ok(next) = std::path::absolute(&resolved) => path = next,
+                    _ => return false,
+                },
                 _ => return false,
             }
         }
         false
+    }
+
+    fn unc(path: &Path) -> bool {
+        match path.components().next() {
+            Some(Component::Prefix(x)) => matches!(x.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..)),
+            _ => false,
+        }
     }
 
     enum Drive {
@@ -384,6 +410,9 @@ mod windows {
         use windows_sys::Win32::Storage::FileSystem::{
             FILE_ATTRIBUTE_REPARSE_POINT, GetFileAttributesW, INVALID_FILE_ATTRIBUTES,
         };
+        // No test queries a share: one that would fails here, before anything is sent.
+        #[cfg(test)]
+        assert!(!unc(path), "the walk queried a share: {path:?}");
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         match unsafe { GetFileAttributesW(wide.as_ptr()) } {
             INVALID_FILE_ATTRIBUTES => Err(io::Error::last_os_error()),

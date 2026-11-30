@@ -28,8 +28,9 @@ export function followed(card: OpenCard, told: Told): OpenCard {
 /**
  * A card's poll: each call is a tick, which asks `refresh` for the card on screen while the window is visible, when
  * `follows` says so, and only through the live view of that card's document. One request at a time. Never for a path
- * `networkPath` says is on a share: on Windows a UNC path or a mapped network drive, the decided rule; elsewhere it says
- * no path is. `tell` hears each answer; a Cancelled or Stale one asks again at the next tick.
+ * `networkPath` says is on a share: on Windows a UNC path, a mapped network drive or a path that reaches either through
+ * a link, the decided rule; elsewhere it says no path is. `tell` hears each answer; a Cancelled or Stale one asks again
+ * at the next tick.
  */
 export function follower(core: Pick<CoreClient, 'call'>, shown: () => { card: Card; view?: ViewRef; visible: boolean },
   tell: (opened: Opened, told: Told) => void): (retry?: boolean) => Promise<void> {
