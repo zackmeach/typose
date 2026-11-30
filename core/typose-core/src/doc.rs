@@ -1530,6 +1530,22 @@ mod tests {
         }
     }
 
+    /// A link whose target names a server and no share is read as the network path it is, with or without a trailing
+    /// separator on the target. The server is at an address no connection goes to.
+    #[cfg(windows)]
+    #[test]
+    fn a_link_to_a_server_with_no_share_is_a_network_path() {
+        use crate::store::network;
+        let scratch = Scratch::new("server-link");
+        for (name, target) in [("bare", r"\??\UNC\0.0.0.0"), ("slash", r"\??\UNC\0.0.0.0\")] {
+            let link = scratch.0.join(name);
+            junction(&link, target);
+            let path = link.join(r"typose-no-such-share\x.md");
+            assert!(network(&path), "{name}");
+            assert_eq!(route_refusal(&path).unwrap(), Some(SHARE), "{name}");
+        }
+    }
+
     /// A document opened through a link to a local folder, whose link then comes to reach a share, is refused as
     /// changed at live tail's check and at its next read, and nothing on the share is queried.
     #[cfg(windows)]
@@ -1560,6 +1576,7 @@ mod tests {
         junction(&link, NO_SHARE);
         let opened = Document::open(&link.join("x.log"));
         assert!(matches!(opened, Err(DocError::Io(_))), "{:?}", opened.map(|_| ()));
+        // The open's own `share` assignment is checked by reading only; the lines below set the field by hand.
         // No open here reaches a share, so the document is opened through a link to a local folder and marked as an
         // open through a link to a share marks it. Its check then goes on to the path, which can't be reached.
         fs::create_dir(&real).unwrap();

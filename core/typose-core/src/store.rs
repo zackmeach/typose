@@ -398,7 +398,15 @@ mod windows {
             {
                 let target = std::fs::read_link(&walked)?;
                 // A relative target is relative to the link's directory; an absolute one replaces the whole path.
-                let base = walked.parent().unwrap_or(&walked);
+                // One that starts with two separators (`\\host` or `//host`) is joined onto nothing: with a server
+                // and no share Rust gives it no prefix, so a join would keep the link's drive, where Windows reads
+                // it as the network path.
+                let target_text = target.to_string_lossy();
+                let base = if target_text.starts_with(r"\\") || target_text.starts_with("//") {
+                    Path::new("")
+                } else {
+                    walked.parent().unwrap_or(&walked)
+                };
                 return Ok(Some(base.join(target).join(components.as_path())));
             }
         }
