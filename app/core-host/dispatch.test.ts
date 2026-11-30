@@ -25,6 +25,7 @@ const reload = vi.fn()
 const close = vi.fn()
 const startIndex = vi.fn((_cancel: Cancel, _onProgress: (p: IndexProgress) => void) => {})
 const refresh = vi.fn(async (_gen: number, _cancel: Cancel): Promise<{ start: number; end: number } | null> => null)
+const sourceVerify = vi.fn(async (_gen: number, _start: number, _end: number, _cancel: Cancel) => true)
 const structuredContinue = vi.fn((_gen: number, _retry: boolean) => false)
 const structuredTranscriptFinish = vi.fn(async (_gen: number, _cancel: Cancel) => ({ revision: 1, format: 'jsonl', status: 'ready', done: true, problems: [],
   transcript: { adapter: 'claude-code-v1', mode: 'messages', confidence: 1, ready: true, messages: 3, events: 0, branches: 0, sidechains: 0, calls: 1,
@@ -55,6 +56,7 @@ const doc = {
   close,
   startIndex,
   refresh,
+  sourceVerify,
   structuredContinue,
   structuredTranscriptFinish,
   sourceFindStart,
@@ -1951,6 +1953,66 @@ describe('live tail: refresh (Z95)', () => {
     expect(startIndex).toHaveBeenCalledTimes(2) // its end continues the index
     expect(await rawPage(43)).toHaveProperty('result')
     expect(refresh).toHaveBeenCalledOnce()
+  })
+
+  it('a verify of a grown file waits for the extend and checks again; a Memory refusal leaves its answer; a cancel ends the wait at once', async () => {
+    const { view } = await opened()
+    const verify = (id: number) => dispatch({ id, method: 'sourceVerify', params: { view, start: 0, end: 3 } })
+    sourceVerify.mockClear()
+    expect(await verify(40)).toMatchObject({ result: true })
+    expect(sourceVerify).toHaveBeenCalledOnce() // not grown: no extend, no second check
+    expect(refresh).not.toHaveBeenCalled()
+    state.grown = true
+    let held = heldRefresh()
+    const waiting = verify(41)
+    await settled()
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(sourceVerify).toHaveBeenCalledTimes(2) // the first check has run; the second waits for the extend
+    held.grow(9)
+    expect(await waiting).toMatchObject({ result: true })
+    expect(sourceVerify).toHaveBeenCalledTimes(3) // checked again, once the extend had settled
+    held = heldRefresh()
+    const frozen = verify(42)
+    await settled()
+    held.fail(Object.assign(new Error('frozen: changed on disk (chunk 0)'), { code: 'Frozen' }))
+    expect(await frozen).toMatchObject({ error: { code: 'Frozen' } })
+    held = heldRefresh()
+    const refused = verify(43)
+    await settled()
+    held.fail(Object.assign(new Error(full), { code: 'Memory' }))
+    expect(await refused).toMatchObject({ result: true }) // the extend left the document as it was
+    held = heldRefresh()
+    const stopped = verify(44)
+    await settled()
+    expect(await call('cancel', { id: 44 })).toMatchObject({ result: true })
+    expect(await stopped).toMatchObject({ error: { code: 'Cancelled' } }) // with the extend still in flight
+    held.grow(9)
+    await settled()
+  })
+
+  it('a refresh or a verify waiting on an extend answers the Frozen of the read that froze the document, not Cancelled; a cancel still answers Cancelled', async () => {
+    const { view } = await opened()
+    const why = 'frozen: changed on disk (chunk 0)'
+    const frozen = () => Object.assign(new Error(why), { code: 'Frozen' })
+    for (const method of ['refresh', 'sourceVerify'] as const) {
+      const params = method === 'refresh' ? { view } : { view, start: 0, end: 3 }
+      state.grown = method === 'sourceVerify'
+      const held = heldRefresh()
+      const waiting = dispatch({ id: 40, method, params })
+      await settled()
+      page.mockRejectedValueOnce(frozen())
+      expect(await rawPage(41)).toMatchObject({ error: { code: 'Frozen', message: why } })
+      expect(await waiting, method).toMatchObject({ id: 40, error: { code: 'Frozen', message: why } })
+      held.grow(3)
+      await settled()
+      const next = heldRefresh()
+      const cancelled = dispatch({ id: 42, method, params })
+      await settled()
+      expect(await call('cancel', { id: 42 })).toMatchObject({ result: true })
+      expect(await cancelled, method).toMatchObject({ id: 42, error: { code: 'Cancelled' } })
+      next.grow(3)
+      await settled()
+    }
   })
 
   it('a read that ends frozen, or after its document closed, starts no extend', async () => {
