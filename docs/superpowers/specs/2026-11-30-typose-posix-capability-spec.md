@@ -306,7 +306,7 @@ Windows parity: routes refuse placeholders (W14). A Windows manual open passes n
 - **Sockets.** An open of a socket fails with `ENXIO` [run L15] [doc D1].
 - **`O_NOCTTY`.** A terminal swapped in cannot become the controlling terminal [doc D1].
 
-**Devices in the window.** Planting a device node needs `mknod`, which an ordinary user cannot do [run L16]. The other route is a hard link from `/dev`, and that fails with `EXDEV` across file systems [run L16]. A race in a user-writable tree therefore needs privilege. Linux `O_PATH` (open, check, then reopen) would close even that window [doc D1]. It is not proposed: macOS has no equivalent.
+**Devices in the window.** Planting a device node needs `mknod`, which an ordinary user cannot do [run L16]. The other route is a hard link from `/dev`, and that fails with `EXDEV` across file systems [run L16]. A race in a user-writable tree therefore needs privilege. Linux `O_PATH` (open, check, then reopen) would close even that window [doc D1]. It is not proposed: xnu's `fcntl.h` defines no `O_PATH` [doc D5].
 
 **Manual opens.** They use the same flags but follow symlinks, because a manual open is the user's choice, as on Windows. Today `store.rs:141-142` stats the path and `store.rs:409-416` opens it with `O_NONBLOCK`; `O_NOCTTY` is not among the flags `store.rs:413` passes. The rule adds it.
 
