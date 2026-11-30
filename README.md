@@ -9,7 +9,7 @@ It's a read-only desktop viewer for Markdown, text, CSV, TSV, JSON, JSONL, and Y
 | Markdown | Read rendered Markdown, up to 8 MB a file, with tables, math, Mermaid diagrams, and supported local images. Images on the web aren't loaded: Typose makes no network requests. |
 | CSV and TSV | Browse a grid, choose the delimiter and header behavior, and copy cells or ranges. |
 | JSON and YAML | Expand a tree to inspect keys, values, and nested structures. |
-| JSONL | Browse records by row. Recognized Claude Code sessions and OpenAI chat records also have a Transcript view. |
+| JSONL | Browse records by row. Recognized Claude Code sessions, OpenAI chat records and Codex sessions also have a Transcript view. |
 | Plain text | Read, search, and jump to a line in Raw. |
 
 Typose reads files on your machine and leaves the originals untouched. Its Rust core reads large files in pages and indexes them in the background. Raw is the fallback when a richer view reaches a format or memory limit.

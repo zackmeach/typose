@@ -1207,7 +1207,8 @@ fn turn(
 /// A Codex `response_item`'s turn, from its `payload`: a `message` as `turn` reads one; `reasoning` with a summary, an
 /// assistant turn of its `summary_text` blocks; a `function_call` or `custom_tool_call`, an assistant turn of that call;
 /// and a call's output, a turn of one result, linked by `call_id` as an OpenAI tool message is by `tool_call_id`.
-/// `None` for any other item, which stays an event. What it holds is reserved in `held` as `turn` reserves it.
+/// `None` for any other item, or a message without `content` or an output without `output`, which stays an event.
+/// What it holds is reserved in `held` as `turn` reserves it.
 fn codex(
     store: &ByteStore,
     index: &JsonIndex,
@@ -1215,8 +1216,12 @@ fn codex(
     held: &mut Reservation,
 ) -> Result<Result<Option<Turn>, OverBudget>, StoreError> {
     let Some(container) = payload.container else { return Ok(Ok(None)) };
-    let fields =
-        named_fields(store, index, container, &["type", "summary", "call_id", "name", "arguments", "input", "output"])?;
+    let fields = named_fields(
+        store,
+        index,
+        container,
+        &["type", "summary", "content", "call_id", "name", "arguments", "input", "output"],
+    )?;
     let string = |name: &str| {
         fields.get(name).filter(|node| node.kind == Kind::String).map(|node| read_string(store, node.value)).transpose()
     };
@@ -1227,6 +1232,9 @@ fn codex(
         .map(|node| reference(index, node))
         .filter(|summary| summary.children > 0);
     let role = match kind.as_str() {
+        // A message with no `content`, or an output with no `output`, is an event, as an OpenAI message without `content` is.
+        "message" if !fields.contains_key("content") => return Ok(Ok(None)),
+        "function_call_output" | "custom_tool_call_output" if !fields.contains_key("output") => return Ok(Ok(None)),
         "message" => return Ok(turn(store, index, container, false, held)?.map(Some)),
         "reasoning" if summary.is_some() => "assistant",
         "function_call" | "custom_tool_call" => "assistant",
@@ -1507,7 +1515,7 @@ mod tests {
         lines.push(r#"{"timestamp":"2026-11-29T10:00:13.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_te"#.into());
         let index = fixture("transcript-codex", &lines.iter().map(String::as_str).collect::<Vec<_>>());
         let p = index.progress.read().unwrap();
-        assert_eq!((p.parsed, p.failed, p.codex), (13, 1, 9));
+        assert_eq!((p.parsed, p.failed, p.codex), (13, 1, 8));
         drop(p);
         let graph = index.transcript.lock().unwrap();
         assert!(graph.ready, "{:?}", graph.reason);
@@ -1563,7 +1571,7 @@ mod tests {
         let codex: Vec<_> = codex.iter().map(String::as_str).collect();
         let index = fixture("transcript-codex-detect", &codex);
         let p = index.progress.read().unwrap();
-        assert_eq!((p.claude, p.openai_messages, p.openai_dataset, p.codex), (0, 0, 0, 9));
+        assert_eq!((p.claude, p.openai_messages, p.openai_dataset, p.codex), (0, 0, 0, 8));
         assert_eq!(detected_schema(&p), Some("codex-v1"));
         drop(p);
         let claude = [START.to_string(), call("a", "u0", "t1", "M"), result("r", "a", "t1"), reply("r")];
@@ -2144,6 +2152,84 @@ mod tests {
         assert!(!graph.ready);
         assert_eq!(graph.reason.as_deref(), Some(super::CYCLE));
         assert_eq!(graph.charged(), 0);
+    }
+    /// A Codex item with no turn in it is no Codex file: three `response_item`s of a type `codex` makes nothing of
+    /// leave the file in Rows with the undetected reason. Each type detection counts is one `codex` makes a turn of,
+    /// so the two lists cannot differ.
+    #[test]
+    fn items_that_are_no_turns_detect_no_codex_file_and_the_types_counted_are_turns() {
+        use crate::jsonl::{CODEX_ITEMS, detected_schema};
+        let item = |n: usize, payload: &str| {
+            format!(r#"{{"timestamp":"2026-11-29T10:00:{n:02}.000Z","type":"response_item","payload":{payload}}}"#)
+        };
+        let lines = [
+            r#"{"type":"session_meta","payload":{"id":"s1"}}"#.to_string(),
+            item(1, r#"{"type":"compaction","encrypted_content":"x"}"#),
+            item(2, r#"{"type":"web_search_call","status":"completed"}"#),
+            r#"{"type":"event_msg","payload":{"type":"token_count"}}"#.to_string(),
+            item(3, r#"{"type":"ghost_snapshot","ghost_commit":{}}"#),
+        ];
+        let index = fixture("transcript-codex-unmapped", &lines.iter().map(String::as_str).collect::<Vec<_>>());
+        let p = index.progress.read().unwrap();
+        assert_eq!((detected_schema(&p), p.codex), (None, 0));
+        drop(p);
+        let graph = index.transcript.lock().unwrap();
+        assert!(!graph.ready && graph.schema.is_none());
+        assert!(
+            graph.reason.as_deref().is_some_and(|reason| reason.starts_with("No supported transcript schema")),
+            "{:?}",
+            graph.reason
+        );
+        drop(graph);
+        let shapes = [
+            r#"{"type":"message","role":"user","content":[]}"#,
+            r#"{"type":"reasoning","summary":[{"type":"summary_text","text":"t"}]}"#,
+            r#"{"type":"function_call","name":"f","arguments":"{}","call_id":"c"}"#,
+            r#"{"type":"custom_tool_call","name":"f","input":"x","call_id":"c"}"#,
+            r#"{"type":"function_call_output","call_id":"c","output":"r"}"#,
+            r#"{"type":"custom_tool_call_output","call_id":"c","output":"r"}"#,
+        ];
+        for (name, shape) in CODEX_ITEMS.iter().zip(shapes) {
+            assert!(shape.contains(&format!(r#""type":"{name}""#)), "{name}");
+            let lines: Vec<_> = (0..3).map(|n| item(n, shape)).collect();
+            let index = fixture(
+                &format!("transcript-codex-counted-{name}"),
+                &lines.iter().map(String::as_str).collect::<Vec<_>>(),
+            );
+            let graph = index.transcript.lock().unwrap();
+            assert_eq!((graph.schema, graph.census.events), (Some("codex-v1"), 0), "{name}");
+        }
+    }
+    /// A message with no `content` and an output with no `output` are events, not turns of a role or a call id alone:
+    /// they reserve what an event does, and the charge is what the graph holds.
+    #[test]
+    fn a_codex_message_without_content_and_an_output_without_one_are_events() {
+        use super::{Entry, Item, heap};
+        let item = |n: usize, payload: &str| {
+            format!(r#"{{"timestamp":"2026-11-29T10:00:{n:02}.000Z","type":"response_item","payload":{payload}}}"#)
+        };
+        let lines = [
+            item(0, r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"q"}]}"#),
+            item(1, r#"{"type":"message","role":"assistant"}"#),
+            item(2, r#"{"type":"function_call","name":"f","arguments":"{}","call_id":"c1"}"#),
+            item(3, r#"{"type":"function_call_output","call_id":"c1"}"#),
+            item(4, r#"{"type":"custom_tool_call_output","call_id":"c2"}"#),
+            item(5, r#"{"type":"function_call_output","call_id":"c1","output":"r"}"#),
+        ];
+        let index = fixture("transcript-codex-headers", &lines.iter().map(String::as_str).collect::<Vec<_>>());
+        let graph = index.transcript.lock().unwrap();
+        assert!(graph.ready, "{:?}", graph.reason);
+        let c = &graph.census;
+        assert_eq!((c.messages, c.events, c.calls, c.matched_results, c.unmatched_results), (3, 3, 1, 1, 0));
+        let shown: Vec<_> = graph.main.iter().map(|&id| graph.items[id].kind).collect();
+        assert_eq!(shown, ["turn", "event", "turn", "event", "event"]);
+        assert!(graph.entries[1].turns.is_empty() && graph.entries[3].turns.is_empty());
+        let held = graph.entries.capacity() * size_of::<Entry>()
+            + graph.items.capacity() * size_of::<Item>()
+            + graph.main.capacity() * size_of::<usize>()
+            + graph.items.iter().map(|item| item.children.capacity() * size_of::<usize>()).sum::<usize>();
+        let held = held as u64 + graph.entries.iter().map(heap).sum::<u64>();
+        assert_eq!(graph.charged(), held);
     }
     /// Reservations come from the structs' sizes (`heap`, `turn_heap`, `finish_temp`). A change to these structs fails
     /// this: then check those still count every field that holds memory. After `finish`, the graph is charged exactly

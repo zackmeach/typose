@@ -338,7 +338,10 @@ impl Index {
                     fields.get("payload").filter(|c| c.kind == Kind::Object).and_then(|c| c.container)
             {
                 let payload = named_fields(store, index, container, &["type"])?;
-                codex = payload.get("type").is_some_and(|c| c.kind == Kind::String);
+                codex = match payload.get("type").filter(|c| c.kind == Kind::String) {
+                    Some(c) => CODEX_ITEMS.contains(&read_string(store, c.value)?.as_str()),
+                    None => false,
+                };
             }
             let mut progress = self.progress.write().unwrap();
             progress.sample_parsed += 1;
@@ -385,6 +388,10 @@ pub fn content(store: &ByteStore, span: Span) -> Result<Span, StoreError> {
     };
     Ok(Span { start: span.start, end: span.end - cut })
 }
+
+/// The `response_item` payload types `transcript::codex` makes turns from: the only ones that count a file as Codex.
+pub const CODEX_ITEMS: [&str; 6] =
+    ["message", "reasoning", "function_call", "custom_tool_call", "function_call_output", "custom_tool_call_output"];
 
 pub fn known_role(role: &str) -> bool {
     matches!(role, "system" | "developer" | "user" | "assistant" | "tool" | "function")
