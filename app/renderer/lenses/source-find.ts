@@ -29,7 +29,7 @@ export class SourceFind implements FindController {
     private readonly revealLine: (line: number, hit?: SourceHit) => void, private readonly onFrozen: (reason: string) => void) {
     this.excerpt = document.createElement('div')
     this.excerpt.className = 'raw-find-excerpt'
-    this.excerpt.setAttribute('aria-label', 'Source match')
+    this.excerpt.setAttribute('role', 'region'); this.excerpt.setAttribute('aria-label', 'Source match'); this.excerpt.tabIndex = 0
     this.observer = new MutationObserver(this.scheduleHighlights)
     this.observer.observe(scroller, { subtree: true, childList: true, characterData: true })
     scroller.addEventListener('scroll', this.scheduleHighlights, { passive: true })

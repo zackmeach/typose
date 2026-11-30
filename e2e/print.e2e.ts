@@ -1,7 +1,7 @@
 import { type Page, expect } from '@playwright/test'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { FIXTURES, assertNetLog, debugStats, finish, fixture, launch, test, waitIndexed, waitOpen } from './app'
+import { FIXTURES, assertNetLog, axe, debugStats, finish, fixture, launch, test, waitIndexed, waitOpen } from './app'
 
 type PrintApi = {
   typose: { printDocument(title: string, blocks: unknown[], pages: number, confirmed: boolean): Promise<{ kind: string; pages?: number; reason?: string }> }
@@ -68,6 +68,7 @@ test('Escape cancels the print sheet before any document is built', async () => 
   const sheet = card.getByRole('dialog', { name: 'Print print-cancel.txt' })
   await expect(sheet).toBeVisible()
   await expect(sheet.getByRole('button', { name: 'Close' })).toBeFocused()
+  expect(await axe(l.win)).toEqual([])
   await l.win.keyboard.press('Escape')
   await expect(sheet).toHaveCount(0)
   expect(l.pageErrors).toEqual([])

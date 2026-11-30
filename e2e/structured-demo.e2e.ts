@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { assertNetLog, debugStats, expectReleasedDocuments, finish, fixture, launch, recordClipboard, runCommand, stubOpenDialog, test, type TestHooks } from './app'
+import { assertNetLog, axe, debugStats, expectReleasedDocuments, finish, fixture, launch, recordClipboard, runCommand, stubOpenDialog, test, type TestHooks } from './app'
 import { imageJpeg, imagePng, imageWebp } from './image-fixtures'
 
 async function expectDistinctRows(card: import('@playwright/test').Locator, selector: string): Promise<void> {
@@ -23,6 +23,7 @@ test('JSON Tree preserves duplicate entries and verbatim numeric lexemes from an
   await expect(card.locator('.tree-number').filter({ hasText: '1e400' })).toBeVisible()
   await expect(card.locator('.tree-row').filter({ hasText: 'Duplicate key' })).toHaveCount(1)
   await expectDistinctRows(card, '.tree-row')
+  expect(await axe(live.win)).toEqual([])
   await card.getByRole('tab', { name: 'Raw', exact: true }).click()
   await expect(card.locator('[data-lens="raw"]')).toBeVisible()
   await card.getByRole('tab', { name: 'Tree', exact: true }).click()
@@ -50,6 +51,7 @@ test('YAML worker Tree retains tags, comments, 1.2 strings and an on-demand recu
   await expect(card.locator('.tree-alias')).toHaveText('*r')
   await expect(card.locator('.tree-alias')).toBeVisible()
   await expectDistinctRows(card, '.tree-row')
+  expect(await axe(live.win)).toEqual([]) // a fold open
   expect(live.pageErrors).toEqual([])
 })
 
@@ -90,8 +92,10 @@ test('generic JSONL Rows retains malformed lines and Table exposes source values
   await expectDistinctRows(card, '.jsonl-row')
   await card.getByRole('button', { name: 'Expand row 2', exact: true }).click()
   await expect(card.locator('.tree-number')).toHaveText('3.10')
+  expect(await axe(live.win)).toEqual([]) // one row expanded, one failed, one blank
   await card.getByRole('tab', { name: 'Table', exact: true }).click()
   await expect(card.locator('.jsonl-table')).toBeVisible()
+  expect(await axe(live.win)).toEqual([])
   await expect(card.getByRole('columnheader', { name: 'amount', exact: true })).toBeVisible()
   await expect(card.getByRole('cell', { name: '3.10', exact: true })).toBeVisible()
   expect(live.pageErrors).toEqual([])
@@ -272,10 +276,11 @@ test('Claude Transcript uses the full graph, nests tool results and preserves li
   await tool.locator('summary').click()
   await expect(tool.locator('.tree-number')).toHaveText('3.10')
   await expect(tool.locator('.transcript-tool-result strong').filter({ hasText: 'matched result' })).toBeVisible()
-  await expect(card.locator('.transcript-turn > h3').filter({ hasText: /^User$/ })).toHaveCount(1)
+  await expect(card.locator('.transcript-turn > h2').filter({ hasText: /^User$/ })).toHaveCount(1)
   await expect(card.getByRole('button', { name: '1 lines couldn’t be parsed · View in Rows', exact: true })).toBeVisible()
   await card.getByRole('checkbox', { name: 'Show 2 session events', exact: true }).check()
   await expect(card.locator('.session-event')).toHaveCount(2)
+  expect(await axe(live.win)).toEqual([]) // a tool call expanded, the session events shown
   expect(live.pageErrors).toEqual([])
 })
 
@@ -305,7 +310,7 @@ test('OpenAI dataset Transcript keeps conversations separate and tool results un
   await expect(tool.locator('.tree-key')).toHaveText(['exact: '])
   await expect(tool.locator('.tree-number')).toHaveText('3.10')
   await expect(tool.locator('.transcript-tool-result').getByText('Dataset result fixture', { exact: true })).toBeVisible()
-  await expect(card.locator('.transcript-turn > h3').filter({ hasText: /^Tool$/ })).toHaveCount(0)
+  await expect(card.locator('.transcript-turn > h2').filter({ hasText: /^Tool$/ })).toHaveCount(0)
   expect(live.pageErrors).toEqual([])
 })
 
@@ -828,7 +833,7 @@ test('a branch whose first record is a hidden tool result is labelled and anchor
   await expect(branch.locator('summary').first()).toHaveText('1 message on another branch')
   await expect(branch).not.toHaveAttribute('data-line')
   await branch.locator('summary').first().click()
-  await expect(branch.locator('.transcript-turn > h3')).toHaveText(['Assistant'])
+  await expect(branch.locator('.transcript-turn > h2')).toHaveText(['Assistant'])
   await expect(branch.getByText('Branch reply fixture', { exact: true })).toBeVisible()
   const tool = card.locator('.transcript-tool[data-tool-id="tool1"]')
   await tool.locator('summary').click()

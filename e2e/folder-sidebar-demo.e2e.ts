@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { FIXTURES, finish, launch, stubOpenDialog, test, waitRendered } from './app'
+import { FIXTURES, axe, finish, launch, stubOpenDialog, test, waitRendered } from './app'
 import { armPlaceProbe, readPlaceProbe } from './place-probe'
 
 function makeFolderFixture(): string {
@@ -187,6 +187,10 @@ test('folder refresh discovers new files, resize stays bounded, and removal reta
     await win.keyboard.press('ArrowRight')
     await expect(separator).toHaveAttribute('aria-valuenow', '196')
     await expect(win.getByRole('tree', { name: 'Files' })).toBeVisible()
+    // The sidebar open over a Rendered card, a small folder expanded. Left out: axe's label-content-name-mismatch reads an
+    // expanded folder's treeitem as its whole subtree (its role="group" of children) and so finds its aria-label, which
+    // is its own row's name, short of the visible text. This pins that one rule on those two nodes (the root and docs).
+    expect(await axe(win)).toEqual(['serious label-content-name-mismatch: .folder-root | div[aria-label="docs"]'])
 
     writeFileSync(join(root, 'docs', 'New.md'), '# New file\n')
     await win.getByRole('button', { name: `Refresh ${basename(root)}` }).click()

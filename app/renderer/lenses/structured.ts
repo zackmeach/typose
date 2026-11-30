@@ -91,7 +91,7 @@ export class StructuredLens {
   constructor(host: HTMLElement, private readonly core: CoreClient, private readonly opened: Opened,
     private readonly source: StructuredSource, private readonly mode: StructuredMode, private readonly options: Options) {
     this.lines = opened.lines; this.indexed = opened.indexed; this.size = opened.size
-    this.element.tabIndex = 0; this.element.dataset.mode = mode; this.element.setAttribute('aria-label', `${mode === 'tree' ? 'Tree' : mode === 'rows' ? 'Rows' : mode === 'table' ? 'Table' : 'Transcript'} view`)
+    this.element.tabIndex = 0; this.element.dataset.mode = mode; if (mode === 'rows') this.element.setAttribute('role', 'tree'); this.element.setAttribute('aria-label', `${mode === 'tree' ? 'Tree' : mode === 'rows' ? 'Rows' : mode === 'table' ? 'Table' : 'Transcript'} view`)
     this.element.append(this.content); host.append(this.element)
     this.find = new SourceFind(host, this.element, core, opened, options.budget ?? undefined, (line, hit) => this.reveal(line, hit?.start), options.onFrozen)
     this.element.addEventListener('keydown', this.key)
@@ -131,6 +131,7 @@ export class StructuredLens {
         if (root) {
           this.mounted = 0
           const row = await this.treeNode(root, 0, '$', undefined, 2)
+          row.setAttribute('role', 'tree') // not the whole view: the problem buttons after it are no treeitems
           if (!this.stopped) this.content.append(row)
         }
         this.showProblems()
@@ -287,7 +288,7 @@ export class StructuredLens {
     if (record) return this.row(record)
     const wrapper = el('div', undefined, 'jsonl-entry'), row = el('div', undefined, `jsonl-row ${record === null ? 'jsonl-blank' : 'jsonl-pending'}`)
     wrapper.dataset.line = String(line); wrapper.dataset.state = record === null ? 'blank' : 'pending'
-    row.tabIndex = 0; row.setAttribute('role', 'row')
+    row.tabIndex = 0; row.setAttribute('role', 'treeitem')
     row.append(el('span', undefined, 'jsonl-gap'), el('span', String(line + 1), 'jsonl-number'), el('span', record === null ? 'blank line' : '…', 'text'))
     wrapper.append(row); return wrapper
   }
@@ -305,6 +306,7 @@ export class StructuredLens {
   private async toggleRow(record: StructuredRow, wrapper: HTMLElement, expand: HTMLButtonElement): Promise<void> {
     if (wrapper.querySelector(':scope > .jsonl-detail')) { this.collapse(record.line, wrapper); return }
     const panel = el('div', undefined, 'jsonl-detail')
+    panel.setAttribute('role', 'group')
     wrapper.append(panel); expand.replaceChildren(iconElement('chevron-down')); expand.setAttribute('aria-expanded', 'true')
     if (this.mode === 'rows') {
       this.expanded.set(record.line, wrapper); this.resize?.observe(wrapper)
@@ -439,7 +441,7 @@ export class StructuredLens {
   private row(record: StructuredRow): HTMLElement {
     const wrapper = el('div', undefined, 'jsonl-entry'), line = el('div', undefined, `jsonl-row ${record.status === 'failed' ? 'structured-problem' : ''}`)
     const chosen = this.selected?.start === record.span.start && this.selected.end === record.span.end
-    line.tabIndex = 0; line.setAttribute('role', 'row'); line.setAttribute('aria-selected', String(chosen)); wrapper.dataset.line = String(record.line); wrapper.dataset.state = 'ready'
+    line.tabIndex = 0; line.setAttribute('role', 'treeitem'); line.setAttribute('aria-selected', String(chosen)); wrapper.dataset.line = String(record.line); wrapper.dataset.state = 'ready'
     const closed: IconName = record.status === 'failed' ? 'error' : 'chevron-right', expand = el('button', undefined, 'jsonl-expand')
     expand.append(iconElement(closed)); expand.type = 'button'; expand.dataset.closed = closed; expand.disabled = !record.root && !large(record); expand.setAttribute('aria-label', `Expand row ${record.line + 1}`); expand.setAttribute('aria-expanded', 'false')
     const time = el('time', clock(record.timestamp), 'jsonl-time'), type = el('span', record.type ?? '', 'jsonl-type csv-value-pill')

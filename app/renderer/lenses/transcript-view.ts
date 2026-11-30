@@ -412,7 +412,7 @@ export class TranscriptView {
     turn.dataset.transcriptItem = String(item.id)
     turn.append(
       make(
-        system ? 'summary' : 'h3',
+        system ? 'summary' : 'h2',
         system
           ? 'System prompt'
           : `${item.role ? item.role[0]!.toUpperCase() + item.role.slice(1) : 'Unknown'}${item.timestamp ? ' · ' + item.timestamp : ''}`

@@ -3,7 +3,7 @@
 import { expect, type ElementHandle, type Locator, type Page } from '@playwright/test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { cleanups, debugStats, finish, fixture, FIXTURES, launch, test, waitIndexed, waitRendered } from './app'
+import { axe, cleanups, debugStats, finish, fixture, FIXTURES, launch, test, waitIndexed, waitRendered } from './app'
 import { closeCleanly, launchPackaged } from './packaged'
 
 function makeLinkFixtures(sourceName: string, destinationName: string): { source: string; destination: string } {
@@ -80,6 +80,7 @@ test('local-link preview closes with button, Escape, or Ctrl+W and transfers its
   let { dialog, link, source: sourceState } = await openPreview(win, card)
   await expect(dialog.getByRole('heading', { name: 'Peek destination B', exact: true })).toBeVisible()
   await waitRendered(dialog)
+  expect(await axe(win)).toEqual([])
   await expectSourceStable(card, sourceState)
   let previewIds = Object.keys((await debugStats(win)).charges).sort()
   expect(previewIds).toHaveLength(2)

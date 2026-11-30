@@ -5,6 +5,7 @@ import { menuLabels } from './menu-fixture'
 import { type Page, expect } from '@playwright/test'
 import { closeSync, openSync, writeSync } from 'node:fs'
 import { type Launched, axe, finish, fixture, launch, test, visibleRows, waitIndexed, waitOpen } from './app'
+import { query } from './find-ui'
 import { HT, hitTest, uiaNodes, uiaTree } from './win32'
 
 const MAC = process.platform === 'darwin'
@@ -273,6 +274,11 @@ test('axe finds no violations on the chrome: empty, with Raw, with ☰ open, and
   const l = await opened()
   const { app, win } = l
   report.raw = await axe(win)
+  await query(win, win.locator('body'), 'line')
+  await expect(win.locator('.raw-find-excerpt')).toBeAttached({ timeout: 30_000 })
+  report.find = await axe(win)
+  await win.keyboard.press('Escape')
+  await expect(win.getByRole('search')).toHaveCount(0)
   if (!MAC) {
     await win.getByRole('button', { name: 'Menu', exact: true }).click()
     await expect(win.getByRole('menu')).toBeVisible()
@@ -283,7 +289,7 @@ test('axe finds no violations on the chrome: empty, with Raw, with ☰ open, and
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(2))
   await expect.poll(() => win.evaluate(() => innerWidth)).toBe(width / 2)
   report.zoom = await axe(win)
-  expect(report).toEqual({ empty: [], raw: [], ...(MAC ? {} : { menu: [] }), zoom: [] })
+  expect(report).toEqual({ empty: [], raw: [], find: [], ...(MAC ? {} : { menu: [] }), zoom: [] })
   await finish(l)
 })
 

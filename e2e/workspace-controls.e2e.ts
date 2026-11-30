@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { finish, fixture, launch, runCommand, stubOpenDialog, test } from './app'
+import { axe, finish, fixture, launch, runCommand, stubOpenDialog, test } from './app'
 import { SHOW } from './menu-fixture'
 import { emptySession } from '../app/shared/session'
 
@@ -49,6 +49,7 @@ test('palette opens Settings and persists live themes while preserving hand-writ
   await live.win.getByRole('combobox', { name: 'Search commands' }).fill('Settings')
   await live.win.keyboard.press('Enter')
   await expect(live.win.getByRole('tab', { name: 'Settings', exact: true })).toHaveAttribute('aria-selected', 'true')
+  expect(await axe(live.win)).toEqual([])
   await live.win.getByRole('button', { name: 'Always light', exact: true }).click()
   await expect(live.win.locator('html')).toHaveAttribute('data-theme', 'light')
   await expect.poll(() => readFileSync(config, 'utf8')).toContain('theme_mode  = "light" # Keep this note')

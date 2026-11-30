@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { finish, fixture, launch, recordClipboard, test } from './app'
+import { axe, finish, fixture, launch, recordClipboard, test } from './app'
 import { closePackaged, launchPackaged, unrequested } from './packaged'
 import { query, ready } from './find-ui'
 
@@ -14,6 +14,7 @@ test('Grid sorts stably, finds in display order and copies full values for range
   const card = page.getByRole('region', { name: 'Reader card 1' })
   const grid = card.getByRole('grid', { name: 'CSV grid' })
   await expect(grid).toHaveAttribute('data-ready', '1', ready)
+  expect(await axe(page)).toEqual([])
   const header = grid.getByRole('columnheader', { name: 'rank', exact: true })
   const rows = grid.getByRole('row').filter({ has: page.getByRole('gridcell') })
   await header.focus()
@@ -38,6 +39,7 @@ test('Grid sorts stably, finds in display order and copies full values for range
   await page.keyboard.press('ControlOrMeta+c')
   await expect.poll(copied).toBe('South\nWest')
   const bar = await query(page, card, 'creek')
+  expect(await axe(page)).toEqual([]) // the Find bar open over the Grid
   await expect(bar.getByRole('status')).toHaveText('1 of 2', ready)
   await expect(rows.nth(0).locator('[aria-current="true"]')).toContainText('first creek')
   await page.keyboard.press('F3')
