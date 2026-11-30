@@ -1,8 +1,12 @@
 # Typose — POSIX capability spec (local-path rules on macOS and Linux)
 
-**Status:** design only, for the maintainer's decision. It defines security rules, so it takes effect only once he approves it. Every open point is in §5.
+**Status:** design only. The maintainer decided its open points on 2026-11-30 (§5). It defines security rules, which take effect as the POSIX implementation and the changes named in §5 are built.
 
-**Base:** `main` at `9b54177`. The code files cited were read at `4c23b59`; `git diff 4c23b59 9b54177` touches none of them. The design-brief lines cited were re-read at `9b54177`.
+**Base:** `main` at `9b54177`. The code files cited were read at `4c23b59`; `git diff 4c23b59 9b54177` touches none of them. Three things were re-read at `262405e`, `main` after #153:
+
+- `core/typose-core/src/store.rs`, `core/typose-core/src/doc.rs` and `e2e/session-restore.e2e.ts`, for the parts of W22 and W24 that #153 changed. Those parts say "at `262405e`"; every other citation of these files is at `4c23b59`.
+- The design brief. #153 changed two of its lines in place, so every line number cited still holds.
+- The tech design. #153 changed Z95 in place (`:106`); the sentence §3.5 quotes from it is unchanged.
 
 **How each POSIX claim is known.** Each one carries one of three marks:
 
@@ -20,7 +24,7 @@ The design brief promises:
 
 - "Every opened file is untrusted, including files written by your own agents." (`docs/superpowers/specs/2026-10-20-typose-design-brief.md:310`)
 - A local link opens inside Typose "only if the target is a **regular file of a supported format**" (design brief `:313`).
-- UNC paths and `smb://` URLs are never touched without a click (design brief `:324-325`), with one exception, accepted 2026-11-17: "an open file whose path reaches a share through a link is checked for growth about once a second" (`:325`, repeated in §7.9 at `:684`).
+- UNC paths and `smb://` URLs are never touched without a click: "Paths Typose never touches without a click: UNC paths (`\\host\…`, `//host/…`) and `smb://` URLs." (design brief `:324-325`). The brief's one exception, for an open file whose path reaches a share through a link, ended with #153 on 2026-11-30, which removed it there and from §7.9 (`:684`).
 - Device or special files are refused (design brief `:326`).
 - In indexing, "Symlinks and junctions are **not followed**." (design brief `:274`)
 - Relative links resolve against the file's folder, and a leading `/` against its root (design brief `:289-292`).
@@ -82,14 +86,14 @@ Each row is one check: what it stops, where it is, and the test that pins it. "e
 |---|---|---|---|---|
 | W20 | Links and images never name a share. W1 and W3 apply. The sanitizer makes `//host`, `\\host` and every scheme but http, https and mailto inert. For images it also refuses mailto, and every `file:` form except `file:///X:/`. | A render or click reaching a host and sending credentials | `core/typose-core/src/sanitize.rs:217-249` | `core/typose-core/src/sanitize.rs:383-402`, `:416-430`; `core/typose-core/src/local.rs:612-615` |
 | W21 | Capture proves the volume local (W10, W11). | A capability on a share | as W10 | as W10 |
-| W22 | Launch and live tail. `store::network` returns true for UNC paths. It also returns true for a drive letter that maps to the network redirector, directly or through a `subst` chain. It uses string work and `QueryDosDeviceW` only, so nothing is opened. It does not resolve links in the path. Restore leaves such roots and tabs unopened, and the live-tail poll skips them. On Unix it always returns false. | Touching a share at launch or once a second | `core/typose-core/src/store.rs:164-177`, `:238-320`; `app/renderer/App.tsx:195`; `app/renderer/ReaderCard.tsx:1588`; `app/renderer/follow.ts:44-46` | `core/typose-core/src/doc.rs:1453-1481`; `e2e/session-restore.e2e.ts:72`; `app/renderer/follow.test.ts:100` |
+| W22 | Launch and live tail. `store::network` returns true for UNC paths. It also returns true for a drive letter that maps to the network redirector, directly or through a `subst` chain. It uses string work and `QueryDosDeviceW`. Since #153 it also reads the links on the path's local part as W24 does and stops at the first share it reaches, so nothing on a share is opened (`store.rs:167-181`, `:255-273` at `262405e`). Restore leaves such roots and tabs unopened, and the live-tail poll skips them. On Unix it always returns false. | Touching a share at launch or once a second | `core/typose-core/src/store.rs:164-177`, `:238-320`; `app/renderer/App.tsx:195`; `app/renderer/ReaderCard.tsx:1588`; `app/renderer/follow.ts:44-46` | `core/typose-core/src/doc.rs:1453-1481`; `e2e/session-restore.e2e.ts:72`; `app/renderer/follow.test.ts:100`. Links, at `262405e`: `doc.rs:1502`, `:1537`; `e2e/session-restore.e2e.ts:104` |
 | W23 | Drops and hand-offs refuse network and device forms before anything touches them. | A drop or hand-off reaching a host | `app/main/launch.ts:42-55`; `app/main/handoff.ts:33-42` | `app/main/launch.test.ts:68`; `app/main/handoff.test.ts:62`, `:101` |
 
 ### 2.6 Devices, pipes and other non-files
 
 | # | Check | Stops | Where | Pinned by |
 |---|---|---|---|---|
-| W24 | A manual open is refused before it opens the file, in four steps. (1) The path form: `\\.\`, `\\?\` and `\??\`; pipe, mailslot and `IPC$` shares; reserved names in the last component. (2) The drive letter's DOS-device target, read with `QueryDosDeviceW`: pipe, mailslot and other device aliases are refused, and `subst` and redirector targets are translated. (3) Every link in the path, resolved as text from its own attributes and target, up to 32 links. The target is never opened, but the attributes of each component of the path it leads to are read (`store.rs:370`, `:388`). (4) A query-only open, and "a folder" or "not a regular file". | Connecting to a pipe server; opening a device | `core/typose-core/src/store.rs:129-144`, `:182-236`, `:264-392` | `core/typose-core/src/doc.rs:1176-1217`, `:1329-1375`, `:1483-1509` |
+| W24 | A manual open is refused before it opens the file, in four steps. (1) The path form: `\\.\`, `\\?\` and `\??\`; pipe, mailslot and `IPC$` shares; reserved names in the last component. (2) The drive letter's DOS-device target, read with `QueryDosDeviceW`: pipe, mailslot and other device aliases are refused, and `subst` and redirector targets are translated. (3) Every link in the path, resolved as text from its own attributes and target, up to 32 links. The target is never opened, but the attributes of each component of the path it leads to are read (`store.rs:370`, `:388`). Since #153, a target that reaches a share ends the walk with "a link to a network share" before anything on the share is queried (`store.rs:241-243` at `262405e`). A manual open does not take that answer as a refusal: it goes on to the path, as an open of a UNC path does (`store.rs:134-146`, `doc.rs:238-241` at `262405e`). (4) A query-only open, and "a folder" or "not a regular file". | Connecting to a pipe server; opening a device | `core/typose-core/src/store.rs:129-144`, `:182-236`, `:264-392` | `core/typose-core/src/doc.rs:1176-1217`, `:1329-1375`, `:1483-1509`. Links to a share, at `262405e`: `doc.rs:1524`, `:1573` |
 | W25 | The open refuses a handle that isn't a disk file. On Windows: `GetFileType` must be disk, the file must be regular, and identification QoS is used. On Unix: `O_NONBLOCK`, then `fstat` must say regular. | A path swapped to a pipe or FIFO after W24 | `core/typose-core/src/store.rs:407-432` | `core/typose-core/src/doc.rs:1571-1585` (Unix FIFO); `e2e/open-paths.e2e.ts:149` (not on Windows) |
 | W26 | Later checks of a manual document run W24's link walk again before their by-path stat. The index reopens the handle, never the path. | A path re-pointed at a pipe after the open | `core/typose-core/src/doc.rs:603-615`; `core/typose-core/src/store.rs:691-713` | `core/typose-core/src/doc.rs:1511-1569` |
 | W27 | The by-path windows. See the paragraph below. | — | `core/typose-core/src/store.rs:134-149`, `:407-423`; `core/typose-core/src/doc.rs:235-249`, `:607-614`; `core/typose-core/src/local.rs:104-106`, `:400-410` | the races themselves: none |
@@ -240,7 +244,7 @@ The fallback applies only below a root. Root membership (§3.9) compares bytes e
 
 **Windows today.** Opening a Markdown file manually captures its drive root (W8–W12). Its relative links, and its `file:///X:/` links, may then reach any file on that drive (W5).
 
-**POSIX rule.** Pending OP1, the proposal is option (d): the source's mount, but never above the user's home folder when the source is under it.
+**POSIX rule.** OP1 decided option (d): the source's mount, but never above the user's home folder when the source is under it.
 
 - **The capability root.** It is the root of the mount that holds the source: the deepest mount point the mount table lists on the source's path (§3.5). On Linux 5.8+, `STATX_ATTR_MOUNT_ROOT` cross-checks it. `st_dev` changes are not used, because a btrfs subvolume changes `st_dev` without being a mount [doc D22]. Under (d), when the source lies under the home folder, the root is the deeper of that mount root and the home folder.
 - **"Under the home folder"** is decided by handle paths, not by the home string. The home folder from `getpwuid_r(getuid())` is opened through the capture walk below, and its handle's own path is read as the source's is. The source is under it if the source handle's path lies below that handle path. Where `/home` is a symlink (Fedora Silverblue's `/home → /var/home`, for example [doc D29]), the source's handle path never lies below the string `/home/…`, so a string test would silently turn (d) into (a).
@@ -300,7 +304,7 @@ So POSIX identity adds the birth time where the file system gives it:
 
 The existing size and modified-time baseline (`doc.rs:190-203`) and the chunk hashes (`store.rs:504-522`) still apply.
 
-**Saved-session format.** The validator accepts only `^[0-9a-f]{16}-[0-9a-f]{32}$`, and an invalid identity discards the whole saved session (`app/shared/session.ts:33`, `:47`). So the POSIX identity keeps that shape: `{A:016x}-{st_ino:016x}{birth:016x}`, with birth in nanoseconds since the epoch, or zero when absent. `A` is the open choice (OP4): `st_dev`, or zero. A session never moves between machines in normal use; if one did, the identity would not match, and the root would ask for Locate…, the safe outcome.
+**Saved-session format.** The validator accepts only `^[0-9a-f]{16}-[0-9a-f]{32}$`, and an invalid identity discards the whole saved session (`app/shared/session.ts:33`, `:47`). So the POSIX identity keeps that shape: `{A:016x}-{st_ino:016x}{birth:016x}`, with birth in nanoseconds since the epoch, or zero when absent. `A` is zero, as OP4 decided. A session never moves between machines in normal use; if one did, the identity would not match, and the root would ask for Locate…, the safe outcome.
 
 **Volume and subvolume roots.** A root that is itself a volume or subvolume root has a fixed inode number:
 
@@ -358,7 +362,7 @@ The test runs at two points:
 - before the capture walk crosses into a mount, on the table's type name;
 - after each directory open and on the source handle, on `fstatfs`: `f_type` on Linux, `f_flags` `MNT_LOCAL` and `f_fstypename` on macOS [doc D12].
 
-The proposed lists are in OP9:
+The lists are in OP9:
 
 - **Linux:** `f_type` values and mountinfo type names [doc D22] [doc D24].
 - **macOS:** both `MNT_LOCAL` and an allowlisted type name are required, and either alone fails. A type not on the list is refused even if it reports `MNT_LOCAL`. The names are [not confirmed: read them with `mount` on a Mac].
@@ -383,7 +387,7 @@ After capture, no walk can leave the root's mount (§3.1), so a root on a local 
 3. Otherwise `lstat` `prefix/next`. It now lies on a listed local file system, whether it is that system's own mount point or a name inside it.
 4. If it is a symlink, `readlink` it and splice the target in, at most 32 times, as `store.rs:202` allows. Each spliced component gets the same table test.
 
-This follows links; Windows' `network()` does not (OP8). A network answer leaves the tab or root unopened at launch with W22's words, "Not opened at launch" and Retry, and the live-tail poll skips it.
+This follows links, as Windows' `network()` has since #153 (OP8). A network answer leaves the tab or root unopened at launch with W22's words, "Not opened at launch" and Retry, and the live-tail poll skips it.
 
 **(3) A manual document's later checks.** Today a POSIX manual document's identity check stats its path by name (`doc.rs:614`, `:68-73`); `route_refusal` does nothing on Unix (`store.rs:187-191`). The rule makes the check a table-tested walk from `/`, as at restore.
 
@@ -395,7 +399,7 @@ Recording one mount is not enough. A network home reached by an automounter cros
 
 A document the user opened on a network mount keeps working, as a Windows manual open of a share does, and the live-tail poll skips it (W22).
 
-**This reverses a recorded behaviour on macOS and Linux.** Today only Windows skips network paths on the live-tail timer (design brief `:684`). On the other systems, tech design Z95 records that "a network mount can't be told from a local one and is checked like a local file" (tech design `:106`). The rule above skips them, so the maintainer is asked to change Z95's POSIX half (OP10).
+**This reverses a recorded behaviour on macOS and Linux.** Today only Windows skips network paths on the live-tail timer (design brief `:684`). On the other systems, tech design Z95 records that "a network mount can't be told from a local one and is checked like a local file" (tech design `:106`). The rule above skips them; the maintainer decided on 2026-11-30 to change Z95's POSIX half (OP10).
 
 **Hosted-runner test.**
 
@@ -477,7 +481,7 @@ The other cases keep today's words:
 - **`~`** is an ordinary name; W4 does not refuse it. `~/x.md` resolves to `‹source folder›\~\x.md`.
 - **A root opened later** does not reach an open document until Reload (W31).
 
-**Proposed rule.** It covers links, images, tool-call paths and quick-open picks alike; OP2 decides whether Windows changes to match.
+**Rule.** It covers links, images, tool-call paths and quick-open picks alike; OP2 decides whether Windows changes to match.
 
 An absolute path is any of these:
 
@@ -578,46 +582,56 @@ These are the rules that bind tool-call path links on Windows today, so the feat
 7. **Nothing at render.** A tool-call path opens or probes nothing until it is clicked. An unresolvable link is marked after a failed click, as links are today (design brief `:939`, `:989`).
 8. **Roots are matched at the click** (§3.9), so a root added later works without reopening the transcript.
 
-## 5. Open points for the maintainer
+## 5. Decisions
 
-- [ ] **OP1. What replaces the drive capability for manual opens on POSIX (§3.3).**
+- [x] **OP1. What replaces the drive capability for manual opens on POSIX (§3.3).**
+  - **Decided 2026-11-30: (d).**
   - (a) *The source's mount.* Parity with Windows' drive. It costs a mount-root lookup, and on macOS a firmlink question (§3.3). On a single-partition Linux install it means `/`, so a manual Markdown file's links and images reach `/etc` and other users' world-readable home folders. Windows' default profile permissions usually keep other users' folders closed [not confirmed: read another user's profile ACL on Windows].
   - (b) *The source's own folder and below.* Simplest. `../x` links from a manually opened file break unless its folder's parent is a root.
   - (c) *No capability outside a root.* Strictest. Every link from a manual file breaks until its folder is added.
   - (d) *The source's mount, but never above the user's home folder when the source is under it.* It keeps `../` links working within the home folder, and keeps manual files under it out of `/etc` and other users' homes. Files outside the home folder get (a). "Under" compares handle paths: the source's against the home folder's own (§3.3), never the `getpwuid_r` string. Where `/home` is a symlink, the string would never match, and (d) would silently become (a).
   - **Recommendation:** (d). Links keep working as on Windows for the common case, without the reach (a) has on a one-partition install.
-- [ ] **OP2. Absolute paths: which roots count, and does Windows change (§3.9).**
+- [x] **OP2. Absolute paths: which roots count, and does Windows change (§3.9).**
+  - **Decided 2026-11-30: (a).**
+  - The Windows change itself is a later pull request with its own review; this decision is the rule.
   - (a) *Any open root, for every source, on every OS.* Windows narrows: a manual source loses `file:///C:/…` anywhere on its drive, images included, and a folder source gains other roots. Users would read about it in the link's own refusal ("Not inside an open folder · add its folder to open it") and in the release's `CHANGELOG.md` entry, which is its notes (`docs/release-checklist.md:8`). It costs one Windows PR to a security rule. Whether quick-open picks on Windows also move from Z90's by-path open to §3.10's walk through their root belongs here too.
   - (b) *Any open root on POSIX only.* Windows keeps today's rule, and the two systems differ.
   - (c) *The source's own root or mount, as Windows does today.* Tool-call paths from a transcript outside a root never open.
   - **Recommendation:** (a). One rule for every OS and for tool-call links, and the drive-wide `file:` reach goes away. Picks on Windows can follow later.
-- [ ] **OP3. A symlink above the capture point (§3.3).**
+- [x] **OP3. A symlink above the capture point (§3.3).**
+  - **Decided 2026-11-30: (a).**
   - (a) *Follow it at capture*, by the capture walk's own `readlinkat` and splice, with the table test at every step. macOS `/tmp` and `/var`, and a symlinked `/home`, then work as roots and sources. POSIX then differs from Windows. Restore re-captures with the same walk, never by a by-path open after a separate test.
   - (b) *Refuse, as Windows does for a junction.* Roots and Markdown links under such paths never work.
   - **Recommendation:** (a). The follow happens only in the capture walk, and every later walk refuses links.
-- [ ] **OP4. The POSIX root identity (§3.4).** Both options keep the existing 16-32 hex shape, so the validator does not change.
+- [x] **OP4. The POSIX root identity (§3.4).** Both options keep the existing 16-32 hex shape, so the validator does not change.
+  - **Decided 2026-11-30: (b).**
   - (a) *`st_dev`, then `st_ino` and birth time.* The closest analog. If device numbers change across reboots, it causes a spurious "Folder changed · Locate…" [not confirmed: how often they change on macOS]. btrfs gives each subvolume its own device number [doc D22], one more source of change.
   - (b) *Zero, then `st_ino` and birth time.* Never spurious after a reboot. It mistakes a new folder at the same path for the old one only if its inode number and birth time both match, or, where birth time is absent, its inode number alone. That is likely for a root that is a volume or subvolume root, whose inode number is fixed: ext4 2, FAT 1, a btrfs subvolume 256. A FAT root has no timestamps at all, so any FAT volume mounted at that path matches [doc D22]. A false "same" grants the sidebar's read-only listing and opening of whatever now sits at the remembered path.
   - **Recommendation:** (b). A false "changed" costs a Locate on every affected reboot. A false "same" needs another volume at the exact path the user chose, and grants only read access to it.
-- [ ] **OP5. FUSE mounts (§3.5).**
+- [x] **OP5. FUSE mounts (§3.5).**
+  - **Decided 2026-11-30: (a).**
   - (a) *Not local.* No capability, and not opened at launch. Every FUSE mount loses roots and links: fuse, fuseblk and virtiofs all report `FUSE_SUPER_MAGIC` [doc D22]. That includes local encryption overlays, `ntfs-3g` volumes and virtiofs shares [not confirmed: which drives each distribution mounts through fuseblk].
   - (b) *Local.* A FUSE server may hang reads, see every access, or reach the network (sshfs), and Typose cannot tell which.
   - **Recommendation:** (a).
-- [ ] **OP6. A dataless file on a manual open (§3.6).**
+- [x] **OP6. A dataless file on a manual open (§3.6).**
+  - **Decided 2026-11-30: (a).**
   - (a) *Refuse, and say so.* The user downloads it in Finder. POSIX is then stricter than a Windows manual open.
   - (b) *A Download button.* It runs one read on one thread with the policy ON at thread scope [doc D9]. It costs a separate read path and a progress state.
   - **Recommendation:** (a) now, (b) only if users ask.
-- [ ] **OP7. Privacy prompts raised by images (§3.8).**
+- [x] **OP7. Privacy prompts raised by images (§3.8).**
+  - **Decided 2026-11-30: (b).**
   - (a) *Allow.* An image under another protected folder raises a system prompt at render, which nobody clicked for.
   - (b) *Refuse an image* whose path lies under a protected location other than the source's own, with "Image not loaded · in a protected folder". The locations are Desktop, Documents, Downloads, iCloud Drive and, if the run in §3.8 confirms the prompt, other apps' containers under `~/Library/Containers` [doc D27]. It costs a lexical check against those paths.
   - **Recommendation:** (b). A document should not be able to make macOS ask the user for access.
-- [ ] **OP8. Windows: links to shares at restore and in later checks (§2.5, W22, W26).** The maintainer decided this point on 2026-11-30, choosing option (a); it is being fixed in its own change.
-  - **The restore half is open.** `store::network` judges UNC and drive mappings only (`store.rs:238-254`), and W24 resolves links as text, reading the attributes along the path a link leads to (`store.rs:388`). So restoring a manual tab whose path passes through a link to a share would reach the share at launch. This comes from reading the code.
-  - **The live-tail half is already decided.** Design brief `:325` and `:684` accept that a file whose path reaches a share through a link is checked about once a second.
+- [x] **OP8. Windows: links to shares at restore and in later checks (§2.5, W22, W26).** The maintainer decided this point on 2026-11-30, choosing option (a); it was fixed on `main` by #153 on 2026-11-30. That change ends the route walk at a link whose target is a share, before anything on the share is queried, makes `store::network` follow the links on a path's local part, and removes the brief's exception sentences.
+  - **Decided 2026-11-30: (a).**
+  - **The restore half was open.** At `9b54177`, `store::network` judged UNC and drive mappings only (`store.rs:238-254`), and W24 resolved links as text, reading the attributes along the path a link leads to (`store.rs:388`). So restoring a manual tab whose path passed through a link to a share would have reached the share at launch. This came from reading the code.
+  - **The live-tail half was already decided.** Design brief `:325` and `:684` accepted, until #153, that a file whose path reaches a share through a link is checked about once a second.
   - (a) *In `route_refusal`, refuse a link whose target is a share before anything touches the target*, at restore and in every later identity check (W26). This also retires the `:325` exception: such files freeze instead of following. It costs one small Windows PR to a security path.
   - (b) *Leave it.* Restore keeps the gap, and the exception stays.
   - **Recommendation:** (a). It brings Windows in line with the POSIX rule in §3.5.
-- [ ] **OP9. The local file-system allowlist (§3.5).** Only these types may hold a capability; every other type is refused.
+- [x] **OP9. The local file-system allowlist (§3.5).** Only these types may hold a capability; every other type is refused.
+  - **Decided 2026-11-30: (a).**
 
   | File system | Linux `f_type` | Linux mountinfo type | How known |
   |---|---|---|---|
@@ -644,9 +658,11 @@ These are the rules that bind tool-call path links on Windows today, so the feat
   - (b) *A narrower list*, dropping overlay, tmpfs, squashfs and zfs. Container and live-session roots, and ZFS homes, lose roots.
   - (c) *A wider list.* Each addition is one more type whose locality is assumed.
   - **Recommendation:** (a).
-- [ ] **OP10. The live-tail poll on a network mount on macOS and Linux (§3.5).** Today's recorded behaviour polls it: only Windows skips network paths on the timer (design brief `:684`), and elsewhere "a network mount can't be told from a local one and is checked like a local file" (tech design `:106`, Z95).
+- [x] **OP10. The live-tail poll on a network mount on macOS and Linux (§3.5).** Today's recorded behaviour polls it: only Windows skips network paths on the timer (design brief `:684`), and elsewhere "a network mount can't be told from a local one and is checked like a local file" (tech design `:106`, Z95).
+  - **Decided 2026-11-30: (a).**
+  - The change to Z95's POSIX half is itself a later pull request with its own review; this decision is the rule.
   - (a) *Skip it,* as Windows does, now that §3.5's mount table can tell a network mount from a local one. A file on a share stops following on its own and grows only on Retry or a read, as W22 does on Windows. Z95's POSIX half changes.
-  - (b) *Keep polling it*, as Z95 records. The share is touched about once a second without a click, beyond the one exception `:325` accepts.
+  - (b) *Keep polling it*, as Z95 records. The share is touched about once a second without a click, beyond the one exception `:325` accepted until #153.
   - **Recommendation:** (a). It applies the brief's no-click rule (`:324-325`) on every OS now that POSIX can tell.
 
 ## 6. Not covered
