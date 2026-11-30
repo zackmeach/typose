@@ -398,7 +398,7 @@ test('a Codex session opens in Transcript: turns in file order, reasoning behind
   await expect(transcript.getByText('One file: notes.md', { exact: true })).toBeVisible({ timeout: 30_000 })
   await settled(win)
   // The output is never a turn of its own; the records outside the conversation are session events, hidden.
-  await expect(transcript.locator('.transcript-turn > h3')).toHaveText([/^User · /, /^Assistant · /, /^Assistant · /, /^Assistant · /])
+  await expect(transcript.locator('.transcript-turn > h2')).toHaveText([/^User · /, /^Assistant · /, /^Assistant · /, /^Assistant · /])
   await expect(transcript.locator('.transcript-turn[data-line="6"]')).toHaveCount(0)
   await expect(transcript.getByText('Show 3 session events')).toBeVisible()
   await expect(transcript.locator('.transcript-turn[data-line="3"] > details > summary')).toHaveText(['Thinking', 'Message metadata'])

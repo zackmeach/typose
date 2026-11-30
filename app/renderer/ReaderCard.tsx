@@ -1734,7 +1734,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         {printPlan ? (() => {
           const range = selectedPrintRange(printPlan)
           const pages = range?.pages ?? 0
-          return <FocusScope contain restoreFocus><form className="print-sheet" role="dialog" aria-modal="true" aria-labelledby={`print-title-${id}`} onSubmit={event => { void submitPrint(event) }}>
+          return <FocusScope contain restoreFocus><div className="print-sheet" role="dialog" aria-modal="true" aria-labelledby={`print-title-${id}`}><form onSubmit={event => { void submitPrint(event) }}>
             <h2 id={`print-title-${id}`}>Print {path ? fileName(path) : 'document'}</h2>
             <p>{printPlan.total.toLocaleString()} {printPlan.unit}s · estimated {printPlan.totalPages.toLocaleString()} pages</p>
             <fieldset disabled={printBusy || !printPlan.indexed}>
@@ -1754,7 +1754,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
               <button type="button" autoFocus onClick={closePrint}>{printBusy ? 'Cancel' : 'Close'}</button>
               <button type="submit" disabled={printBusy || !printPlan.indexed || !range || pages > 50 && !printConfirmed}>Continue to print…</button>
             </div>
-          </form></FocusScope>
+          </form></div></FocusScope>
         })() : null}
         {sheet ? <ModalOverlay isOpen isDismissable className="handoff-overlay" onOpenChange={open => { if (!open) setSheet(null) }}>
           <Modal className="handoff-sheet">
