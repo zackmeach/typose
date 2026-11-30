@@ -65,7 +65,7 @@ export interface Addon {
   openDoc(path: string): Doc
   captureFolder?(path: string, id: string): NativeFolderRoot
   setEncodingFallback?(utf8: boolean): void
-  /** UNC, or a drive letter the network redirector serves; nothing is opened. */
+  /** UNC, or a drive letter the network redirector serves, named or reached through a link; nothing on a share is opened. */
   networkPath?(path: string): boolean
   /** A new cancel flag, for one page read or one index job (plan C5, C6). */
   cancelFlag(): Cancel

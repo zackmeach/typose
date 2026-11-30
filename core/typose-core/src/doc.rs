@@ -11,7 +11,7 @@ use std::time::SystemTime;
 
 use crate::budget::{OverBudget, Reservation};
 use crate::local::{LocalError, LocalRoute};
-use crate::store::{ByteStore, CACHE_CHUNKS, NotRegular, StoreError, refusal, route_refusal};
+use crate::store::{ByteStore, CACHE_CHUNKS, NotRegular, SHARE, StoreError, refusal, route_refusal};
 
 thread_local! {
     /// The document whose identity check `Document::batch` holds to the end of its page, on this thread.
@@ -222,6 +222,9 @@ pub struct Document {
     local: Option<LocalRoute>,
     /// A derived document must never regain ordinary pathname access, including after Reload.
     local_only: bool,
+    /// The open's walk found the path reaching a share through a link (`SHARE`), and the open went on, as one of a UNC
+    /// path does. Its identity checks then go on to the path as that one's do.
+    share: bool,
     /// Pays for the path, the freeze reason and the structures. Declared last, so it's released after them.
     metadata: Reservation,
 }
@@ -232,7 +235,8 @@ impl Document {
     }
 
     pub fn open_with(path: &Path, cache_chunks: usize, generation: u32) -> Result<Document, DocError> {
-        if let Some(why) = refusal(path).map_err(DocError::Io)? {
+        let route = refusal(path).map_err(DocError::Io)?;
+        if let Some(why) = route.filter(|&why| why != SHARE) {
             return Err(DocError::Refused(why.into())); // before the path is opened
         }
         // Identity and bytes from one handle: a second open of the path could reach a file swapped in between.
@@ -258,6 +262,7 @@ impl Document {
             frozen: Mutex::new(None),
             local,
             local_only: false,
+            share: route.is_some(),
             metadata,
         })
     }
@@ -285,6 +290,7 @@ impl Document {
             frozen: Mutex::new(None),
             local: Some(route),
             local_only: true,
+            share: false,
             metadata,
         })
     }
@@ -606,8 +612,11 @@ impl Document {
         }
         // `FileId::of` opens the path. Since the open, the path or a link or drive letter in it may have been swapped
         // to reach a pipe, so the route is checked first, as the open checked it (plan PR 4).
+        // A path that reaches a share through a link goes on to be checked, as a UNC path is, only in a document opened
+        // that way; in any other it has changed, and nothing on the share is queried.
         match route_refusal(&self.path) {
             Ok(None) => {}
+            Ok(Some(SHARE)) if self.share => {}
             Ok(Some(why)) => return Err(self.freeze(format!("changed on disk: now {why}"))),
             Err(e) => return Err(self.freeze(format!("unavailable: {e}"))),
         }
@@ -1478,6 +1487,107 @@ mod tests {
         let scratch = Scratch::new("network-subst");
         let _drive = DosDevice::define(letter, &scratch.0.to_string_lossy(), false);
         assert!(!network(&path));
+    }
+
+    /// The share the link tests reach, at an address no connection goes to. The walk never queries it: in tests a
+    /// query of a share fails before anything is sent (`store::windows::reparse_point`).
+    #[cfg(windows)]
+    const NO_SHARE: &str = r"\??\UNC\0.0.0.0\typose-no-such-share";
+
+    /// Brief §4.6: a path that reaches a share through a link is a network path, through a chain of links or a link to
+    /// a drive the network redirector serves too, and nothing on the share is queried to find that out. A link to a
+    /// local folder isn't one.
+    #[cfg(windows)]
+    #[test]
+    fn a_path_through_a_link_to_a_share_is_network() {
+        use crate::store::network;
+        let scratch = Scratch::new("network-link");
+        let real = scratch.0.join("real");
+        fs::create_dir(&real).unwrap();
+        fs::write(real.join("x.md"), b"local").unwrap();
+        junction(&scratch.0.join("local"), &format!(r"\??\{}", real.display()));
+        assert!(!network(&scratch.0.join(r"local\x.md")));
+        junction(&scratch.0.join("share"), NO_SHARE);
+        junction(&scratch.0.join("chain"), &format!(r"\??\{}", scratch.0.join("share").display()));
+        let _turn = DRIVES.lock().unwrap_or_else(|e| e.into_inner());
+        let letter = DosDevice::free_letter();
+        let _drive = DosDevice::define(letter, r"\Device\Mup\0.0.0.0\typose-no-such-share", true);
+        junction(&scratch.0.join("drive"), &format!(r"\??\{letter}:\"));
+        for link in ["share", "chain", "drive"] {
+            assert!(network(&scratch.0.join(link).join("x.md")), "{link}");
+        }
+    }
+
+    /// The walk stops at a link whose target reaches a share, and answers so; it queries nothing on the share.
+    #[cfg(windows)]
+    #[test]
+    fn the_walk_stops_at_a_link_to_a_share() {
+        let scratch = Scratch::new("walk-link");
+        junction(&scratch.0.join("share"), NO_SHARE);
+        junction(&scratch.0.join("chain"), &format!(r"\??\{}", scratch.0.join("share").display()));
+        for link in ["share", "chain"] {
+            assert_eq!(route_refusal(&scratch.0.join(link).join(r"a\x.md")).unwrap(), Some(SHARE), "{link}");
+        }
+    }
+
+    /// A link whose target names a server and no share is read as the network path it is, with or without a trailing
+    /// separator on the target. The server is at an address no connection goes to.
+    #[cfg(windows)]
+    #[test]
+    fn a_link_to_a_server_with_no_share_is_a_network_path() {
+        use crate::store::network;
+        let scratch = Scratch::new("server-link");
+        for (name, target) in [("bare", r"\??\UNC\0.0.0.0"), ("slash", r"\??\UNC\0.0.0.0\")] {
+            let link = scratch.0.join(name);
+            junction(&link, target);
+            let path = link.join(r"typose-no-such-share\x.md");
+            assert!(network(&path), "{name}");
+            assert_eq!(route_refusal(&path).unwrap(), Some(SHARE), "{name}");
+        }
+    }
+
+    /// A document opened through a link to a local folder, whose link then comes to reach a share, is refused as
+    /// changed at live tail's check and at its next read, and nothing on the share is queried.
+    #[cfg(windows)]
+    #[test]
+    fn a_local_document_whose_path_comes_to_reach_a_share_is_refused_as_changed() {
+        let scratch = Scratch::new("swap-share");
+        let (real, link) = (scratch.0.join("real"), scratch.0.join("j"));
+        fs::create_dir(&real).unwrap();
+        fs::write(real.join("x.log"), b"local\n").unwrap();
+        junction(&link, &format!(r"\??\{}", real.display()));
+        let doc = Document::open(&link.join("x.log")).unwrap();
+        assert_eq!(doc.read(1, 0, 6).unwrap(), b"local\n");
+        fs::remove_dir(&link).unwrap(); // the junction, not its target
+        junction(&link, NO_SHARE);
+        let why = format!("changed on disk: now {SHARE}");
+        assert!(matches!(doc.extend(), Err(DocError::Frozen(w)) if w == why));
+        assert!(matches!(doc.read(1, 0, 6), Err(DocError::Frozen(w)) if w == why));
+    }
+
+    /// A click's open of a path that reaches a share through a link goes on to the path, as a UNC path's does: the walk
+    /// doesn't refuse it, and the open itself answers (here, that the share can't be reached). Once open, such a
+    /// document's identity checks go on to the path too.
+    #[cfg(windows)]
+    #[test]
+    fn an_explicit_open_through_a_link_to_a_share_goes_on_as_a_unc_open_does() {
+        let scratch = Scratch::new("open-share");
+        let (real, link) = (scratch.0.join("real"), scratch.0.join("j"));
+        junction(&link, NO_SHARE);
+        let opened = Document::open(&link.join("x.log"));
+        assert!(matches!(opened, Err(DocError::Io(_))), "{:?}", opened.map(|_| ()));
+        // The open's own `share` assignment is checked by reading only; the lines below set the field by hand.
+        // No open here reaches a share, so the document is opened through a link to a local folder and marked as an
+        // open through a link to a share marks it. Its check then goes on to the path, which can't be reached.
+        fs::create_dir(&real).unwrap();
+        fs::write(real.join("x.log"), b"local\n").unwrap();
+        fs::remove_dir(&link).unwrap();
+        junction(&link, &format!(r"\??\{}", real.display()));
+        let mut doc = Document::open(&link.join("x.log")).unwrap();
+        doc.share = true;
+        fs::remove_dir(&link).unwrap();
+        junction(&link, NO_SHARE);
+        assert!(matches!(doc.read(1, 0, 6), Err(DocError::Frozen(w)) if w.starts_with("unavailable: ")));
     }
 
     /// Plan PR 4 (PR 1's known limit 2): a drive letter mapped onto the pipe namespace, by `DefineDosDeviceW` as any

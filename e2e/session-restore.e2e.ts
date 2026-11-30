@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { FIXTURES, type TestHooks, debugStats, finish, fixture, launch, runCommand, sparseFixture, stubOpenDialog, test, waitOpen } from './app'
@@ -98,6 +98,25 @@ test('a network share in the saved session stays unopened until a click', async 
   await expect(again.getByRole('button', { name: 'Close', exact: true })).toBeVisible({ timeout: 90_000 })
   expect(resumed.pageErrors).toEqual([])
   expect(await finish(resumed)).toEqual({ code: 0, signal: null })
+  rmSync(userData, { recursive: true, force: true })
+})
+
+test('a saved tab whose path reaches a share through a link stays unopened at launch', async () => {
+  test.skip(process.platform !== 'win32', 'UNC shares are Windows paths')
+  // The share is at an address no connection goes to, so even an open of the path would send nothing.
+  const links = mkdtempSync(join(tmpdir(), 'typose-network-link-'))
+  symlinkSync(String.raw`\\0.0.0.0\typose-no-such-share`, join(links, 'share'), 'junction')
+  const file = join(links, 'share', 'a.md')
+  const userData = mkdtempSync(join(tmpdir(), 'typose-network-link-restart-'))
+  writeFileSync(join(userData, 'session.json'), JSON.stringify({ ...emptySession(),
+    cards: [{ tabs: [{ location: { kind: 'manual', path: file }, anchor: 0, lens: 'raw' }], selected: 0, weight: 1 }] }))
+  const live = await launch({ userData })
+  const card = live.win.getByRole('region', { name: 'Reader card 1', exact: true })
+  // Any open of the path would replace this placeholder with an opening or failed card.
+  await expect(card).toContainText(`${file} is on a network share · Not opened at launch. Retry to connect.`, { timeout: 30_000 })
+  expect(live.pageErrors).toEqual([])
+  expect(await finish(live, true)).toEqual({ code: 0, signal: null })
+  rmSync(links, { recursive: true, force: true })
   rmSync(userData, { recursive: true, force: true })
 })
 
