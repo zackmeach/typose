@@ -1390,7 +1390,10 @@ mod tests {
         let r = render_file("md-math-u16", &utf16("a $x^2$ b\n\n$$\\int$$\n")).unwrap();
         let html = r.items().iter().map(|i| i.html.to_string()).collect::<String>();
         assert!(html.contains("data-source-map=\"R:6:16:3\"><span data-source-map=\"L:8:2:3\">x^2</span>"), "{html}");
-        assert!(html.contains("data-source-map=\"R:24:40:4\"><span data-source-map=\"L:28:2:4\">\\int</span>"), "{html}");
+        assert!(
+            html.contains("data-source-map=\"R:24:40:4\"><span data-source-map=\"L:28:2:4\">\\int</span>"),
+            "{html}"
+        );
         check_items(&r).unwrap();
         let r = render("> $a\n> b$\n");
         let html = &r.items()[0].html;
