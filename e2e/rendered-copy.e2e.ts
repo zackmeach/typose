@@ -35,6 +35,8 @@ test('Rendered Ctrl+A and partial selections copy source markup, entities and cu
   })
   await live.win.keyboard.press('ControlOrMeta+c')
   await expect.poll(copied).toBe('A **bold** line with &amp; markup.')
+  // An icon button: its name and its tooltip say what it does.
+  await expect(card.getByRole('button', { name: 'Copy code' })).toHaveAttribute('title', 'Copy code')
   await card.getByRole('button', { name: 'Copy code' }).click()
   await expect.poll(copied).toBe('const value = "kept"\n')
   writeFileSync(file, source.replace('bold', 'changed'))

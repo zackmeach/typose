@@ -168,7 +168,7 @@ The primary reference is [`02-frame-card-pane-header.png`](../../design/refs/02-
 
 ### 3.1 Title bar (40 logical px; the native metrics apply in the native-frame fallback)
 - **Windows:**
-  - Left: the app glyph, **☰ menu** and **»** (shown only while the sidebar is collapsed).
+  - Left: the app glyph, **☰ menu** and **»**, the sidebar's one toggle: always shown, its icon showing whether the sidebar is open or hidden.
   - Center: the window title, **`<focused file> — Typose`**.
   - Right: native-behaving caption buttons, with Windows 11 **Snap Layouts** on hovering maximize.
 - **macOS:**
@@ -195,7 +195,7 @@ Every shortcut in §7.2 has a menu or on-screen click path **[Z8]**.
 - Dark `#111113`, light `#F7F7F7`.
 
 ### 3.4 Sidebar
-- It sits **directly on the canvas**; it is not a card. Its header is "FILES" with a collapse button «. To restore it, use **»** in the title bar, Ctrl+B, or View → Toggle sidebar.
+- It sits **directly on the canvas**; it is not a card. Its header is "FILES". To hide or restore it, use **»** in the title bar, Ctrl+B, or View → Toggle sidebar.
 - **Roots:** each root is a collapsible row.
   - On hover the row shows a **⟳ refresh** button. Its context menu also has Refresh and Remove from workspace.
   - Below the roots sits **+ Add folder…**.
@@ -393,7 +393,7 @@ Every opened file is untrusted, including files written by your own agents.
 - **Outline [Z20]:**
   - A floating **"Outline" pill** in the card's bottom-right corner, shown only when the doc has 3 or more headings. Pattern: [Obvious](https://mobbin.com/screens/cf1f91e1-dfc8-425f-a5c7-5c3305bff52a).
   - Clicking it expands a rail inside the card listing H1–H3, with the current section highlighted.
-  - The rail takes its own column only when the card is at least 936px wide: the 640px reading column, its padding, and the 232px rail. Below that, it overlays the content from the right (`surface`, `shadow`), so it never squeezes the reading column.
+  - The rail takes its own column only when the card is at least 936px wide: the 640px reading column, its padding, and the 232px rail. Below that, it overlays the content from the right (`surface`, `shadow`), so it never squeezes the reading column. On a wider card the column moves left only as far as the rail needs, and stays centred where it already leaves the rail its 232px.
   - It is keyboard reachable.
 
 ### 5.3 CSV/TSV: Grid

@@ -150,7 +150,7 @@ export function FolderSidebar(props: FolderSidebarProps) {
     {props.overlay ? <button type="button" className="folder-scrim" aria-label="Close files overlay" onClick={props.onCollapse} /> : null}
     <aside className="folder-sidebar" style={{ width: props.width }} data-overlay={props.overlay || undefined} aria-label="Files sidebar"
       onKeyDown={event => { if (event.key === 'Escape' && props.overlay) { event.stopPropagation(); props.onCollapse() } }}>
-      <div className="folder-heading"><span>FILES</span><Button className="folder-action" aria-label="Collapse sidebar" onPress={props.onCollapse}><Icon name="layout-sidebar-left" /></Button></div>
+      <div className="folder-heading"><span>FILES</span></div>
       <div className="folder-tree" role="tree" aria-label="Files" ref={tree}>
         {props.roots.map(root => nodeView(root, root.node, 1))}
       </div>

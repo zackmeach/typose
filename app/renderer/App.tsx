@@ -868,6 +868,8 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
       const tab = target.workspace.tab(target.workspace.getSnapshot().selected ?? '')
       return tab?.card.kind === 'open' || command === 'reload' && (tab?.card.kind === 'failed' || tab?.card.kind === 'gone') // Reload retries a missing file
     }
+    // As the card's ✕: the only card with nothing open has nothing to close.
+    if (command === 'close-card') return !!previewRef.current || groupRef.current.length > 1 || !!target?.workspace.getSnapshot().selected
     return true
   }
   async function chooseQuick(choice: QuickChoice, side: boolean): Promise<void> {
@@ -949,7 +951,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
   return <>
     <header className={MAC ? 'titlebar mac' : 'titlebar'}>
       <span className="titlebar-start">{MAC ? null : <><AppIcon /><AppMenu run={run} enabled={commandEnabled} /></>}
-        <Button className="sidebar-toggle" aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'} onPress={() => setSidebarOpen(open => !open)}><Icon name="layout-sidebar-left-off" /></Button>
+        <Button className="sidebar-toggle" aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'} onPress={() => setSidebarOpen(open => !open)}><Icon name={sidebarOpen ? 'layout-sidebar-left' : 'layout-sidebar-left-off'} /></Button>
       </span>
       <span className="title" {...{ elementtiming: 'titlebar' }}>{windowTitle}</span>
     </header>
@@ -966,7 +968,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
       <main className="card-row" ref={row}>
         {groups.map((group, index) => <div className="card-slot" style={{ flexGrow: group.weight }} key={group.id}>
           <ReaderCard id={group.id} label={index + 1} workspace={group.workspace} window={shared} fonts={fonts} focused={focused === group.id}
-            onFocus={() => focusCard(group.id)} onCloseCard={() => void closeCard(group.id)} windowNotice={workspaceNotice}
+            onFocus={() => focusCard(group.id)} onCloseCard={() => void closeCard(group.id)} onlyCard={groups.length === 1} windowNotice={workspaceNotice}
             settings={settingsTabs[group.id] ? { active: settingsTabs[group.id].active, content: <SettingsPanel controller={settings} initial={settingsTabs[group.id].section} openFile={path => { settingsTab(group.id, 'file'); focusCard(group.id); handles.current.get(group.id)?.open(path) }} />, onSelect: () => settingsTab(group.id, 'show', settingsTabs[group.id].section), onClose: () => settingsTab(group.id, 'close'), onFile: () => settingsTab(group.id, 'file') } : undefined}
             emptyContent={<div className="workspace-empty">
               <h1>Drop files or folders anywhere</h1>

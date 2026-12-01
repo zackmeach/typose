@@ -77,9 +77,11 @@ interface RetainedRendered {
   view: RenderedLens
 }
 
-export function ReaderCard({ id, label, workspace, window: shared, fonts, focused, onFocus, onCloseCard, windowNotice, preview, emptyContent, settings }: {
+export function ReaderCard({ id, label, workspace, window: shared, fonts, focused, onFocus, onCloseCard, onlyCard, windowNotice, preview, emptyContent, settings }: {
   id: string; label: number; workspace: WorkspaceStore; window: ReaderWindow; fonts: Promise<void>; focused: boolean
   onFocus(): void; onCloseCard(): void; windowNotice: string
+  /** No other card: ✕ has nothing to close while this one has nothing open (App's `closeCard`). */
+  onlyCard?: boolean
   preview?: { busy: boolean; onTab(): void; onSide(): void; onClose(): void }
   emptyContent?: ReactNode
   settings?: { active: boolean; content: ReactNode; onSelect(): void; onClose(): void; onFile(): void }
@@ -1424,7 +1426,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         <Button aria-label="Open as tab" isDisabled={preview.busy || navigationBusy} onPress={preview.onTab}><span aria-hidden="true" title="Open as tab"><Icon name="link-external" /></span><span className="preview-action-label">Open as tab</span></Button>
         <Button aria-label="Open to side" isDisabled={preview.busy || navigationBusy} onPress={preview.onSide}><span aria-hidden="true" title="Open to side"><Icon name="split-horizontal" /></span><span className="preview-action-label">Open to side</span></Button>
         <Button aria-label="Close preview" onPress={preview.onClose}><span aria-hidden="true" title="Close preview"><Icon name="close" /></span></Button>
-      </span> : <Button className="close-card-button" aria-label="Close card" onPress={onCloseCard}><Icon name="close" /></Button>}
+      </span> : !onlyCard || snapshot.selected ? <Button className="close-card-button" aria-label="Close card" onPress={onCloseCard}><Icon name="close" /></Button> : null}
     </div>
   )
   const progress = shown.progress === null ? null : <ProgressLine value={shown.progress} />

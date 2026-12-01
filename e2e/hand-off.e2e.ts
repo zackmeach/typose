@@ -73,7 +73,7 @@ test('the card menu copies the path, shows the file and opens it, each through o
   const copied = await copies(win)
   await fileAction(win, 'Copy path')
   await expect.poll(copied).toEqual([file])
-  await expect(notice(win)).toHaveText('Path copied')
+  await expect(notice(win)).toHaveCount(0) // a copy that worked says nothing
   await fileAction(win, SHOW)
   await expect.poll(calls).toEqual([{ action: 'show', path: file }])
   await fileAction(win, 'Open with default app')

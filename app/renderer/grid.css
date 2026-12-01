@@ -5,7 +5,7 @@
 .csv-header-row { position: sticky; top: 0; height: 28px; z-index: 3; background: var(--surface); border-bottom: 1px solid var(--border); }
 .csv-row { position: absolute; left: 0; width: 100%; height: 28px; border-bottom: 1px solid var(--border); }
 .csv-cell { position: absolute; top: 0; height: 28px; padding: 0 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-right: 1px solid var(--border); box-sizing: border-box; }
-.csv-cell:focus { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--surface-raised); }
+.csv-cell:focus, .csv-heading:focus { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--surface-raised); }
 .csv-cell.csv-selected { background: color-mix(in srgb, var(--accent) 16%, var(--surface)); }
 .csv-cell.csv-find-current { outline: 2px solid var(--accent); outline-offset: -2px; }
 .csv-cell.csv-number { text-align: right; font-variant-numeric: tabular-nums; }
@@ -26,6 +26,7 @@
 .csv-row[aria-selected='true'] > .csv-gutter { background: var(--surface-raised); color: var(--accent); }
 .csv-heading { cursor: pointer; font-weight: 500; color: var(--text2); }
 .csv-gutter { position: sticky; left: 0; width: 52px; height: 28px; padding: 0 10px; box-sizing: border-box; text-align: right; color: var(--text2); background: var(--surface); border-right: 1px solid var(--border); z-index: 2; }
+.csv-header-row > .csv-gutter { padding: 0 4px; white-space: nowrap; } /* Row and its sort arrow, on one line in the gutter's width */
 .csv-missing::after { content: '—'; color: var(--text2); }
 .csv-extra { text-decoration: underline dotted; }
 .csv-problem { color: var(--warning, #d8ad60); }

@@ -15,7 +15,7 @@ The icons in the app's chrome are drawn from Codicons. Their path data is vendor
   `settings-gear`, `arrow-left`, `info`, `circle-filled`, `link-external`, `split-horizontal`, `arrow-up`,
   `arrow-down`, `arrow-small-up`, `arrow-small-down`, `error`, `symbol-string`, `symbol-numeric`,
   `calendar`, `symbol-boolean`, `link`, `warning`, `folder`, `markdown`, `file-text`, `output`, `table`,
-  `json`, `list-tree`.
+  `json`, `list-tree`, `copy`.
 
 ## Changes
 
