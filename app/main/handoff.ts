@@ -21,9 +21,9 @@ export interface HandoffDeps {
   /** shell.openPath, Linux's Open with default app: an error message, or '' once the OS took it. */
   open(path: string): Promise<string>
   /** child_process.execFile: settles once the program exits, and rejects only if it can't start. */
-  run(program: string, args: readonly string[], options: typeof RUN): Promise<{ code: number; stdout: string; stderr: string }>
-  /** Windows' %SystemRoot%, whose System32 holds rundll32. */
-  systemRoot: string
+  run(program: string, args: readonly string[], options: typeof RUN & { cwd?: string }): Promise<{ code: number; stdout: string; stderr: string }>
+  /** Windows' %SystemRoot%, whose System32 holds rundll32: `C:\Windows` when unset or empty. */
+  systemRoot: string | undefined
 }
 
 /** How Open with… starts a program: never through a shell, and on Windows with the command line exactly as written. */
@@ -128,7 +128,10 @@ async function openWith(path: string, label: string, deps: HandoffDeps): Promise
   const failed = (why: string) => `${label} didn’t start · ${why}`
   try {
     if (deps.platform === 'win32') {
-      await deps.run(win32.join(deps.systemRoot, 'System32', 'rundll32.exe'), openAsArguments(path), RUN)
+      // rundll32 starts in System32, and only from a drive-absolute folder: never one found from the working directory.
+      const system32 = win32.join(deps.systemRoot || 'C:\\Windows', 'System32')
+      if (!/^[a-z]:\\/i.test(system32)) return failed('%SystemRoot% isn’t an absolute path')
+      await deps.run(win32.join(system32, 'rundll32.exe'), openAsArguments(path), { ...RUN, cwd: system32 })
       return ''
     }
     const chosen = await deps.run('/usr/bin/osascript', CHOOSE_APP, RUN)

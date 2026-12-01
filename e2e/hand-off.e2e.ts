@@ -1,11 +1,13 @@
 // Z79's hand-offs: Copy path, Show in Explorer and Open with…, from the card, the sidebar and the sheets.
-// The test-hooks build records main's shell calls and program starts under TYPOSE_TEST_SHELL=record; the real shell is
-// also replaced by one that throws, so no test here can open Explorer, an Open-with dialog or an app.
+// The test-hooks build records main's shell calls and program starts under TYPOSE_TEST_SHELL=record; the real shell and
+// main's execFile are also replaced by ones that throw, so no test here can open Explorer, an Open-with dialog or an app.
 import { type ElectronApplication, type Page, expect } from '@playwright/test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { FIXTURES, axe, finish, fixture, launch, stubOpenDialog, test, waitOpen } from './app'
 import { OPEN_WITH } from './menu-fixture'
+import { emptySession } from '../app/shared/session'
 
 const SHOW = process.platform === 'darwin' ? 'Show in Finder' : process.platform === 'linux' ? 'Show in folder' : 'Show in Explorer'
 const RECORD = { TYPOSE_TEST_SHELL: 'record' }
@@ -20,11 +22,13 @@ const opened = (path: string): Call[] => process.platform === 'win32'
         { action: 'open', program: '/usr/bin/open', args: ['-a', '/Applications/Preview.app/', path] }]
     : [{ action: 'open', path }]
 
-/** Main's recorded hand-offs. Reaching the real shell throws, so a missed recorder fails rather than launching. */
+/** Main's recorded hand-offs. Reaching the real shell, or starting a program, throws, so a missed recorder fails rather
+ *  than launching. Main's bundle calls execFile through the module object, so replacing it there takes. */
 async function shellCalls(app: ElectronApplication): Promise<() => Promise<Call[]>> {
   await app.evaluate(({ shell }) => {
     shell.openPath = () => Promise.reject(new Error('the real shell was reached'))
     shell.showItemInFolder = () => { throw new Error('the real shell was reached') }
+    Object.assign(process.getBuiltinModule('node:child_process'), { execFile: () => { throw new Error('a real program was started') } })
   })
   return () => app.evaluate(() => (globalThis as { typoseShellCalls?: Call[] }).typoseShellCalls ?? [])
 }
@@ -356,9 +360,53 @@ test('the sidebar: a folder row’s menu has Copy path and Show in Explorer, a r
     await top.locator('.folder-row').first().click({ button: 'right' })
     await rootMenu.getByRole('menuitem', { name: 'Remove from workspace' }).click()
     await expect(top).toHaveCount(0)
+    await expect(win.getByRole('button', { name: '+ Add folder…', exact: true })).toBeFocused() // no root left to take it
     expect(l.pageErrors).toEqual([])
   } finally {
     try { if (l) await finish(l) } finally { rmSync(base, { recursive: true, force: true }) }
+  }
+})
+
+test('the sidebar: a root the core doesn’t hold has no Show in Explorer, and Remove sends the focus to the next root', async () => {
+  test.skip(process.platform !== 'win32', 'folder browsing is currently Windows-only')
+  // Restored roots the core never holds: a share, which a launch never touches (no connection goes to this address
+  // anyway), and a folder that is gone. A whole drive is left to folders.test.ts: adding one would list a real drive.
+  const share = String.raw`\\example.invalid\typose-probe-no-such-share`
+  const userData = mkdtempSync(join(tmpdir(), 'typose-handoff-roots-'))
+  const gone = join(userData, 'gone-root')
+  writeFileSync(join(userData, 'session.json'), JSON.stringify({ ...emptySession(), roots: [share, gone], sidebar: { open: true, width: 240 } }))
+  let l: Awaited<ReturnType<typeof launch>> | undefined
+  try {
+    l = await launch({ userData, hooks: true, env: RECORD })
+    const { win } = l
+    const calls = await shellCalls(l.app)
+    const network = win.getByRole('treeitem', { name: 'typose-probe-no-such-share', exact: true })
+    const missing = win.getByRole('treeitem', { name: 'gone-root', exact: true })
+    await expect(missing).toContainText('Folder not found', { timeout: 30_000 })
+    await expect(network).toContainText('Network folder · not opened at launch')
+    const copied = await copies(win)
+    for (const [row, path] of [[network, share], [missing, gone]] as const) {
+      await row.focus()
+      await win.keyboard.press('Shift+F10')
+      const menu = win.getByRole('menu', { name: 'Actions for ' + basename(path) })
+      await expect(menu.getByRole('menuitem')).toHaveText(['Copy path', 'Refresh', 'Remove from workspace'])
+      await win.keyboard.press('Enter')
+      await expect(row).toBeFocused()
+    }
+    await expect.poll(copied).toEqual([share, gone])
+    // Remove from the row's menu, then from the ⋯ button: each time the focus moves on, not to the document.
+    await network.locator('.folder-row').first().click({ button: 'right' })
+    await win.getByRole('menuitem', { name: 'Remove from workspace' }).click()
+    await expect(network).toHaveCount(0)
+    await expect(missing).toBeFocused()
+    await win.getByRole('button', { name: 'Folder actions for gone-root', exact: true }).click()
+    await win.getByRole('menuitem', { name: 'Remove from workspace' }).click()
+    await expect(missing).toHaveCount(0)
+    await expect(win.getByRole('button', { name: '+ Add folder…', exact: true })).toBeFocused()
+    expect(await calls()).toEqual([])
+    expect(l.pageErrors).toEqual([])
+  } finally {
+    try { if (l) await finish(l) } finally { rmSync(userData, { recursive: true, force: true }) }
   }
 })
 

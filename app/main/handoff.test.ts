@@ -8,12 +8,13 @@ const PROGRAM = 'Typose won’t open programs or scripts · show the file in its
 const MEDIA_ONLY = 'Typose only hands off documents and media. You can show the file in its folder instead.'
 /** No shell, and on Windows the command line exactly as written. */
 const RUN = { shell: false, windowsVerbatimArguments: true }
-/** Windows' Open with… for `path`: the system's rundll32, with the path whole after OpenAs_RunDLL. */
-const openAs = (path: string) => ['C:\\Windows\\System32\\rundll32.exe', ['shell32.dll,OpenAs_RunDLL ' + path], RUN]
+/** Windows' Open with… for `path`: the system's rundll32, started in System32, with the path whole after OpenAs_RunDLL. */
+const openAs = (path: string, system32 = 'C:\\Windows\\System32') =>
+  [system32 + '\\rundll32.exe', ['shell32.dll,OpenAs_RunDLL ' + path], { ...RUN, cwd: system32 }]
 const CHOOSER = ['/usr/bin/osascript', ['-e', 'POSIX path of (choose application as alias)'], RUN]
 const CHOSEN = '/Applications/Preview.app/'
 
-function deps(over: Partial<Pick<HandoffDeps, 'resolve' | 'isDirectory' | 'platform'>> & { open?: HandoffDeps['open']; run?: HandoffDeps['run'] } = {}) {
+function deps(over: Partial<Pick<HandoffDeps, 'resolve' | 'isDirectory' | 'platform' | 'systemRoot'>> & { open?: HandoffDeps['open']; run?: HandoffDeps['run'] } = {}) {
   return {
     takeGesture: vi.fn((token: unknown) => token === TOKEN),
     granted: new Set([FILE]),
@@ -25,7 +26,7 @@ function deps(over: Partial<Pick<HandoffDeps, 'resolve' | 'isDirectory' | 'platf
     open: vi.fn(over.open ?? (async (_path: string) => '')),
     // As macOS's chooser answers when Preview is chosen; Windows' Open with… ignores the answer.
     run: vi.fn(over.run ?? (async (_program: string, _args: readonly string[], _options: typeof RUN) => ({ code: 0, stdout: CHOSEN + '\n', stderr: '' }))),
-    systemRoot: 'C:\\Windows'
+    systemRoot: 'systemRoot' in over ? over.systemRoot : 'C:\\Windows'
   }
 }
 const DOC = { session: 1, doc: 2, gen: 3 }
@@ -223,6 +224,23 @@ describe('Open with… on Windows: the system’s own Open-with dialog', () => {
     expect(await ask('open', DOC, missing)).toEqual({ ok: false, reason: 'Open with… didn’t start · spawn C:\\Windows\\System32\\rundll32.exe ENOENT' })
     const exited = deps({ run: vi.fn(async () => ({ code: 1, stdout: '', stderr: '' })) })
     expect(await ask('open', DOC, exited)).toEqual({ ok: true })
+  })
+
+  it('takes rundll32 from %SystemRoot%\\System32, C:\\Windows when it is unset or empty, and starts it there', async () => {
+    for (const [systemRoot, system32] of [[undefined, 'C:\\Windows\\System32'], ['', 'C:\\Windows\\System32'], ['D:\\WinNT', 'D:\\WinNT\\System32'],
+      ['d:/winnt/', 'd:\\winnt\\System32']] as const) {
+      const d = deps({ systemRoot })
+      expect(await ask('open', DOC, d), String(systemRoot)).toEqual({ ok: true })
+      expect(d.run.mock.calls).toEqual([openAs(FILE, system32)])
+    }
+  })
+
+  it('starts nothing when %SystemRoot% isn’t an absolute path', async () => {
+    for (const systemRoot of ['Windows', '.\\Windows', '\\Windows', 'C:Windows', '\\\\server\\share\\Windows', ' ']) {
+      const d = deps({ systemRoot })
+      expect(await ask('open', DOC, d), systemRoot).toEqual({ ok: false, reason: 'Open with… didn’t start · %SystemRoot% isn’t an absolute path' })
+      expect(d.run).not.toHaveBeenCalled()
+    }
   })
 })
 

@@ -442,7 +442,7 @@ void app.whenReady().then(() => {
         run: (program, args, options) => viaShell({ action: 'open', program, args }, () => new Promise((ok, fail) => execFile(program, args, options,
           (e, stdout, stderr) => typeof e?.code === 'string' ? fail(e) : ok({ code: e ? e.code ?? 1 : 0, stdout, stderr }))),
           Promise.resolve({ code: 0, stdout: '/Applications/Preview.app/\n', stderr: '' })),
-        systemRoot: process.env.SystemRoot ?? 'C:\\Windows'
+        systemRoot: process.env.SystemRoot
       })
       : { ok: false, reason: 'refused' })
   ipcMain.handle('write-clipboard', (event: IpcMainInvokeEvent, ...args: unknown[]) =>
