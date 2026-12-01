@@ -388,9 +388,12 @@ export interface TyposeApi {
   /** Copy path on a Rendered image: main has the core host resolve `src` (the image's `data-src`), checks the path as a
    *  hand-off's, and writes it to the clipboard. Spends the hand-off gesture. */
   copyImagePath(subject: { session: number; doc: number; gen: number; src: string }): Promise<HandoffResult>
-  /** Save image as…: a PNG of at most `MAX_PNG_BYTES` and the name to suggest. Main spends the hand-off gesture, checks
-   *  the bytes, and writes them only where the user chooses in the system's save dialog. A cancel is not ok, with no reason. */
-  saveImage(png: Uint8Array, name: string): Promise<HandoffResult>
+  /** Save image as…, called in the press on the menu item: spends its hand-off gesture at once, opening one save in main
+   *  for a minute (save-image.ts). The slot id to pass to `saveImage`, or null when no press armed the gesture. */
+  beginSave(): string | null
+  /** The save `beginSave` opened: a PNG of at most `MAX_PNG_BYTES` and the name to suggest. Main checks the bytes and
+   *  writes them only where the user chooses in the system's save dialog. A cancel is not ok, with no reason. */
+  saveImage(png: Uint8Array, name: string, slot: string): Promise<HandoffResult>
   /** Claim/revoke the one-use token armed by a trusted Grid copy shortcut. */
   beginClipboardWrite(): string | null
   cancelClipboardWrite(token: string): void

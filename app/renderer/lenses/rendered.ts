@@ -13,19 +13,33 @@ import { copySourceSpan } from './source-copy'
 import { SourceCopyQueue } from './source-copy-queue'
 import { mappedRange, renderedSelection } from './rendered-selection'
 import { type MenuItem, MAX_DIAGRAM_PIXELS, diagramPixels, diagramPng, diagramSvg, openMenu } from './rendered-menu'
-import { markdownExtras } from './markdown-extras'
+import { markdownExtras, parsedText } from './markdown-extras'
 import { iconElement } from '../icons'
 import { onReadingWidth, widthSlider } from '../reading-width'
 import '../markdown-extras.css'
 
 export { renderedCharge } from './rendered-charge'
 
-/** The source bytes markdown-extras kept for a formula's TeX or a diagram's code, or its mapped text's while it has it. */
+/** The source bytes markdown-extras kept for a diagram's code, or its mapped text's while it has it. */
 function sourceRange(el: HTMLElement): { start: number; end: number } | undefined {
   const [start, end] = (el.dataset.sourceRange ?? '').split(',').map(Number)
   const range = Number.isSafeInteger(start) && Number.isSafeInteger(end) ? { start, end } : mappedRange(el)
   return range && range.end > range.start ? range : undefined
 }
+
+/** A formula's TeX as source bytes: its atom (md.rs) less its `$`, or `$$` where `data-display` is 1, on each side, a
+ *  code unit each in the file's encoding. */
+function texRange(formula: HTMLElement, encoding: string): { start: number; end: number } | undefined {
+  const atom = /^R:(\d+):(\d+):\d+$/.exec(formula.dataset.sourceMap ?? '')
+  const cut = (formula.dataset.display === '1' ? 2 : 1) * (/^utf-16/i.test(encoding) ? 2 : 1)
+  const start = Number(atom?.[1]) + cut, end = Number(atom?.[2]) - cut
+  return atom && end > start ? { start, end } : undefined
+}
+
+/** The source bytes `text` takes in the file's encoding, were it the source's own text. The parser only drops
+ *  characters from a formula's TeX or a block's code (a quote's `> `, a table's `\`), so a count that differs means it did. */
+const sourceLength = (text: string, encoding: string) =>
+  /^utf-16/i.test(encoding) ? 2 * text.length : /^utf-8$/i.test(encoding) ? utf8ByteLength(text) : text.length
 
 /** What shows behind a diagram's frame on screen. Mermaid's page has no color scheme of its own, so under the app's dark
  *  one Chromium backs the frame with the light canvas, white; otherwise the frame is clear over its block. */
@@ -451,13 +465,14 @@ export class RenderedLens {
     this.closeMenu = openMenu(this.scroller.parentElement!, label, items, x, y, formula ? this.scroller : element, () => { this.closeMenu = undefined })
   }
 
-  private imageItems({ blob, src, alt }: { blob: Blob; src?: string; alt: string }): MenuItem[] {
+  private imageItems({ image, blob, src, alt }: { image: HTMLImageElement; blob: Blob; src?: string; alt: string }): MenuItem[] {
     // The file saved is a PNG, whatever the source's format: the name suggested is the source's stem, or the alt text.
     let stem = src?.split(/[\\/]/).pop() ?? ''
     try { stem = decodeURIComponent(stem) } catch { /* kept as written */ }
     const name = src === undefined ? alt : stem.replace(/\.[^.]*$/, '')
     return [
-      { label: 'Copy image', gesture: 'copy', run: () => void this.copyImage(async () => blob) },
+      // Transient: the PNG's bytes, and the bitmap the clipboard decodes them to, 4 bytes a pixel.
+      { label: 'Copy image', gesture: 'copy', run: () => this.copyImage(blob.size + 4 * image.naturalWidth * image.naturalHeight, async () => blob) },
       ...src === undefined ? [] : [{ label: 'Copy path', gesture: 'handoff' as const, run: () => void this.copyPath(src) }],
       // Transient: the bytes for main, and their message.
       { label: 'Save image as…', gesture: 'handoff', run: () => void this.savePng(2 * blob.size, async () => blob, name) }
@@ -465,34 +480,59 @@ export class RenderedLens {
   }
 
   private diagramItems(diagram: HTMLElement, frame: HTMLIFrameElement): MenuItem[] {
-    const drawn = diagramSvg(frame), range = sourceRange(diagram), pixels = drawn ? diagramPixels(drawn) : 0
+    const drawn = diagramSvg(frame), pixels = drawn ? diagramPixels(drawn) : 0
     const off = !drawn ? 'no drawing to copy' : pixels > MAX_DIAGRAM_PIXELS ? 'over the 16.8-megapixel limit' : undefined
     // Transient: the canvas and the SVG's raster, 4 bytes a pixel each; the PNG, its bytes for main and their message.
+    // It covers the clipboard's PNG and its decoded bitmap after the drawing is done.
     const charge = 8 * pixels + 3 * Math.min(MAX_PNG_BYTES, 4 * pixels + (64 << 10))
     const png = () => diagramPng(drawn!, backgroundBehind(frame))
+    const source = parsedText.get(diagram)
     return [
-      { label: 'Copy as image', gesture: 'copy', off, run: () => void this.copyImage(() => this.transient(charge, png)) },
-      { label: 'Copy source', gesture: 'copy', off: range ? undefined : 'no source to copy', run: () => void this.copy(range) },
+      { label: 'Copy as image', gesture: 'copy', off, run: () => this.copyImage(charge, png) },
+      { label: 'Copy source', gesture: 'copy', off: source ? undefined : 'no source to copy', run: () => this.copyParsed(sourceRange(diagram), source!) },
       { label: 'Save as image…', gesture: 'handoff', off, run: () => void this.savePng(charge, png, 'diagram') }
     ]
   }
 
   private formulaItems(formula: HTMLElement): MenuItem[] {
-    const range = sourceRange(formula)
-    return [{ label: 'Copy TeX', gesture: 'copy', off: range ? undefined : 'no source to copy', run: () => void this.copy(range) }]
+    const tex = parsedText.get(formula) ?? formula.textContent ?? '' // its text until KaTeX has drawn it
+    return [{ label: 'Copy TeX', gesture: 'copy', off: tex ? undefined : 'no source to copy', run: () => this.copyParsed(texRange(formula, this.opened.encoding), tex) }]
   }
 
-  /** Copy image: the PNG through the page's own clipboard, under its sanitized-write permission, after the same trusted
-   *  Copy press a text copy needs (the preload's token). Only a failure is said. */
-  private async copyImage(png: () => Promise<Blob>): Promise<void> {
+  /** Copy TeX, Copy source: the source bytes through the source copy where they are the parser's text; elsewhere, a
+   *  formula or a block in a quote or a table, the parser's text through the text copy. */
+  private copyParsed(range: { start: number; end: number } | undefined, text: string): void {
+    if (range && sourceLength(text, this.opened.encoding) === range.end - range.start) {
+      void this.copy(range)
+      return
+    }
+    this.copies.cancel()
+    const token = window.typose.beginClipboardWrite()
+    if (!token) { this.copyStatus.textContent = 'Copy unavailable · use the reader Copy command'; return }
+    void window.typose.writeClipboardText(text, token).then(copied => {
+      this.copyStatus.textContent = copied ? 'Copied source text' : 'Copy failed · the clipboard write was rejected'
+    })
+  }
+
+  /** Copy image: the PNG through the page's own clipboard, under its sanitized-write permission. The page checks for a
+   *  trusted Copy press (the preload's clipboard token), as Copy path's `writeText` does; main sees no token. `charge` is
+   *  held from before the PNG exists until the clipboard has read it. Only a failure is said. */
+  private copyImage(charge: number, png: () => Promise<Blob>): void {
     const token = window.typose.beginClipboardWrite()
     if (!token) return this.options.notice('Copy unavailable · use the menu with a click or a key')
     window.typose.cancelClipboardWrite(token) // main's text writer takes no image: the page's clipboard writes it
-    try {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png() })])
-    } catch (error) {
-      this.options.notice(`Copy failed · ${error instanceof Error ? error.message : String(error)}`)
-    }
+    let written!: () => void
+    const settled = new Promise<void>(done => { written = done })
+    // The write is asked for in the press, with the PNG to come; the charge is held until the write settles.
+    const blob = new Promise<Blob>((ready, failed) => {
+      this.transient(charge, async () => {
+        ready(await png())
+        await settled
+      }).catch(failed)
+    })
+    navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+      .catch(error => this.options.notice(`Copy failed · ${error instanceof Error ? error.message : String(error)}`))
+      .finally(written)
   }
 
   /** Copy path: main has the core host resolve the image's own source, and checks the path as a hand-off's. */
@@ -503,10 +543,13 @@ export class RenderedLens {
     if (!result.ok && result.reason) this.options.notice(result.reason)
   }
 
-  /** Save image as…: the PNG to main, which asks where (save-image.ts). A failure is said; success and a cancel aren't. */
+  /** Save image as…: the PNG to main, which asks where (save-image.ts). The press opens the save now, as its token lives
+   *  a second and a wide diagram takes seconds to draw. A failure is said; success and a cancel aren't. */
   private async savePng(charge: number, png: () => Promise<Blob>, name: string): Promise<void> {
+    const slot = window.typose.beginSave()
+    if (!slot) return this.options.notice('Saving needs a click or key press on a Typose control')
     try {
-      const result = await this.transient(charge, async () => window.typose.saveImage(new Uint8Array(await (await png()).arrayBuffer()), name))
+      const result = await this.transient(charge, async () => window.typose.saveImage(new Uint8Array(await (await png()).arrayBuffer()), name, slot))
       if (!result.ok && result.reason) this.options.notice(result.reason)
     } catch (error) {
       this.options.notice(`Save failed · ${error instanceof Error ? error.message : String(error)}`)

@@ -338,8 +338,8 @@ Every opened file is untrusted, including files written by your own agents.
 - Anything not on the list renders as **literal text**.
 
 **Saving an image (§5.2's Save image as…):** the one file Typose writes where the user chooses. The page hands main a PNG and a name to suggest, over the `save-image` channel, from the app's main frame only:
-- it spends the same one-shot token as a hand-off, armed by a real click or key press on the menu item;
-- main refuses anything but a PNG of at most 16 MiB, and reduces the name to a plain file name ending in `.png`;
+- a real click or key press on the menu item spends the hand-off's one-shot token at once, over `save-begin`, and opens one save for that frame for a minute; a diagram can take seconds to draw, and the next press replaces the save;
+- main refuses anything but a PNG of at most 16 MiB, and reduces the name to a plain file name ending in `.png`, without invisible format characters;
 - main shows the system's save dialog and writes only the path chosen there, once, and only if its name ends in `.png`. A cancel writes nothing.
 
 **Mermaid and KaTeX:**
@@ -408,8 +408,8 @@ Every opened file is untrusted, including files written by your own agents.
   | A formula | Copy TeX |
 
   - Images and diagrams take the keyboard focus, and Shift+F10 or the Menu key opens the same menu. Formulas don't; a selection that holds or ends in one copies its Markdown source, the formula whole.
-  - An image copies and saves as the PNG on screen. A diagram is drawn at twice its size, on the background it has on screen, up to 16.8 megapixels and 16 MiB; past that, its image items say so and are off.
-  - Copy path copies the path Typose resolved for the image. Copy TeX and Copy source copy the source, without the formula's `$` delimiters or the diagram's fence.
+  - An image copies and saves as the PNG on screen. A diagram is drawn at twice its size, on the background it has on screen. Past 16.8 megapixels its image items say so and are off; a drawing over 16 MiB fails with a notice. A very wide diagram takes several seconds to draw.
+  - Copy path copies the path Typose resolved for the image. Copy TeX and Copy source copy the source, without the formula's `$` delimiters or the diagram's fence; in a quote, callout or table, where the source between them holds the container's own marks, they copy the TeX or code as parsed.
   - Text and links get no menu. A remote image that wasn't loaded gets none.
 - **Oversized blocks:** a block over 64KiB (a giant code fence, table, list or paragraph) renders in bounded pieces: code by lines, lists by items, tables by rows, paragraphs at word boundaries. A block that can't be split sensibly shows its source in a bounded Raw view, with a note. Nothing renders as one giant block.
 - **Outline [Z20]:**

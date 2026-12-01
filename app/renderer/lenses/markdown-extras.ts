@@ -108,12 +108,17 @@ function removeCalloutMarker(paragraph: HTMLElement, units: number): void {
   }
 }
 
-/** A formula's TeX or a diagram's code as source bytes `start,end`, kept before the drawing replaces its mapped text:
- *  Rendered's menu copies it (Copy TeX, Copy source). */
+/** A diagram's code as source bytes `start,end`, kept before the drawing replaces its mapped text: Rendered's menu
+ *  copies it (Copy source). A formula's TeX is its atom less its delimiters (md.rs). */
 function keepSourceRange(el: HTMLElement): void {
   const range = mappedRange(el)
   if (range) el.dataset.sourceRange = `${range.start},${range.end}`
 }
+
+/** The parser's text of a formula's TeX or a diagram's code, kept as its drawing replaces it. Where the source between
+ *  its edges holds more (a quote's `> `, a table's `\|`), Rendered's Copy TeX and Copy source copy this instead. It is
+ *  the text the build was charged for, which the drawing let go. */
+export const parsedText = new WeakMap<Element, string>()
 
 /**
  * Enhances only native-generated inert markers; raw HTML never supplies these own tags/attributes. `reserve` grows the
@@ -140,7 +145,7 @@ export function markdownExtras(root: HTMLElement, current: () => boolean, reserv
   for (const math of root.querySelectorAll<HTMLElement>('.tp-math')) {
     if (!current()) break
     const source = math.textContent ?? ''
-    keepSourceRange(math)
+    parsedText.set(math, source)
     pending.push(async () => {
       // Transit only: renderMath reserves what the rendered formula keeps.
       const transit = JOB_TRANSIT_BYTES + source.length * 512
@@ -161,6 +166,7 @@ export function markdownExtras(root: HTMLElement, current: () => boolean, reserv
       host.classList.add('md-diagram')
       keepSourceRange(host)
       const source = code.textContent ?? ''
+      parsedText.set(host, source)
       pending.push(async () => {
         if (!current() || source.length > 32768 || !await reserve((16 << 20) + source.length * 512)) { host.title = 'Diagram source kept · rendering budget exceeded'; return }
         await renderDiagram(host, source)

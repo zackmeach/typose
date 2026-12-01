@@ -7,7 +7,7 @@ import coreHostPath from '../core-host/index?modulePath'
 import { MAX_PRINT_PAGES, type Command, type PrintDocumentResult } from '../shared/protocol'
 import { fromMainApp, openExternal } from './external'
 import { writeClipboardText } from './clipboard'
-import { saveImage } from './save-image'
+import { saveImage, saveSlots } from './save-image'
 import { dropPaths, handoff, launchPaths } from './launch'
 import { gestures, handOff, type HandoffAction } from './handoff'
 import { startLifecycle } from './lifecycle'
@@ -433,15 +433,18 @@ void app.whenReady().then(() => {
       : { ok: false, reason: 'refused' })
   ipcMain.handle('write-clipboard', (event: IpcMainInvokeEvent, ...args: unknown[]) =>
     writeClipboardText(win, event, args, (text) => clipboard.writeText(text)))
-  // Save image as… (brief §5.2): checked in save-image.ts, the frame and arity first, as `handle` would. The test-hooks
-  // build never shows the real dialog: under TYPOSE_TEST_SAVE=record it records each suggested name
+  // Save image as… (brief §5.2): the press opens one save at once (`save-begin`, spending the hand-off token), and the
+  // bytes follow when drawn (`save-image`, checked in save-image.ts, the frame and arity first, as `handle` would). The
+  // test-hooks build never shows the real dialog: under TYPOSE_TEST_SAVE=record it records each suggested name
   // (`globalThis.typoseSaveNames`) and answers with `globalThis.typoseSavePath`, cancelled unless that's a string;
   // otherwise it refuses.
+  const saves = saveSlots(token => gesture.take(token))
+  ipcMain.on('save-begin', (event, ...args: unknown[]) => { if (fromMainApp(win, event) && args.length === 2) saves.open(event.senderFrame, args[0], args[1]) })
   const recordSave = __TEST_HOOKS__ && process.env.TYPOSE_TEST_SAVE === 'record'
   const saveNames: string[] = []
   if (recordSave) (globalThis as { typoseSaveNames?: string[] }).typoseSaveNames = saveNames
   ipcMain.handle('save-image', (event: IpcMainInvokeEvent, ...args: unknown[]) => saveImage(win, event, args, {
-    takeGesture: token => gesture.take(token),
+    takeSlot: (frame, slot) => saves.take(frame, slot),
     choose: async name => {
       if (__TEST_HOOKS__) {
         if (!recordSave) throw new Error('Saving is off in the test-hooks build unless TYPOSE_TEST_SAVE=record')
