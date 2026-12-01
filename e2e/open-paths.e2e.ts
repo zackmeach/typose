@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { emptySession } from '../app/shared/session'
-import { FIXTURES, type TestHooks, debugStats, finish, fixture, killCore, launch, lifecycle, test, visibleRows, waitIndexed, waitOpen } from './app'
+import { FIXTURES, type TestHooks, axe, debugStats, finish, fixture, killCore, launch, lifecycle, runCommand, test, visibleRows, waitIndexed, waitOpen } from './app'
 import { query } from './find-ui'
 
 type Item = { path: string; folder: boolean }
@@ -128,6 +128,34 @@ test('a UNC drop is refused before anything opens it, and text or link drags are
   await win.waitForTimeout(300)
   await expect(tabs(win)).toHaveCount(0)
   expect(win.url()).toBe('typose://app/index.html')
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('a refused drop onto a selected Start tab says so on Start, once, and still once when the file shows again', async () => {
+  const l = await launch({ hooks: true, file: fixture('open-paths-start.txt', 'start\n') })
+  const { win } = l
+  await waitOpen(win)
+  // Start over the file: the title bar's icon, or on macOS, which has none, the command.
+  if (process.platform === 'darwin') await runCommand(win, 'Start page')
+  else await win.getByRole('button', { name: 'Start page', exact: true }).click()
+  const start = win.locator('.start-card-panel')
+  await expect(start).toBeVisible()
+  const unc = '\\\\example.invalid\\share\\x.md'
+  const said = `Can't open ${unc} · UNC share, device and virtual paths can't be dropped`
+  await drag(win, 'drop', [{ path: unc, folder: false }])
+  // Shown on Start and in the accessibility tree, as one status.
+  await expect(start.getByRole('status')).toHaveText(said)
+  await expect(win.getByRole('status').filter({ hasText: said })).toHaveCount(1)
+  await expect(win.locator('.banner')).toHaveCount(1)
+  expect(await axe(win)).toEqual([])
+  // Start closed, the file's panel shows the same notice, still once.
+  await win.keyboard.press('ControlOrMeta+W')
+  await expect(start).toHaveCount(0)
+  await expect(win.locator('.file-card-panel').getByRole('status')).toHaveText(said)
+  await expect(win.getByRole('status').filter({ hasText: said })).toHaveCount(1)
+  await expect(win.locator('.banner')).toHaveCount(1)
+  await expect(tabs(win)).toHaveText(['open-paths-start.txt'])
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })
