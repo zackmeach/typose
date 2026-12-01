@@ -218,14 +218,16 @@ test('a selection that holds or ends in a formula copies its Markdown source, th
 })
 
 test('Copy TeX and Copy source give the parser\'s text in a callout, a table cell and a quote', async () => {
+  // The last quote's tab after `>` reads as spaces: as many as the `>`s it drops, so the two are the same length.
   const file = fixture('rendered-menu-containers.md', ['# Containers', '', '> [!NOTE]', '> $$', String.raw`> \int_0^1 f`, '> $$', '',
-    '| a | b |', '|---|---|', String.raw`| $x\|y$ | z |`, '', '> ```mermaid', '> flowchart LR', '>   A --> B', '> ```', ''].join('\n'))
+    '| a | b |', '|---|---|', String.raw`| $x\|y$ | z |`, '', '> ```mermaid', '> flowchart LR', '>   A --> B', '> ```', '',
+    '> ```mermaid', '> flowchart LR', '>\tA --> B', '>\tB --> C', '> ```', ''].join('\n'))
   const l = await launch({ file, hooks: true })
   const { app, win } = l
   await waitRendered(win)
   await expect(win.locator('.tp-math .katex')).toHaveCount(2, { timeout: 30_000 })
-  const diagram = win.getByRole('img', { name: 'Mermaid diagram', exact: true })
-  await expect(diagram.locator('iframe')).toHaveAttribute('sandbox', '', { timeout: 30_000 })
+  const diagrams = win.getByRole('img', { name: 'Mermaid diagram', exact: true })
+  for (const index of [0, 1]) await expect(diagrams.nth(index).locator('iframe')).toHaveAttribute('sandbox', '', { timeout: 30_000 })
   const copied = await recordClipboard(app)
   // Not the source between the delimiters, which holds the quote's `> ` and the table's `\|`.
   for (const [index, tex] of [[0, '\n\\int_0^1 f\n'], [1, 'x|y']] as const) {
@@ -235,21 +237,25 @@ test('Copy TeX and Copy source give the parser\'s text in a callout, a table cel
     await item(win, 'Copy TeX').click()
     await expect.poll(async () => (await copied()).at(-1)).toBe(tex)
   }
-  await diagram.click({ button: 'right' })
-  await item(win, 'Copy source').click()
-  await expect.poll(async () => (await copied()).at(-1)).toBe('flowchart LR\n  A --> B\n')
+  for (const [index, code] of [[0, 'flowchart LR\n  A --> B\n'], [1, 'flowchart LR\n  A --> B\n  B --> C\n']] as const) {
+    await diagrams.nth(index).click({ button: 'right' })
+    await item(win, 'Copy source').click()
+    await expect.poll(async () => (await copied()).at(-1)).toBe(code)
+  }
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })
 
-test('Save as image… saves a diagram slow to draw, by mouse and by keyboard, and behind a Copy as image', async () => {
+test('Save as image… saves a diagram slow to draw, by mouse and by keyboard, behind a Copy as image, and the last of two presses', async () => {
   const chain = 'flowchart LR\n  ' + Array.from({ length: 45 }, (_, i) => `c${i}`).join(' --> ') + '\n'
-  const file = fixture('rendered-menu-chain.md', '# Chain\n\n```mermaid\n' + chain + '```\n')
+  const file = fixture('rendered-menu-chain.md', `# Chain\n\n![Pixel](data:image/png;base64,${PIXEL.toString('base64')})\n\n\`\`\`mermaid\n${chain}\`\`\`\n`)
   const folder = mkdtempSync(join(tmpdir(), 'typose-save-'))
   const l = await launch({ file, hooks: true, env: SAVE })
   const { app, win } = l
   await waitRendered(win)
+  const image = win.getByRole('img', { name: 'Pixel', exact: true })
   const diagram = win.getByRole('img', { name: 'Mermaid diagram', exact: true })
+  await expect(image).toHaveAttribute('src', /^blob:/)
   await expect(diagram.locator('iframe')).toHaveAttribute('sandbox', '', { timeout: 30_000 })
   const pasted = await imageCopies(win)
   // Every encode waits 1.2 s first: the drawing outlives the press's one-second token on any machine.
@@ -261,22 +267,33 @@ test('Save as image… saves a diagram slow to draw, by mouse and by keyboard, a
     }
   })
   const width = await diagram.locator('iframe').evaluate(frame => Math.ceil(2 * Number(atob(frame.getAttribute('src')!.split(',')[1]).match(/viewBox="([^"]+)"/)![1].split(/\s+/)[2])))
-  const saved = async (name: string, press: () => Promise<void>) => {
+  const saved = async (name: string, press: () => Promise<void>, expected = width) => {
     const path = join(folder, name)
     await answerSave(app, path)
     await press()
     await expect.poll(() => existsSync(path), { timeout: 60_000 }).toBe(true)
     const png = readFileSync(path)
-    expect([[...png.subarray(0, 8)], png.readUInt32BE(16)]).toEqual([PNG, width])
+    expect([[...png.subarray(0, 8)], png.readUInt32BE(16)]).toEqual([PNG, expected])
   }
-  await saved('mouse.png', async () => { await diagram.click({ button: 'right' }); await item(win, 'Save as image…').click() })
+  const saveDiagram = async () => { await diagram.click({ button: 'right' }); await item(win, 'Save as image…').click() }
+  await saved('mouse.png', saveDiagram)
   await saved('keyboard.png', async () => { await diagram.focus(); await win.keyboard.press('Shift+F10'); await win.keyboard.press('End'); await win.keyboard.press('Enter') })
   await saved('queued.png', async () => {
     await diagram.click({ button: 'right' })
     await item(win, 'Copy as image').click()
-    await diagram.click({ button: 'right' })
-    await item(win, 'Save as image…').click()
+    await saveDiagram()
   })
+  // A second press while the first save draws: the first ends without the dialog or a notice, and the second saves.
+  await saved('twice.png', async () => { await saveDiagram(); await win.waitForTimeout(300); await saveDiagram() })
+  // So does a Save image as… on an image while the diagram's save draws.
+  await saved('pixel.png', async () => {
+    await saveDiagram()
+    await image.click({ button: 'right' })
+    await item(win, 'Save image as…').click()
+  }, 24)
+  const names = await answerSave(app, null)
+  expect(await names()).toEqual([...Array(4).fill('diagram.png'), 'Pixel.png'])
+  expect(readdirSync(folder).sort()).toEqual(['keyboard.png', 'mouse.png', 'pixel.png', 'queued.png', 'twice.png'])
   await expect.poll(async () => (await pasted()).length, { timeout: 60_000 }).toBe(1)
   await expect(win.locator('.reader-card .banner[role="status"]')).toHaveCount(0)
   expect(l.pageErrors).toEqual([])

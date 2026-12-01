@@ -1,7 +1,7 @@
 import { parseDocument, stringify } from 'yaml'
 import { renderMath } from '../math/math'
 import { renderDiagram } from '../mermaid/diagram'
-import { dropMappedUnits, mappedRange } from './rendered-selection'
+import { dropMappedUnits } from './rendered-selection'
 import { HIGHLIGHT_MAX_CHARS, OFFLINE_LANGUAGES, tokenizeOffline } from './syntax'
 
 const CALLOUTS: Record<string, string> = {
@@ -108,16 +108,8 @@ function removeCalloutMarker(paragraph: HTMLElement, units: number): void {
   }
 }
 
-/** A diagram's code as source bytes `start,end`, kept before the drawing replaces its mapped text: Rendered's menu
- *  copies it (Copy source). A formula's TeX is its atom less its delimiters (md.rs). */
-function keepSourceRange(el: HTMLElement): void {
-  const range = mappedRange(el)
-  if (range) el.dataset.sourceRange = `${range.start},${range.end}`
-}
-
-/** The parser's text of a formula's TeX or a diagram's code, kept as its drawing replaces it. Where the source between
- *  its edges holds more (a quote's `> `, a table's `\|`), Rendered's Copy TeX and Copy source copy this instead. It is
- *  the text the build was charged for, which the drawing let go. */
+/** The parser's text of a formula's TeX or a diagram's code, kept as its drawing replaces it: Rendered's Copy TeX and
+ *  Copy source copy it. It is the text the build was charged for, which the drawing let go. */
 export const parsedText = new WeakMap<Element, string>()
 
 /**
@@ -164,7 +156,6 @@ export function markdownExtras(root: HTMLElement, current: () => boolean, reserv
     if (code.classList.contains('language-mermaid')) {
       const host = code.parentElement!
       host.classList.add('md-diagram')
-      keepSourceRange(host)
       const source = code.textContent ?? ''
       parsedText.set(host, source)
       pending.push(async () => {

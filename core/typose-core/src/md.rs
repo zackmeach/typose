@@ -802,8 +802,6 @@ impl<'a, I: Iterator<Item = (Event<'a>, Range<usize>)>> Events<'_, '_, 'a, I> {
             _ => {}
         }
         let literal = self.literal_html;
-        // pulldown-cmark's `$$…$$`: `data-display="1"` also tells the page the delimiters are two `$` a side, not one.
-        let display = matches!(event, Event::DisplayMath(_));
         let escaped = |t: &str| {
             let mut out = String::new();
             if literal {
@@ -832,8 +830,9 @@ impl<'a, I: Iterator<Item = (Event<'a>, Range<usize>)>> Events<'_, '_, 'a, I> {
             }
             Event::Code(t) => Event::InlineHtml(mapped_text(&t, self.source, range, self.source_bytes, true).into()),
             Event::InlineMath(t) | Event::DisplayMath(t) => {
+                let display = matches!(self.source.get(range.clone()), Some(s) if s.starts_with("$$"));
                 // The whole formula, its delimiters too, is one source atom (`R`): a selection that ends inside the
-                // drawn formula copies all of it, and the page finds the TeX's bytes between the delimiters.
+                // drawn formula copies all of it.
                 Event::InlineHtml(
                     format!(
                         "<span class=\"tp-math\" data-display=\"{}\" data-source-map=\"R:{}:{}:{}\">{}</span>",

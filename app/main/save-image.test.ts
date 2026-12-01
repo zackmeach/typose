@@ -112,6 +112,7 @@ describe('a press opens one save, for its frame, for a minute', () => {
   }
 
   it('takes the save once, from the frame and slot that opened it, however long the drawing took', () => {
+    expect(SAVE_SLOT_MS).toBe(60_000)
     const { g, frame, s, at } = slots()
     expect(s.take(frame, SLOT)).toBe(false) // no press, no save
     g.arm(TOKEN)
@@ -126,7 +127,7 @@ describe('a press opens one save, for its frame, for a minute', () => {
     g.arm(TOKEN); s.open(frame, TOKEN, SLOT); at(SAVE_SLOT_MS + 1)
     expect(s.take(frame, SLOT)).toBe(false)
     g.arm(TOKEN); s.open(frame, TOKEN, SLOT)
-    expect(s.take({ ...frame }, SLOT)).toBe(false) // a reload's new frame, say
+    expect(s.take({ ...frame }, SLOT)).toBe(false) // a frame object other than the one that pressed (a reload keeps it)
     expect(s.take(frame, SLOT)).toBe(false) // and that try spent it
     g.arm(TOKEN); s.open(frame, TOKEN, SLOT)
     expect(s.take(frame, '2c3d4e5f-0000-4000-8000-000000000010')).toBe(false)
@@ -149,6 +150,15 @@ describe('a press opens one save, for its frame, for a minute', () => {
     expect(deps.show).not.toHaveBeenCalled()
     expect(deps.open).not.toHaveBeenCalled()
     expect(s.take(frame, SLOT)).toBe(true)
+  })
+
+  it('saveImage takes the save with the frame that sent the bytes', async () => {
+    const { g, s } = slots()
+    const { event, deps, save } = setup()
+    deps.takeSlot.mockImplementation((frame, slot) => s.take(frame, slot))
+    g.arm(TOKEN); s.open(event.senderFrame, TOKEN, SLOT)
+    expect(await save([PNG, 'x', SLOT])).toEqual({ ok: true })
+    expect(deps.write).toHaveBeenCalledOnce()
   })
 })
 

@@ -11,7 +11,7 @@ import { PRINT_LINES_PER_PAGE, type PrintPayload, type PrintPlan } from '../prin
 import { utf8ByteLength } from './grid-interactions'
 import { copySourceSpan } from './source-copy'
 import { SourceCopyQueue } from './source-copy-queue'
-import { mappedRange, renderedSelection } from './rendered-selection'
+import { renderedSelection } from './rendered-selection'
 import { type MenuItem, MAX_DIAGRAM_PIXELS, diagramPixels, diagramPng, diagramSvg, openMenu } from './rendered-menu'
 import { markdownExtras, parsedText } from './markdown-extras'
 import { iconElement } from '../icons'
@@ -20,26 +20,9 @@ import '../markdown-extras.css'
 
 export { renderedCharge } from './rendered-charge'
 
-/** The source bytes markdown-extras kept for a diagram's code, or its mapped text's while it has it. */
-function sourceRange(el: HTMLElement): { start: number; end: number } | undefined {
-  const [start, end] = (el.dataset.sourceRange ?? '').split(',').map(Number)
-  const range = Number.isSafeInteger(start) && Number.isSafeInteger(end) ? { start, end } : mappedRange(el)
-  return range && range.end > range.start ? range : undefined
-}
-
-/** A formula's TeX as source bytes: its atom (md.rs) less its `$`, or `$$` where `data-display` is 1, on each side, a
- *  code unit each in the file's encoding. */
-function texRange(formula: HTMLElement, encoding: string): { start: number; end: number } | undefined {
-  const atom = /^R:(\d+):(\d+):\d+$/.exec(formula.dataset.sourceMap ?? '')
-  const cut = (formula.dataset.display === '1' ? 2 : 1) * (/^utf-16/i.test(encoding) ? 2 : 1)
-  const start = Number(atom?.[1]) + cut, end = Number(atom?.[2]) - cut
-  return atom && end > start ? { start, end } : undefined
-}
-
-/** The source bytes `text` takes in the file's encoding, were it the source's own text. The parser only drops
- *  characters from a formula's TeX or a block's code (a quote's `> `, a table's `\`), so a count that differs means it did. */
-const sourceLength = (text: string, encoding: string) =>
-  /^utf-16/i.test(encoding) ? 2 * text.length : /^utf-8$/i.test(encoding) ? utf8ByteLength(text) : text.length
+/** The save the last Save press opened, in any Rendered lens. Main keeps one (save-image.ts): a save a later press
+ *  replaced ends without drawing or sending, and without a notice, so the later one goes through. */
+let latestSave: string | undefined
 
 /** What shows behind a diagram's frame on screen. Mermaid's page has no color scheme of its own, so under the app's dark
  *  one Chromium backs the frame with the light canvas, white; otherwise the frame is clear over its block. */
@@ -259,14 +242,13 @@ export class RenderedLens {
     this.schedule()
   }
 
-  /** Ctrl+A then Copy returns the original source; a partial visual selection needs per-run native maps. `range`, the
-   *  menu's Copy TeX or Copy source, copies those source bytes instead. */
-  async copy(range?: { start: number; end: number }): Promise<boolean> {
+  /** Ctrl+A then Copy returns the original source; a partial visual selection needs per-run native maps. */
+  async copy(): Promise<boolean> {
     this.copies.cancel()
     const token = window.typose.beginClipboardWrite()
     if (!token) { this.copyStatus.textContent = 'Copy unavailable · use the reader Copy command'; return false }
-    const all = this.copyAll && !range, size = this.options.size ?? this.opened.size
-    const selection = range ?? (all ? { start: 0, end: size } : renderedSelection(this.column, window.getSelection()))
+    const all = this.copyAll, size = this.options.size ?? this.opened.size
+    const selection = all ? { start: 0, end: size } : renderedSelection(this.column, window.getSelection())
     if (!selection) { window.typose.cancelClipboardWrite(token); this.copyStatus.textContent = 'Copy refused · select mapped source text or press Ctrl+A'; return false }
     const { start, end } = selection
     const view = this.opened.view, owner = this.options.budget, generation = this.opened.gen
@@ -277,7 +259,7 @@ export class RenderedLens {
     }
     const valid = () => {
       if (this.stopped || this.paused || this.copyAll !== all || !owner.current(generation)) return false
-      if (all || range) return true
+      if (all) return true
       const selected = renderedSelection(this.column, window.getSelection())
       return selected?.start === start && selected?.end === end
     }
@@ -489,23 +471,20 @@ export class RenderedLens {
     const source = parsedText.get(diagram)
     return [
       { label: 'Copy as image', gesture: 'copy', off, run: () => this.copyImage(charge, png) },
-      { label: 'Copy source', gesture: 'copy', off: source ? undefined : 'no source to copy', run: () => this.copyParsed(sourceRange(diagram), source!) },
+      { label: 'Copy source', gesture: 'copy', off: source ? undefined : 'no source to copy', run: () => this.copyParsed(source!) },
       { label: 'Save as image…', gesture: 'handoff', off, run: () => void this.savePng(charge, png, 'diagram') }
     ]
   }
 
   private formulaItems(formula: HTMLElement): MenuItem[] {
     const tex = parsedText.get(formula) ?? formula.textContent ?? '' // its text until KaTeX has drawn it
-    return [{ label: 'Copy TeX', gesture: 'copy', off: tex ? undefined : 'no source to copy', run: () => this.copyParsed(texRange(formula, this.opened.encoding), tex) }]
+    return [{ label: 'Copy TeX', gesture: 'copy', off: tex ? undefined : 'no source to copy', run: () => this.copyParsed(tex) }]
   }
 
-  /** Copy TeX, Copy source: the source bytes through the source copy where they are the parser's text; elsewhere, a
-   *  formula or a block in a quote or a table, the parser's text through the text copy. */
-  private copyParsed(range: { start: number; end: number } | undefined, text: string): void {
-    if (range && sourceLength(text, this.opened.encoding) === range.end - range.start) {
-      void this.copy(range)
-      return
-    }
+  /** Copy TeX, Copy source: the parser's text, through the text copy. It is the source between the delimiters or inside
+   *  the fence, less a container's marks (a quote's `>`, a list's indent, a table's `\`) and the indent Markdown drops
+   *  from a line (a tab after a `>` reads as spaces), with LF line endings. */
+  private copyParsed(text: string): void {
     this.copies.cancel()
     const token = window.typose.beginClipboardWrite()
     if (!token) { this.copyStatus.textContent = 'Copy unavailable · use the reader Copy command'; return }
@@ -545,15 +524,22 @@ export class RenderedLens {
   }
 
   /** Save image as…: the PNG to main, which asks where (save-image.ts). The press opens the save now, as its token lives
-   *  a second and a wide diagram takes seconds to draw. A failure is said; success and a cancel aren't. */
+   *  a second and a wide diagram takes seconds to draw. A failure is said; success, a cancel and a save a later press
+   *  replaced (`latestSave`) aren't. */
   private async savePng(charge: number, png: () => Promise<Blob>, name: string): Promise<void> {
     const slot = window.typose.beginSave()
     if (!slot) return this.options.notice('Saving needs a click or key press on a Typose control')
+    latestSave = slot
+    const replaced = () => latestSave !== slot
     try {
-      const result = await this.transient(charge, async () => window.typose.saveImage(new Uint8Array(await (await png()).arrayBuffer()), name, slot))
+      const result = await this.transient(charge, async () => {
+        if (replaced()) return { ok: false as const, reason: '' }
+        const bytes = new Uint8Array(await (await png()).arrayBuffer())
+        return replaced() ? { ok: false as const, reason: '' } : window.typose.saveImage(bytes, name, slot)
+      })
       if (!result.ok && result.reason) this.options.notice(result.reason)
     } catch (error) {
-      this.options.notice(`Save failed · ${error instanceof Error ? error.message : String(error)}`)
+      if (!replaced()) this.options.notice(`Save failed · ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
