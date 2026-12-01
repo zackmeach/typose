@@ -508,7 +508,7 @@ export class StructuredLens {
   private menu(x: number, y: number): void {
     this.context?.remove(); const menu = el('div', undefined, 'structured-context'); menu.setAttribute('role', 'menu'); menu.style.left = `${x}px`; menu.style.top = `${y}px`
     // Each item is a trusted Copy gesture, which arms the preload's one clipboard write.
-    const add = (label: string, action: () => void) => { const button = el('button', label, 'lens-button'); button.dataset.clipboardCopy = 'true'; button.onclick = () => { action(); menu.remove() }; menu.append(button) }
+    const add = (label: string, action: () => void) => { const button = el('button', label); button.dataset.clipboardCopy = 'true'; button.onclick = () => { action(); menu.remove() }; menu.append(button) }
     add('Copy value (source text)', () => { void this.copy() })
     add('Copy key', () => { const span = this.selectedNode?.keySpan; if (span) void this.copySpan(span) })
     add('Copy path', () => {

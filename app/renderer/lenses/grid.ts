@@ -138,12 +138,13 @@ export class GridLens {
     this.rowHeading.setAttribute('role', 'columnheader')
     this.rowHeading.setAttribute('aria-colindex', '1')
     this.rowHeading.textContent = 'Row'
-    // File order is Row's ascending sort: a click, Enter or Space puts it back, as Clear sort does.
+    // File order is Row's ascending sort: a click, Enter or Space puts it back, as Clear sort does. In file order it does nothing.
+    const fileOrder = () => { if (this.sortColumn >= 0) void this.requestSort(this.active.column, 'none') }
     this.rowHeading.tabIndex = 0
-    this.rowHeading.addEventListener('click', event => { if (event.button === 0) void this.requestSort(this.active.column, 'none') })
+    this.rowHeading.addEventListener('click', event => { if (event.button === 0) fileOrder() })
     this.rowHeading.addEventListener('keydown', event => {
       if (event.key !== 'Enter' && event.code !== 'Space') return
-      event.preventDefault(); event.stopPropagation(); void this.requestSort(this.active.column, 'none')
+      event.preventDefault(); event.stopPropagation(); fileOrder()
     })
     this.spacer.setAttribute('aria-hidden', 'true')
     this.element.append(this.headers, this.spacer, this.layer)
