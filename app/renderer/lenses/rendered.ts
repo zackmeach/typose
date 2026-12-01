@@ -13,6 +13,7 @@ import { copySourceSpan } from './source-copy'
 import { SourceCopyQueue } from './source-copy-queue'
 import { renderedSelection } from './rendered-selection'
 import { markdownExtras } from './markdown-extras'
+import { iconElement } from '../icons'
 import '../markdown-extras.css'
 
 export { renderedCharge } from './rendered-charge'
@@ -580,8 +581,10 @@ export class RenderedLens {
         if (!code.querySelector('[data-source-map]')) continue
         const button = document.createElement('button')
         button.type = 'button'
-        button.className = 'md-code-copy'
-        button.textContent = 'Copy code'
+        button.className = 'md-code-copy lens-button'
+        button.setAttribute('aria-label', 'Copy code')
+        button.title = 'Copy code'
+        button.append(iconElement('copy'))
         button.dataset.clipboardCopy = 'true'
         button.addEventListener('click', () => {
           this.copyAll = false

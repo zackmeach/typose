@@ -355,20 +355,24 @@ test('zoom shortcuts clamp at 50% and 200% and reset, and F11 toggles full scree
   expect(await finish(live)).toEqual({ code: 0, signal: null })
 })
 
-test('Copy path confirms for 3 s; Settings names the window; the palette says Show in Explorer and Wrap lines’ state; Quick open’s status sits clear of its list', async () => {
+test('Copy path copies with no notice; Settings names the window; the palette says Show in Explorer and Wrap lines’ state; Quick open’s status sits clear of its list', async () => {
   const root = mkdtempSync(join(tmpdir(), 'typose-polish-root-'))
   for (let i = 0; i < 40; i++) writeFileSync(join(root, `file-${String(i).padStart(2, '0')}.md`), '# x\n')
-  const live = await launch({ file: fixture('polish-doc.md', '# Polish doc\n') })
+  const file = fixture('polish-doc.md', '# Polish doc\n')
+  const live = await launch({ file })
   const { win } = live
   await expect(win.getByRole('heading', { name: 'Polish doc' })).toBeVisible()
   const palette = win.getByRole('dialog', { name: 'Command palette' })
 
-  // Copy path's confirmation goes by itself: the clipboard is stubbed, so nothing reaches the OS clipboard.
-  await win.evaluate(() => { navigator.clipboard.writeText = async () => {} })
+  // Copy path writes the path and says nothing: the clipboard is stubbed, so nothing reaches the OS clipboard.
+  await win.evaluate(() => {
+    const state = window as unknown as { copied: string[] }
+    state.copied = []
+    navigator.clipboard.writeText = async (text: string) => { state.copied.push(text) }
+  })
   await runCommand(win, 'Copy path')
-  const banner = win.locator('.reader-card .banner[role="status"]')
-  await expect(banner).toHaveText('Path copied')
-  await expect(banner).toHaveCount(0, { timeout: 6_000 })
+  await expect.poll(() => win.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual([file])
+  await expect(win.locator('.reader-card .banner[role="status"]')).toHaveCount(0)
 
   // The title bar and the window say Settings while it shows, and the file again once its tab is selected.
   await expect(win).toHaveTitle('polish-doc.md — Typose')
@@ -413,6 +417,37 @@ test('Copy path confirms for 3 s; Settings names the window; the palette says Sh
     expect(layout.overlap).toBeLessThanOrEqual(0)
     expect(layout.gap).toBeGreaterThanOrEqual(6)
   }
+  expect(live.pageErrors).toEqual([])
+  expect(await finish(live)).toEqual({ code: 0, signal: null })
+})
+
+test('the card’s ✕ and the palette’s Close card are there only when they would close something', async () => {
+  const live = await launch()
+  const { win } = live
+  await expect(win.getByRole('button', { name: /^Open file…/ })).toBeVisible()
+  const closeCard = win.getByRole('button', { name: 'Close card', exact: true })
+  const search = win.getByRole('combobox', { name: 'Search commands' })
+  /** The palette lists a command only while it would do something. */
+  const offered = async (count: number) => {
+    await expect(async () => {
+      await win.keyboard.press('ControlOrMeta+K')
+      await expect(search).toBeVisible({ timeout: 2_000 })
+    }).toPass({ timeout: 30_000 })
+    await search.fill('Close card')
+    await expect(win.getByRole('dialog', { name: 'Command palette' }).getByRole('option', { name: 'Close card', exact: true })).toHaveCount(count)
+    await win.keyboard.press('Escape')
+  }
+  // One card with nothing open: nothing to close.
+  await expect(closeCard).toHaveCount(0)
+  await offered(0)
+  // Two cards: either one closes.
+  await win.keyboard.press('ControlOrMeta+\\')
+  await expect(win.getByRole('region', { name: 'Reader card 2', exact: true })).toBeVisible()
+  await expect(closeCard).toHaveCount(2)
+  await offered(1)
+  await closeCard.last().click()
+  await expect(win.getByRole('region', { name: 'Reader card 2', exact: true })).toHaveCount(0)
+  await expect(closeCard).toHaveCount(0)
   expect(live.pageErrors).toEqual([])
   expect(await finish(live)).toEqual({ code: 0, signal: null })
 })

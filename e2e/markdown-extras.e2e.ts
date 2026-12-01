@@ -343,3 +343,33 @@ test('two thousand small formulas, or two thousand one-line code blocks, all ren
     expect(grew).toBeLessThan(after.extras)
   }
 })
+
+test('the Outline moves the column only as far as its rail needs: not at all on a wide card, against the rail at 936 px', async () => {
+  // Long enough to scroll at either width, so the scrollbar doesn't come or go between them.
+  const source = Array.from({ length: 6 }, (_, i) => `## Section ${i + 1}\n\n${'Words in a paragraph. '.repeat(80)}\n`).join('\n')
+  const live = await launch({ file: fixture('outline-column.md', source) })
+  const scroller = live.win.locator('.md-scroller'), summary = live.win.locator('.md-outline summary')
+  await expect(scroller).toHaveAttribute('data-ready', '1', { timeout: 30_000 })
+  await expect(summary).toBeAttached()
+  /** The scroller's inner width set to `width`, as a card that wide gives it. The card needn't fit the screen. */
+  const width = (inner: number) => scroller.evaluate((el: HTMLElement, inner) => { el.style.width = `${inner + el.offsetWidth - el.clientWidth}px` }, inner)
+  /** The column's left edge and the gap to its right, in the scroller. */
+  const column = () => scroller.evaluate(el => {
+    const box = el.getBoundingClientRect(), col = el.querySelector('.md-column')!.getBoundingClientRect()
+    return { left: Math.round(col.left - box.left), gap: Math.round(box.left + el.clientWidth - col.right) }
+  })
+  const toggle = () => summary.evaluate(el => (el as HTMLElement).click())
+  await width(1400)
+  await expect.poll(() => scroller.evaluate(el => el.clientWidth)).toBe(1400)
+  const centred = await column()
+  await toggle()
+  await expect(scroller).toHaveAttribute('data-outline-column', '1')
+  expect((await column()).left).toBe(centred.left)
+  expect(centred.gap).toBeGreaterThanOrEqual(232)
+  // At 936 px the column and the rail share the card: the column sits against the rail.
+  await width(936)
+  await expect.poll(async () => (await column()).gap).toBe(232)
+  await expect(scroller).toHaveAttribute('data-outline-column', '1')
+  expect(live.pageErrors).toEqual([])
+  await finish(live)
+})

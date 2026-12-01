@@ -380,7 +380,7 @@ export class StructuredLens {
       for (const child of result.nodes) children.append(await this.treeNode(child, depth + 1, `${path}${child.key === undefined ? `[${child.ordinal}]` : `[${JSON.stringify(child.key)}]`}`, record, 0))
       if (result.next !== undefined) {
         if (wholeLevel) { await load(result.next, true); return }
-        const more = el('button', 'Show more children'); more.type = 'button'
+        const more = el('button', 'Show more children', 'tree-more'); more.type = 'button'
         more.onclick = () => { more.remove(); void load(result.next!).catch(e => this.error(e)) }; children.append(more)
       }
     }
@@ -428,8 +428,8 @@ export class StructuredLens {
     else for (const row of result.rows) pageBody.append(this.row(row))
     if (this.stopped || epoch !== this.serial) return
     const nav = el('div', undefined, 'structured-pagination')
-    if (this.history.length) { const previous = el('button', 'Previous rows'); previous.onclick = () => { const back = this.history.pop()!; void this.page(back).catch(e => this.error(e)) }; nav.append(previous) }
-    if (result.nextLine !== undefined) { const next = el('button', 'Next rows'); next.onclick = () => { this.history.push(start); void this.page(result.nextLine!).catch(e => this.error(e)) }; nav.append(next) }
+    if (this.history.length) { const previous = el('button', 'Previous rows', 'lens-button'); previous.onclick = () => { const back = this.history.pop()!; void this.page(back).catch(e => this.error(e)) }; nav.append(previous) }
+    if (result.nextLine !== undefined) { const next = el('button', 'Next rows', 'lens-button'); next.onclick = () => { this.history.push(start); void this.page(result.nextLine!).catch(e => this.error(e)) }; nav.append(next) }
     nav.append(el('span', `Source lines ${result.rows[0] ? result.rows[0].line + 1 : start + 1}–${result.rows.at(-1) ? result.rows.at(-1)!.line + 1 : start + 1}${result.done ? '' : ' · indexing…'}`)); pageBody.append(nav)
     // Z95: drawn again as the file grows, the keyboard stays on its row, or on its paging or columns button, or in the lens once either is gone.
     const active = this.content.contains(document.activeElement) ? document.activeElement as HTMLElement : null
@@ -478,8 +478,8 @@ export class StructuredLens {
     if (this.stopped) return
     const keys = metadata.columns.map(column => column.key)
     const columns = el('div', undefined, 'structured-pagination')
-    if (this.columnStart > 0) { const previous = el('button', 'Previous columns'); previous.onclick = () => { this.columnStart = Math.max(0, this.columnStart - 50); void this.page(this.line).catch(error => this.error(error)) }; columns.append(previous) }
-    if (metadata.next !== undefined) { const next = el('button', 'Next columns'); next.onclick = () => { this.columnStart = metadata.next!; void this.page(this.line).catch(error => this.error(error)) }; columns.append(next) }
+    if (this.columnStart > 0) { const previous = el('button', 'Previous columns', 'lens-button'); previous.onclick = () => { this.columnStart = Math.max(0, this.columnStart - 50); void this.page(this.line).catch(error => this.error(error)) }; columns.append(previous) }
+    if (metadata.next !== undefined) { const next = el('button', 'Next columns', 'lens-button'); next.onclick = () => { this.columnStart = metadata.next!; void this.page(this.line).catch(error => this.error(error)) }; columns.append(next) }
     columns.append(el('span', `Columns ${metadata.columns.length ? this.columnStart + 1 : 0}–${this.columnStart + metadata.columns.length} of ${metadata.total}${metadata.done ? '' : ' · discovering keys…'}`)); parent.append(columns)
     const table = el('table', undefined, 'jsonl-table'), head = el('thead'), header = el('tr')
     header.append(el('th', 'Line')); for (const key of keys) header.append(el('th', key)); header.append(el('th', '…other keys')); head.append(header); table.append(head)
@@ -495,20 +495,20 @@ export class StructuredLens {
       const other = fields.filter(node => !keys.includes(node.key ?? String(node.ordinal)))
       const details = el('td', row.status === 'failed' ? `! ${row.summary}` : other.map(node => `${node.key}: ${node.text}${node.more ? ' … (preview)' : ''}`).join(', '))
       if (row.status === 'failed') details.className = 'structured-problem'
-      const inspect = el('button', 'Inspect record'); inspect.onclick = () => { const tree = this.row(row); details.append(tree); inspect.remove() }; details.append(inspect); line.append(details); body.append(line)
+      const inspect = el('button', 'Inspect record', 'lens-button'); inspect.onclick = () => { const tree = this.row(row); details.append(tree); inspect.remove() }; details.append(inspect); line.append(details); body.append(line)
     }
     table.append(body); parent.append(el('p', metadata.done ? 'Source column union · Inspect record shows every field.' : 'Columns grow as indexing discovers keys · …other keys preserves fields outside this column window.'), table)
   }
   private showProblems(): void {
     for (const problem of this.source.info.problems) {
-      const button = el('button', `! ${problem.message} · View in Raw`, 'structured-problem')
+      const button = el('button', `! ${problem.message} · View in Raw`, 'structured-problem lens-button')
       button.onclick = () => this.options.onShowRaw(Math.max(0, (problem.line ?? 1) - 1)); this.content.append(button)
     }
   }
   private menu(x: number, y: number): void {
     this.context?.remove(); const menu = el('div', undefined, 'structured-context'); menu.setAttribute('role', 'menu'); menu.style.left = `${x}px`; menu.style.top = `${y}px`
     // Each item is a trusted Copy gesture, which arms the preload's one clipboard write.
-    const add = (label: string, action: () => void) => { const button = el('button', label); button.dataset.clipboardCopy = 'true'; button.onclick = () => { action(); menu.remove() }; menu.append(button) }
+    const add = (label: string, action: () => void) => { const button = el('button', label, 'lens-button'); button.dataset.clipboardCopy = 'true'; button.onclick = () => { action(); menu.remove() }; menu.append(button) }
     add('Copy value (source text)', () => { void this.copy() })
     add('Copy key', () => { const span = this.selectedNode?.keySpan; if (span) void this.copySpan(span) })
     add('Copy path', () => {

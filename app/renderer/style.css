@@ -388,6 +388,28 @@ body {
   padding: 0 4px;
   cursor: pointer;
 }
+/* A lens's buttons that have no look of their own: small and quiet, in the app's tokens. No specificity, so a class's
+   own rule wins: .structured-problem keeps its colour, .md-code-copy its place. */
+:where(.lens-button) {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-raised);
+  color: var(--text2);
+  font: 12px/18px var(--font-ui);
+  cursor: pointer;
+}
+:where(.lens-button:hover:not(:disabled)) {
+  color: var(--text);
+}
+:where(.lens-button:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+:where(.lens-button:disabled) {
+  opacity: 0.4;
+  cursor: default;
+}
 
 /* Brief §8.2: a thin progress line under the card header; §7.9: the "Changed on disk" banner. */
 .progress-line {

@@ -138,6 +138,13 @@ export class GridLens {
     this.rowHeading.setAttribute('role', 'columnheader')
     this.rowHeading.setAttribute('aria-colindex', '1')
     this.rowHeading.textContent = 'Row'
+    // File order is Row's ascending sort: a click, Enter or Space puts it back, as Clear sort does.
+    this.rowHeading.tabIndex = 0
+    this.rowHeading.addEventListener('click', event => { if (event.button === 0) void this.requestSort(this.active.column, 'none') })
+    this.rowHeading.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' && event.code !== 'Space') return
+      event.preventDefault(); event.stopPropagation(); void this.requestSort(this.active.column, 'none')
+    })
     this.spacer.setAttribute('aria-hidden', 'true')
     this.element.append(this.headers, this.spacer, this.layer)
     host.append(this.element, this.status, this.findExcerpt, this.actionsButton)
@@ -411,6 +418,8 @@ export class GridLens {
 
   private paintHeaders(): void {
     if (!this.rowHeading.isConnected) this.headers.append(this.rowHeading)
+    this.rowHeading.setAttribute('aria-sort', this.sortColumn < 0 ? 'ascending' : 'none')
+    this.rowHeading.dataset.sort = this.sortColumn < 0 ? 'asc' : 'none'
     const wanted = new Set<number>()
     for (let column = this.range.firstColumn; column < this.range.lastColumn; column++) {
       wanted.add(column)
@@ -1139,7 +1148,7 @@ export class GridLens {
     if (!first || !this.valid(ref)) return
     this.inspector?.remove()
     const panel = make('div', 'csv-value-inspector'), text = make('pre', 'csv-value-text'), label = make('div', 'csv-value-label')
-    const more = make('button', 'csv-value-more'), close = make('button', 'csv-value-close'), raw = make('button', 'csv-value-raw')
+    const more = make('button', 'csv-value-more lens-button'), close = make('button', 'csv-value-close lens-button'), raw = make('button', 'csv-value-raw lens-button')
     panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Cell value')
     more.textContent = 'Next piece'; close.textContent = 'Close value'; raw.textContent = 'Show in Raw'
     let current = first
