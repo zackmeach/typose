@@ -160,6 +160,45 @@ test('local-link preview closes with button, Escape, or Ctrl+W and transfers its
   await closeHooks(live)
 })
 
+test('a link opened to the side, or a preview opened to the side, into a card showing Start takes Start’s place', async () => {
+  test.skip(process.platform !== 'win32', 'local capability backend is currently Windows-only')
+  const { source: sourcePath } = makeLinkFixtures('start-side-source.md', 'start-side-destination.md')
+  const live = await launch({ hooks: true, file: sourcePath })
+  const { win } = live
+  const left = win.getByRole('region', { name: 'Reader card 1', exact: true })
+  const right = win.getByRole('region', { name: 'Reader card 2', exact: true })
+  await waitRendered(left)
+  await win.keyboard.press('ControlOrMeta+\\') // a second card, with the source, focused
+  await expect(right).toHaveAttribute('data-focused', 'true')
+  await waitRendered(right)
+  const startOnRight = async () => {
+    await right.locator('.file-tab').first().click() // focus the right card; Start opens in the focused card
+    await win.getByRole('button', { name: 'Start page', exact: true }).click()
+    await expect(right.locator('.start-card-panel')).toBeVisible()
+  }
+  const link = left.getByRole('link', { name: 'Preview destination', exact: true })
+  // Shift+click opens the link in the card beside: the file shows there, in Start's place.
+  await startOnRight()
+  await link.scrollIntoViewIfNeeded()
+  await link.click({ modifiers: ['Shift'] })
+  await expect(right.locator('.start-card-panel')).toHaveCount(0)
+  await expect(right.locator('.file-tab-name')).toHaveText(['start-side-source.md', 'start-side-destination.md'])
+  await expect(right.locator('.file-card-panel')).toBeVisible()
+  await expect(right.getByRole('heading', { name: 'Peek destination B', exact: true })).toBeVisible()
+  // So does a preview promoted to the side.
+  await startOnRight()
+  await link.click()
+  const dialog = win.getByRole('dialog', { name: 'Link preview', exact: true })
+  await expect(dialog).toBeVisible()
+  await waitRendered(dialog)
+  await dialog.getByRole('button', { name: 'Open to side', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(right.locator('.start-card-panel')).toHaveCount(0)
+  await expect(right.locator('.file-pill[data-selected] .file-tab-name')).toHaveText('start-side-destination.md')
+  await expect(right.locator('.file-card-panel')).toBeVisible()
+  await closeHooks(live)
+})
+
 test('production package opens a relative tasks.csv as a Grid peek and to the side', async () => {
   test.skip(process.platform !== 'win32', 'local capability backend is currently Windows-only')
   const directory = mkdtempSync(join(FIXTURES, 'csv-link-peek-'))

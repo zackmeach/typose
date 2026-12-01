@@ -575,7 +575,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
       const reader = await waitForReader(destination.id)
       if (reader.busy() || closingCards.current.has(destination.id)) return false
       const opened = await reader.openDerived(source, target, path)
-      if (opened) { focusCard(destination.id); focusReader(destination.id) }
+      if (opened) { startTab(destination.id, 'open'); focusCard(destination.id); focusReader(destination.id) } // in a selected Start tab's place
       return opened
     } catch (error) {
       if (freshPreview) previewCloseRequested.current = true
