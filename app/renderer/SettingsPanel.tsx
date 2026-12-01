@@ -1,10 +1,11 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
+import { Button } from 'react-aria-components'
 import { COMMANDS, commandShortcut } from '../shared/commands'
 import { READING_WIDTH, type SettingKey } from '../shared/settings'
 import { contrast, fontAvailable, type SettingsController } from './settings-controller'
 import { Icon } from './icons'
 export type SettingsSection = 'Appearance' | 'Files' | 'Lenses' | 'Shortcuts'
-export function SettingsPanel({ controller, initial = 'Appearance', openFile }: { controller: SettingsController; initial?: SettingsSection; openFile?(path: string): void }) {
+export function SettingsPanel({ controller, initial = 'Appearance', openFile, onClose }: { controller: SettingsController; initial?: SettingsSection; openFile?(path: string): void; onClose(): void }) {
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot), values = snapshot.values
   const [section, setSection] = useState(initial), [themeName, setThemeName] = useState('')
   useEffect(() => { setSection(initial) }, [initial])
@@ -13,7 +14,7 @@ export function SettingsPanel({ controller, initial = 'Appearance', openFile }: 
   const fontMissing = [values.ui_font, values.mono_font].filter(font => !fontAvailable(font))
   const accent = values.accent || String(controller.activeTheme().tokens.accent), background = String(controller.activeTheme().tokens.surface)
   return <div className="settings-panel" onFocus={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) void controller.refresh() }}>
-    <header className="card-header"><h1><Icon name="settings-gear" />Settings / {section}</h1></header>
+    <header className="card-header"><h1><Icon name="settings-gear" />Settings</h1><Button className="close-card-button" aria-label="Close Settings" onPress={onClose}><Icon name="close" /></Button></header>
     {snapshot.parse ? <div role="alert" className="banner config-banner"><span><strong>{"config.toml couldn't be parsed"}</strong>Line {snapshot.parse.line}, col {snapshot.parse.column}: {snapshot.parse.message}. Typose is using your last good settings.</span>
       {openFile ? <button onClick={() => openFile(snapshot.parse!.path)}>Open config.toml</button> : null}</div>
       : snapshot.error ? <div role="alert" className="banner">{snapshot.error}</div> : null}

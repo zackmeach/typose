@@ -163,19 +163,19 @@ test('a FIFO named on the command line stays a refused tab, never a root', async
   }
 })
 
-test('a second-instance open while Settings shows switches the card back to the opened file, and Wrap lines is a palette command', async () => {
+test('a second-instance open while Settings shows closes it and shows the opened file, and Wrap lines is a palette command', async () => {
   const first = fixture('open-paths-settings-a.txt', 'first' + String.fromCharCode(10))
   const second = fixture('open-paths-settings-b.txt', 'second' + String.fromCharCode(10))
   const l = await launch({ file: first })
   const { win, app } = l
   await waitOpen(win)
   await win.keyboard.press('ControlOrMeta+,')
-  const settings = win.getByRole('tab', { name: 'Settings', exact: true })
-  await expect(settings).toHaveAttribute('aria-selected', 'true')
+  const settings = win.getByRole('dialog', { name: 'Settings', exact: true })
+  await expect(settings).toBeVisible()
   // main's second-instance handler sends exactly this for a path named on a later command line.
   await app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), second)
+  await expect(settings).toHaveCount(0)
   await expect(win.getByRole('tab', { name: 'open-paths-settings-b.txt' })).toHaveAttribute('aria-selected', 'true')
-  await expect(settings).toHaveAttribute('aria-selected', 'false')
   await win.keyboard.press('ControlOrMeta+K')
   await win.getByRole('combobox', { name: 'Search commands' }).fill('Wrap lines')
   await win.keyboard.press('Enter')
