@@ -1,7 +1,7 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { Button, Menu, MenuItem, MenuTrigger, Popover } from 'react-aria-components'
+import { Button, Menu, MenuItem, MenuTrigger, Popover, Separator } from 'react-aria-components'
 import { FileIcon } from './file-icon'
-import { type HandoffKind, SHOW_IN_FOLDER } from './handoff'
+import { type HandoffKind, OPEN_WITH, SHOW_IN_FOLDER } from './handoff'
 import { Icon } from './icons'
 import './folder-sidebar.css'
 
@@ -41,7 +41,7 @@ export interface FolderSidebarProps {
   onMore(root: string, node: string): void
   onRemove(root: string): void
   onLocate(root: string): void
-  /** Z79's right-click menu on a file row: Copy path, Show in Explorer, Open with default app. */
+  /** Z79's right-click menu on a row: Copy path and Show in Explorer, and on a file row Open with…. */
   onHandoff(root: string, node: string, kind: HandoffKind): void
 }
 
@@ -53,7 +53,7 @@ export function FolderSidebar(props: FolderSidebarProps) {
   const [focused, setFocused] = useState<string | null>(null)
   const drag = useRef<{ x: number; width: number } | null>(null)
   const menuRow = useRef<HTMLElement | null>(null)
-  const [menu, setMenu] = useState<{ root: string; node: FolderNodeView } | null>(null)
+  const [menu, setMenu] = useState<{ root: string; node: FolderNodeView; top: boolean } | null>(null)
   const closeMenu = () => { setMenu(null); menuRow.current?.focus() }
   const visibleIds: string[] = []
   const collect = (root: string, node: FolderNodeView) => {
@@ -98,12 +98,11 @@ export function FolderSidebar(props: FolderSidebarProps) {
       onFocus={event => { if (event.target === event.currentTarget) setFocused(root.id + ':' + node.id) }}
       onKeyDown={event => key(event, root.id, node, parent)}
       onContextMenu={event => {
-        // A right-click, Shift+F10 or the Menu key: the innermost row takes it; a folder row has no menu.
-        if (node.kind === 'directory') return
+        // A right-click, Shift+F10 or the Menu key: the innermost row takes it.
         event.preventDefault()
         event.stopPropagation()
         menuRow.current = event.currentTarget
-        setMenu({ root: root.id, node })
+        setMenu({ root: root.id, node, top: level === 1 })
       }}>
       <div className="folder-row" data-active={props.activeNode === root.id + ':' + node.id || undefined}
         data-unsupported={node.kind === 'unsupported' || undefined} style={{ paddingLeft: 8 + (level - 1) * 16 }}
@@ -158,13 +157,23 @@ export function FolderSidebar(props: FolderSidebarProps) {
       </div>
       <Button className="folder-add" onPress={props.onAdd}>+ Add folder…</Button>
       <Button className="folder-settings" onPress={props.onSettings}><Icon name="settings-gear" />Settings</Button>
-      {menu ? <Popover className="menu-popover" aria-label="File actions" triggerRef={menuRow} isOpen placement="bottom start"
+      {menu ? <Popover className="menu-popover" aria-label={menu.node.kind === 'directory' ? 'Folder actions' : 'File actions'} triggerRef={menuRow} isOpen placement="bottom start"
         onOpenChange={open => { if (!open) closeMenu() }}>
         <Menu className="menu" aria-label={'Actions for ' + menu.node.name} autoFocus="first"
-          onAction={kind => props.onHandoff(menu.root, menu.node.id, kind as HandoffKind)} onClose={closeMenu}>
+          onAction={key => {
+            if (key === 'refresh') props.onRefresh(menu.root, menu.node.id)
+            else if (key === 'remove') props.onRemove(menu.root)
+            else props.onHandoff(menu.root, menu.node.id, key as HandoffKind)
+          }} onClose={closeMenu}>
           <MenuItem id="copy" className="menu-item">Copy path</MenuItem>
           <MenuItem id="show" className="menu-item" data-handoff="true">{SHOW_IN_FOLDER}</MenuItem>
-          <MenuItem id="open" className="menu-item" data-handoff="true">Open with default app</MenuItem>
+          {/* A folder is opened by showing it: the system's Open-with flow is for files. */}
+          {menu.node.kind === 'directory' ? null : <MenuItem id="open" className="menu-item" data-handoff="true">{OPEN_WITH}</MenuItem>}
+          {menu.top ? <>
+            <Separator className="menu-separator" />
+            <MenuItem id="refresh" className="menu-item">Refresh</MenuItem>
+            <MenuItem id="remove" className="menu-item">Remove from workspace</MenuItem>
+          </> : null}
         </Menu>
       </Popover> : null}
       <div className="folder-resizer" role="separator" aria-label="Sidebar width" aria-orientation="vertical"

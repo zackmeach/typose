@@ -1,14 +1,24 @@
-// Z79's hand-offs: Copy path, Show in Explorer and Open with default app, from the card, the sidebar and the sheets.
-// The test-hooks build records main's shell calls under TYPOSE_TEST_SHELL=record; the real shell is also replaced by
-// one that throws, so no test here can open Explorer or an app.
+// Z79's hand-offs: Copy path, Show in Explorer and Open with…, from the card, the sidebar and the sheets.
+// The test-hooks build records main's shell calls and program starts under TYPOSE_TEST_SHELL=record; the real shell is
+// also replaced by one that throws, so no test here can open Explorer, an Open-with dialog or an app.
 import { type ElectronApplication, type Page, expect } from '@playwright/test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { FIXTURES, axe, finish, fixture, launch, stubOpenDialog, test, waitOpen } from './app'
+import { OPEN_WITH } from './menu-fixture'
 
 const SHOW = process.platform === 'darwin' ? 'Show in Finder' : process.platform === 'linux' ? 'Show in folder' : 'Show in Explorer'
 const RECORD = { TYPOSE_TEST_SHELL: 'record' }
-type Call = { action: 'show' | 'open'; path: string }
+type Call = { action: 'show' | 'open'; path?: string; program?: string; args?: string[] }
+
+/** What main records for Open with… on `path`: Windows' Open-with dialog through the system's rundll32; macOS's
+ *  application chooser (the recorder answers Preview), then open -a; Linux's default app. */
+const opened = (path: string): Call[] => process.platform === 'win32'
+  ? [{ action: 'open', program: join(process.env.SystemRoot!, 'System32', 'rundll32.exe'), args: ['shell32.dll,OpenAs_RunDLL ' + path] }]
+  : process.platform === 'darwin'
+    ? [{ action: 'open', program: '/usr/bin/osascript', args: ['-e', 'POSIX path of (choose application as alias)'] },
+        { action: 'open', program: '/usr/bin/open', args: ['-a', '/Applications/Preview.app/', path] }]
+    : [{ action: 'open', path }]
 
 /** Main's recorded hand-offs. Reaching the real shell throws, so a missed recorder fails rather than launching. */
 async function shellCalls(app: ElectronApplication): Promise<() => Promise<Call[]>> {
@@ -76,8 +86,8 @@ test('the card menu copies the path, shows the file and opens it, each through o
   await expect(notice(win)).toHaveCount(0) // a copy that worked says nothing
   await fileAction(win, SHOW)
   await expect.poll(calls).toEqual([{ action: 'show', path: file }])
-  await fileAction(win, 'Open with default app')
-  await expect.poll(calls).toEqual([{ action: 'show', path: file }, { action: 'open', path: file }])
+  await fileAction(win, OPEN_WITH)
+  await expect.poll(calls).toEqual([{ action: 'show', path: file }, ...opened(file)])
   // The keyboard reaches it: Enter opens the menu on its first item, Escape closes it back to the button.
   await win.getByRole('button', { name: 'File actions', exact: true }).focus()
   await win.keyboard.press('Enter')
@@ -90,7 +100,7 @@ test('the card menu copies the path, shows the file and opens it, each through o
   await win.keyboard.press('ArrowDown')
   await expect(win.getByRole('menuitem', { name: SHOW, exact: true })).toBeFocused()
   await win.keyboard.press('Enter')
-  await expect.poll(calls).toEqual([{ action: 'show', path: file }, { action: 'open', path: file }, { action: 'show', path: file }])
+  await expect.poll(calls).toEqual([{ action: 'show', path: file }, ...opened(file), { action: 'show', path: file }])
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })
@@ -119,13 +129,13 @@ test('a hand-off from page script without a user gesture is refused, and a trust
   await finish(l)
 })
 
-test('Open with default app hands off only documents and media: .jnlp and a trailing \\. are refused', async () => {
+test('Open with… hands off only documents and media: .jnlp and a trailing \\. are refused', async () => {
   const jnlp = fixture('rv-never.jnlp', '<jnlp codebase="https://example.invalid/"></jnlp>\n')
   const l = await launch({ hooks: true, file: jnlp, env: RECORD })
   const { win } = l
   const calls = await shellCalls(l.app)
   await waitOpen(win)
-  await fileAction(win, 'Open with default app')
+  await fileAction(win, OPEN_WITH)
   await expect(notice(win)).toHaveText(MEDIA_ONLY)
   if (process.platform === 'win32') {
     // `trailing.bat\.` is Windows path semantics: elsewhere it names no file, and the core's open throws. The core opens
@@ -141,7 +151,7 @@ test('Open with default app hands off only documents and media: .jnlp and a trai
   await finish(l)
 })
 
-test('a binary file a second instance hands over opens with its default app', async () => {
+test('a binary file a second instance hands over opens with Open with…', async () => {
   const file = fixture('second-report.csv', Buffer.from('id,amount\n1,\0\0\x01\n', 'latin1'))
   const l = await launch({ hooks: true, env: RECORD })
   const { win } = l
@@ -151,13 +161,13 @@ test('a binary file a second instance hands over opens with its default app', as
   await l.app.evaluate(({ app }, path) => app.emit('second-instance', {}, [], process.cwd(), { argv: [process.execPath, '.', path], cwd: process.cwd() }), file)
   const message = win.locator('.card-message')
   await expect(message.locator('p').first()).toHaveText('Binary file · not shown')
-  await message.getByRole('button', { name: 'Open with default app', exact: true }).click()
-  await expect.poll(calls).toEqual([{ action: 'open', path: file }])
+  await message.getByRole('button', { name: OPEN_WITH, exact: true }).click()
+  await expect.poll(calls).toEqual(opened(file))
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })
 
-test('Open with default app refuses programs, scripts and shortcuts with a message, and Show still works', async () => {
+test('Open with… refuses programs, scripts and shortcuts with a message, and Show still works', async () => {
   const bat = fixture('setup.bat', '@echo off\necho hi\n')
   const ps1 = fixture('run.ps1', 'Write-Output hi\n')
   const lnk = fixture('Tool.lnk', Buffer.from('L\0\0\0\x01\x14\x02\0', 'latin1'))
@@ -167,13 +177,13 @@ test('Open with default app refuses programs, scripts and shortcuts with a messa
   for (const name of ['setup.bat', 'run.ps1']) {
     await win.getByRole('tab', { name, exact: true }).click()
     await waitOpen(win)
-    await fileAction(win, 'Open with default app')
+    await fileAction(win, OPEN_WITH)
     await expect(notice(win)).toHaveText('Typose won’t open programs or scripts · show the file in its folder instead')
     expect(await calls()).toEqual([])
   }
   await win.getByRole('tab', { name: 'Tool.lnk', exact: true }).click()
   await expect(win.locator('.card-message')).toContainText('Binary file · not shown')
-  await win.getByRole('button', { name: 'Open with default app', exact: true }).click()
+  await win.getByRole('button', { name: OPEN_WITH, exact: true }).click()
   await expect(notice(win)).toHaveText('Typose won’t open programs or scripts · show the file in its folder instead')
   await win.getByRole('button', { name: SHOW, exact: true }).click()
   await expect.poll(calls).toEqual([{ action: 'show', path: lnk }])
@@ -218,18 +228,18 @@ test('the bridge refuses paths Typose never held, other sessions’ documents, a
   await finish(l)
 })
 
-test('a binary file shows why, with Open with default app and Show in folder, and axe finds nothing', async () => {
+test('a binary file shows why, with Open with… and Show in folder, and axe finds nothing', async () => {
   const file = fixture('q3-report.csv', Buffer.from('id,amount\n1,\0\0\x01\x02\n', 'latin1'))
   const l = await launch({ hooks: true, file, env: RECORD })
   const { win } = l
   const calls = await shellCalls(l.app)
   const message = win.locator('.card-message')
   await expect(message.locator('p')).toHaveText(['Binary file · not shown', 'It has a .csv name but contains NUL bytes in the first 8 KB.'])
-  await expect(message.getByRole('button')).toHaveText(['Open with default app', SHOW])
+  await expect(message.getByRole('button')).toHaveText([OPEN_WITH, SHOW])
   expect(await axe(win)).toEqual([])
   await message.getByRole('button', { name: SHOW, exact: true }).click()
-  await message.getByRole('button', { name: 'Open with default app', exact: true }).click()
-  await expect.poll(calls).toEqual([{ action: 'show', path: file }, { action: 'open', path: file }])
+  await message.getByRole('button', { name: OPEN_WITH, exact: true }).click()
+  await expect.poll(calls).toEqual([{ action: 'show', path: file }, ...opened(file)])
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })
@@ -252,16 +262,17 @@ test('the sidebar: an unsupported file opens its sheet, a program its executable
     const sheet = win.getByRole('dialog', { name: 'Typose doesn\'t show PNG files' })
     await expect(sheet).toBeVisible()
     await expect(sheet.locator('code')).toHaveText(join(root, 'cover.png'))
-    await expect(sheet.getByRole('button')).toHaveText(['Cancel', 'Open with default app', SHOW])
+    await expect(sheet).toContainText('You can open it in another app, or show it in its folder.')
+    await expect(sheet.getByRole('button')).toHaveText(['Cancel', OPEN_WITH, SHOW])
     await expect(sheet.getByRole('button', { name: SHOW })).toBeFocused()
     expect(await axe(win)).toEqual([])
     await win.keyboard.press('Escape')
     await expect(sheet).toHaveCount(0)
     await expect(cover).toBeFocused()
     await cover.locator('.folder-row').click()
-    await sheet.getByRole('button', { name: 'Open with default app' }).click()
+    await sheet.getByRole('button', { name: OPEN_WITH }).click()
     await expect(sheet).toHaveCount(0)
-    await expect.poll(calls).toEqual([{ action: 'open', path: join(root, 'cover.png') }])
+    await expect.poll(calls).toEqual(opened(join(root, 'cover.png')))
 
     await win.getByRole('treeitem', { name: 'tool.exe', exact: true }).locator('.folder-row').click()
     const program = win.getByRole('dialog', { name: 'Typose won\'t run tool.exe' })
@@ -275,7 +286,7 @@ test('the sidebar: an unsupported file opens its sheet, a program its executable
     await cover.focus()
     await win.keyboard.press('Shift+F10')
     const menu = win.getByRole('menu', { name: 'Actions for cover.png' })
-    await expect(menu.getByRole('menuitem')).toHaveText(['Copy path', SHOW, 'Open with default app'])
+    await expect(menu.getByRole('menuitem')).toHaveText(['Copy path', SHOW, OPEN_WITH])
     await expect(menu.getByRole('menuitem', { name: 'Copy path' })).toBeFocused()
     expect(await axe(win)).toEqual([])
     await win.keyboard.press('Enter')
@@ -284,12 +295,70 @@ test('the sidebar: an unsupported file opens its sheet, a program its executable
     await win.getByRole('treeitem', { name: 'tool.exe', exact: true }).locator('.folder-row').click({ button: 'right' })
     await win.getByRole('menuitem', { name: SHOW }).click()
     await win.getByRole('treeitem', { name: 'tool.exe', exact: true }).locator('.folder-row').click({ button: 'right' })
-    await win.getByRole('menuitem', { name: 'Open with default app' }).click()
+    await win.getByRole('menuitem', { name: OPEN_WITH }).click()
     await expect(notice(win)).toHaveText('Typose won’t open programs or scripts · show the file in its folder instead')
-    await expect.poll(calls).toEqual([{ action: 'open', path: join(root, 'cover.png') }, { action: 'show', path: join(root, 'tool.exe') }])
+    await expect.poll(calls).toEqual([...opened(join(root, 'cover.png')), { action: 'show', path: join(root, 'tool.exe') }])
     expect(l.pageErrors).toEqual([])
   } finally {
     try { if (l) await finish(l) } finally { rmSync(root, { recursive: true, force: true }) }
+  }
+})
+
+test('the sidebar: a folder row’s menu has Copy path and Show in Explorer, a root’s also Refresh and Remove', async () => {
+  test.skip(process.platform !== 'win32', 'folder browsing is currently Windows-only')
+  mkdirSync(FIXTURES, { recursive: true })
+  const base = mkdtempSync(join(FIXTURES, 'handoff-folders-'))
+  // A folder named like an archive, so that only the folder check refuses it for Open with….
+  const root = join(base, 'album.zip')
+  mkdirSync(join(root, 'drafts'), { recursive: true })
+  writeFileSync(join(root, 'drafts', 'plan.md'), '# Plan\n')
+  let l: Awaited<ReturnType<typeof launch>> | undefined
+  try {
+    l = await launch({ hooks: true, env: RECORD })
+    const { win } = l
+    const calls = await shellCalls(l.app)
+    await addFolder(l.app, win, root)
+    const copied = await copies(win)
+    // A folder's menu by mouse: no Open with…, which is for files.
+    const drafts = win.getByRole('treeitem', { name: 'drafts', exact: true })
+    await drafts.locator('.folder-row').first().click({ button: 'right' })
+    const draftsMenu = win.getByRole('menu', { name: 'Actions for drafts' })
+    await expect(draftsMenu.getByRole('menuitem')).toHaveText(['Copy path', SHOW])
+    await expect(draftsMenu.getByRole('menuitem', { name: 'Copy path' })).toBeFocused()
+    expect(await axe(win)).toEqual([])
+    await draftsMenu.getByRole('menuitem', { name: 'Copy path' }).click()
+    await expect.poll(copied).toEqual([join(root, 'drafts')])
+    // And by keyboard: Shift+F10 on the focused row, then Show in Explorer, which goes back to the row.
+    await drafts.focus()
+    await win.keyboard.press('Shift+F10')
+    await expect(draftsMenu.getByRole('menuitem', { name: 'Copy path' })).toBeFocused()
+    await win.keyboard.press('ArrowDown')
+    await expect(draftsMenu.getByRole('menuitem', { name: SHOW })).toBeFocused()
+    await win.keyboard.press('Enter')
+    await expect.poll(calls).toEqual([{ action: 'show', path: join(root, 'drafts') }])
+    await expect(drafts).toBeFocused()
+    // A root's menu holds the same two, then Refresh and Remove from workspace.
+    const top = win.getByRole('treeitem', { name: basename(root), exact: true })
+    await top.focus()
+    await win.keyboard.press('Shift+F10')
+    const rootMenu = win.getByRole('menu', { name: 'Actions for ' + basename(root) })
+    await expect(rootMenu.getByRole('menuitem')).toHaveText(['Copy path', SHOW, 'Refresh', 'Remove from workspace'])
+    expect(await axe(win)).toEqual([])
+    await win.keyboard.press('Enter')
+    await expect.poll(copied).toEqual([join(root, 'drafts'), root])
+    await top.locator('.folder-row').first().click({ button: 'right' })
+    await rootMenu.getByRole('menuitem', { name: SHOW }).click()
+    await expect.poll(calls).toEqual([{ action: 'show', path: join(root, 'drafts') }, { action: 'show', path: root }])
+    // Open with… refuses a folder even when the page asks for one with a real click.
+    expect(await viaGesture(win, 'openWithDefault', { entry: { session: 1, root: '1', node: '0' } }))
+      .toEqual({ ok: false, reason: `${OPEN_WITH} opens files, not folders` })
+    expect(await calls()).toHaveLength(2)
+    await top.locator('.folder-row').first().click({ button: 'right' })
+    await rootMenu.getByRole('menuitem', { name: 'Remove from workspace' }).click()
+    await expect(top).toHaveCount(0)
+    expect(l.pageErrors).toEqual([])
+  } finally {
+    try { if (l) await finish(l) } finally { rmSync(base, { recursive: true, force: true }) }
   }
 })
 

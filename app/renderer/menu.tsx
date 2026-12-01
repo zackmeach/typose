@@ -2,12 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { Keyboard, Menu, MenuItem, MenuTrigger, Popover, Pressable, Separator } from 'react-aria-components'
 import type { Command } from '../shared/protocol'
 import { COMMANDS, MENUS, commandShortcut } from '../shared/commands'
+import { openWithLabel } from '../shared/handoff'
 
 /** Linux says Quit, and binds Ctrl+Q to it (brief §3.2, §7.2). */
 export const LINUX = navigator.platform.startsWith('Linux')
 
 /** Z79's names for revealing a file, per platform. */
 export const SHOW_IN_FOLDER = navigator.platform.startsWith('Mac') ? 'Show in Finder' : LINUX ? 'Show in folder' : 'Show in Explorer'
+/** Z79's name for opening a file in another app: the system's own Open-with flow on Windows and macOS. */
+export const OPEN_WITH = openWithLabel(!LINUX)
 
 type Open = { index: number; focus?: 'first' | true } | null
 
@@ -84,7 +87,7 @@ export function MenuBar({ run, enabled }: { run(command: Command): void; enabled
         <Menu className="menu menu-bar-menu" autoFocus={open?.index === index ? open.focus : undefined} onAction={key => run(key as Command)}>
           {menu.sections.flatMap((section, at) => [...(at ? [<Separator key={at} className="menu-separator" />] : []), ...section.map(id => {
             const command = COMMANDS.find(item => item.id === id)!
-            const label = id === 'exit' && LINUX ? 'Quit' : id === 'show-in-folder' ? SHOW_IN_FOLDER : command.label
+            const label = id === 'exit' && LINUX ? 'Quit' : id === 'show-in-folder' ? SHOW_IN_FOLDER : id === 'open-default' ? OPEN_WITH : command.label
             return <MenuItem key={id} id={id} className="menu-item" textValue={label} isDisabled={!enabled(id)} data-clipboard-copy={id === 'copy' ? 'true' : undefined}
               data-handoff={id === 'show-in-folder' || id === 'open-default' ? 'true' : undefined}>
               {label}{command.shortcut ? <Keyboard className="menu-shortcut" aria-hidden>{commandShortcut(command.shortcut)}</Keyboard> : null}

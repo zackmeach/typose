@@ -1,5 +1,6 @@
 import { BrowserWindow, Menu, MessageChannelMain, app, clipboard, crashReporter, dialog, ipcMain, protocol, screen, session, shell, systemPreferences, utilityProcess } from 'electron'
 import type { IpcMainInvokeEvent, MenuItemConstructorOptions, WebContents } from 'electron'
+import { execFile } from 'node:child_process'
 import { once } from 'node:events'
 import { readFile, stat } from 'node:fs/promises'
 import { extname, join, sep } from 'node:path'
@@ -416,14 +417,15 @@ void app.whenReady().then(() => {
   })
   ipcMain.handle('open-external', (event: IpcMainInvokeEvent, ...args: unknown[]) => openExternal(win, event, args, (url) => shell.openExternal(url)))
   // Z79. The test-hooks build never reaches the real shell: under TYPOSE_TEST_SHELL=record it records the call for e2e
-  // (`globalThis.typoseShellCalls`), and otherwise refuses.
-  const shellCalls: { action: HandoffAction; path: string }[] = []
+  // (`globalThis.typoseShellCalls`), and otherwise refuses. A recorded program answers as macOS's chooser would, with
+  // Preview chosen; Windows' Open with… ignores the answer.
+  const shellCalls: ({ action: HandoffAction; path: string } | { action: 'open'; program: string; args: readonly string[] })[] = []
   const recordShell = __TEST_HOOKS__ && process.env.TYPOSE_TEST_SHELL === 'record'
   if (recordShell) (globalThis as { typoseShellCalls?: typeof shellCalls }).typoseShellCalls = shellCalls
-  const viaShell = <T>(action: HandoffAction, path: string, real: () => T, recorded: T): T => {
+  const viaShell = <T>(call: (typeof shellCalls)[number], real: () => T, recorded: T): T => {
     if (!__TEST_HOOKS__) return real()
     if (!recordShell) throw new Error('Hand-offs are off in the test-hooks build unless TYPOSE_TEST_SHELL=record')
-    shellCalls.push({ action, path })
+    shellCalls.push(call)
     return recorded
   }
   const gesture = gestures()
@@ -434,8 +436,13 @@ void app.whenReady().then(() => {
         takeGesture: token => gesture.take(token),
         granted, resolve: subject => askCore(subject), platform: process.platform, pathext: process.env.PATHEXT ?? '',
         isDirectory: async path => (await stat(path)).isDirectory(),
-        show: path => viaShell('show', path, () => shell.showItemInFolder(path), undefined),
-        open: path => viaShell('open', path, () => shell.openPath(path), Promise.resolve(''))
+        show: path => viaShell({ action: 'show', path }, () => shell.showItemInFolder(path), undefined),
+        open: path => viaShell({ action: 'open', path }, () => shell.openPath(path), Promise.resolve('')),
+        // A program that can't start rejects (its error's code is a string); one that ran settles with its exit code.
+        run: (program, args, options) => viaShell({ action: 'open', program, args }, () => new Promise((ok, fail) => execFile(program, args, options,
+          (e, stdout, stderr) => typeof e?.code === 'string' ? fail(e) : ok({ code: e ? e.code ?? 1 : 0, stdout, stderr }))),
+          Promise.resolve({ code: 0, stdout: '/Applications/Preview.app/\n', stderr: '' })),
+        systemRoot: process.env.SystemRoot ?? 'C:\\Windows'
       })
       : { ok: false, reason: 'refused' })
   ipcMain.handle('write-clipboard', (event: IpcMainInvokeEvent, ...args: unknown[]) =>

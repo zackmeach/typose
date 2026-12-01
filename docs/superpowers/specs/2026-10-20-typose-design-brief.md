@@ -186,13 +186,13 @@ A `|` is a separator between a menu's groups. Each row shows its shortcut at the
 
 | Menu | Items |
 |---|---|
-| **File** | Open file… · Open folder… · Reload · Print… \| Copy path · Show in folder · Open with default app \| Close tab · Reopen closed tab · Clear recently closed tabs \| Settings · Exit (Quit on Linux) |
+| **File** | Open file… · Open folder… · Reload · Print… \| Copy path · Show in folder · Open with… (Open with default app on Linux) \| Close tab · Reopen closed tab · Clear recently closed tabs \| Settings · Exit (Quit on Linux) |
 | **Edit** | Copy selection \| Find in file… · Next match · Previous match · Go to line / row… |
 | **View** | Command palette · Start page \| Toggle sidebar · Refresh folders \| Switch lens · Wrap lines \| Split right · Move tab right · Close card \| Zoom in · Zoom out · Reset zoom · Full screen \| Theme: light · Theme: dark · Theme: system |
 | **Help** | Keyboard shortcuts. Report an issue and About Typose are not built. |
 
 - **The menu bar** is a WAI-ARIA menubar. Left and Right move between the names, also while a menu is open, which opens the next one; pointing at another name while a menu is open opens it; Escape closes a menu and returns to its name; F10 or a lone Alt moves the focus to File, and again moves it back. There are no mnemonic letters.
-- **macOS** has the same menus natively: the app menu holds Settings… and Quit (for Exit); File keeps Close Window; Edit keeps the system's items, Undo to Select All, before Copy selection. Show in Finder and Open with default app are left out: a hand-off needs a gesture in the page, which a native menu click is not.
+- **macOS** has the same menus natively: the app menu holds Settings… and Quit (for Exit); File keeps Close Window; Edit keeps the system's items, Undo to Select All, before Copy selection. Show in Finder and Open with… are left out: a hand-off needs a gesture in the page, which a native menu click is not.
 
 Every shortcut in §7.2 has a menu or on-screen click path **[Z8]**.
 
@@ -318,7 +318,9 @@ Every opened file is untrusted, including files written by your own agents.
 
 **Local link targets:**
 - Open inside Typose only if the target is a **regular file of a supported format**.
-- Any other local target shows a **hand-off sheet** with the full path and file type, offering **Open with default app** or Cancel.
+- Any other local target shows a **hand-off sheet** with the full path and file type, offering **Open with…** or Cancel.
+  - **Open with…** uses the system's own flow. On Windows it brings up Windows' Open-with dialog for the file. On macOS it shows the system's application chooser, which lists every app, then opens the file in the app chosen; cancelling does nothing. Linux has no such flow, so there it is **Open with default app**.
+  - It stays an allowlist of document and media types **[Z89]**. Anything else gets Show in folder only.
 - **Never handed off, offering only "Show in folder":** executables, scripts, installers and shortcuts.
   - Windows: `.exe .bat .cmd .com .ps1 .vbs .js .jse .wsf .hta .msi .msix .scr .lnk .url .appref-ms .reg .cpl`
   - macOS: `.app .command .pkg .terminal .workflow` and any file with the executable bit
@@ -625,8 +627,9 @@ See §7.10.
 
 ### 7.3 Context menus
 - **Tab pill:** Close · Close others · Close to the right · Open to side · Reload · Copy path · Show in folder.
-- **Sidebar file:** Open · Open to side · Copy path · Show in folder.
-- **Root:** Refresh · Show in folder · Remove from workspace.
+- **Sidebar file:** Open · Open to side · Copy path · Show in folder · Open with… (§4.6).
+- **Sidebar folder:** Copy path · Show in folder.
+- **Root:** Copy path · Show in folder · Refresh · Remove from workspace.
 - **Tree node:** Copy value · Copy key · Copy path.
 - **Grid:** Copy · Copy row · Copy column · Select column.
 - "Show in folder" is "Show in Explorer" on Windows and "Show in Finder" on macOS.
@@ -691,7 +694,7 @@ See §7.10.
 | State | What shows |
 |---|---|
 | Empty file (0 bytes, or only whitespace) | Card body: "Empty file" in `text.secondary`. Not a problem. If another program then writes to it, its lines appear (see "File still being written"). |
-| Binary or misnamed file (NUL bytes in the first 8KB, checked only after the BOM sniff, so UTF-16 files with a BOM never count; §5.3) | "Binary file · not shown", plus the §4.6 hand-off ("Open with default app", or only "Show in folder" for executables) |
+| Binary or misnamed file (NUL bytes in the first 8KB, checked only after the BOM sniff, so UTF-16 files with a BOM never count; §5.3) | "Binary file · not shown", plus the §4.6 hand-off ("Open with…", or only "Show in folder" for executables) |
 | Missing file (restored session, or Ctrl+R) | "File not found at <path>", with **Locate…** and **Close** |
 | Permission denied | "Can't read <path> · permission denied", with **Retry** and **Close** |
 | Slow open (no first screen after 300ms, e.g. a network share) | A thin progress line under the header plus "Opening…". Input is never blocked, and the file can be closed. |
@@ -976,8 +979,8 @@ This section audits the v1 table in §2 and all of §4 against the source at com
 | A link to a supported regular file opens inside Typose | partly | `core/typose-core/src/doc.rs:413-421`, `core/typose-core/src/local.rs:567-570` | Windows only. md, markdown, csv and tsv open (and txt); JSON, JSONC, JSONL, NDJSON and YAML targets are refused. |
 | Nothing else opens inside Typose from a link | true | `core/typose-core/src/doc.rs:420-421`, `core/typose-core/src/local.rs:567-570` | Every system; off Windows no link opens at all. |
 | Any other local link target shows the hand-off sheet | unmet | `app/core-host/dispatch.ts:1482`, `app/renderer/lenses/rendered.ts:421-426` | The core refuses it and only the link's tooltip changes. A pending, unmerged change adds a banner for links with no supported destination. |
-| The hand-off sheet shows the full path and type, with Open with default app or Cancel | partly | `app/renderer/ReaderCard.tsx:1622-1636`, `app/shared/handoff.ts:24-31` | Windows only, reached from unsupported sidebar entries and linked programs. Open with default app is offered only for allowlisted extensions. |
-| Programs, scripts, installers and shortcuts are never handed off | partly | `app/main/handoff.ts:80-82`, `app/shared/handoff.ts:4-14`, `app/shared/handoff.ts:24-29` | Open with default app takes only an allowlist, and the Windows list is covered. The executable bit isn't checked, so on macOS and Linux a +x file with an allowed extension is handed off. |
+| The hand-off sheet shows the full path and type, with Open with… or Cancel | partly | `app/renderer/ReaderCard.tsx:1622-1636`, `app/shared/handoff.ts:24-31` | Windows only, reached from unsupported sidebar entries and linked programs. Open with… (Windows' Open-with dialog; macOS's application chooser, then the app chosen; the default app on Linux) is offered only for allowlisted extensions. |
+| Programs, scripts, installers and shortcuts are never handed off | partly | `app/main/handoff.ts:80-82`, `app/shared/handoff.ts:4-14`, `app/shared/handoff.ts:24-29` | Open with… takes only an allowlist, and the Windows list is covered. The executable bit isn't checked, so on macOS and Linux a +x file with an allowed extension is handed off. |
 | A linked program offers only Show in folder | partly | `app/core-host/dispatch.ts:1481`, `app/renderer/ReaderCard.tsx:1625-1636` | Windows only. |
 | http, https and mailto open in the OS handler directly | true | `app/core-host/dispatch.ts:1489-1492`, `app/main/external.ts:41`, `app/main/index.ts:388` | Every system. |
 | Any other scheme shows a confirm sheet with the full URL | unmet | `app/core-host/dispatch.ts:1491`, `app/renderer/lenses/rendered.ts:417-419` | It resolves to inert and only the tooltip changes. |
@@ -1002,6 +1005,6 @@ These are proposals. Nothing is struck until Zack approves it.
 
 - §4.6, the "Load remote images" bar: strike it and keep refusing remote images, because it's the only outbound request the brief plans, and without it the no-request rule and its NetLog gate need no exception.
 - §4.6, the confirm sheet for other URL schemes: strike it and keep those links inert, because a one-click sheet still lets an untrusted file launch any registered protocol handler (`ms-settings:`, `vscode:` and the like).
-- §4.6, the executable-bit rule on macOS and Linux: strike it, because Open with default app already accepts only an allowlist of document and media types, and the bit would mostly refuse documents that carry it by accident, as files from zips and FAT drives often do.
+- §4.6, the executable-bit rule on macOS and Linux: strike it, because Open with… already accepts only an allowlist of document and media types, and the bit would mostly refuse documents that carry it by accident, as files from zips and FAT drives often do.
 - §4.4, a leading `/` outside a root resolving against the file's own folder: strike it and keep the refusal, because with no root the GitHub meaning doesn't exist, and the fallback would make links that work in Typose and break on GitHub.
 - §4.4, marking unresolvable file links before they're clicked: strike that reading and keep marking on a failed click, because marking early needs a filesystem probe per link on the render path, the cost §0.3 gave for removing JSON and YAML links.

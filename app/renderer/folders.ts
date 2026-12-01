@@ -32,7 +32,8 @@ export function nodePath(root: RootView, id: string): string | undefined {
   }
   const found = names(root.node)
   // ponytail: '\\' because folder roots are Windows-only today; take the root path's separator once they aren't.
-  return found && [root.path.replace(/[\\/]+$/, ''), ...found].join('\\')
+  // The root itself is its path as it is: a drive root keeps its `\`.
+  return found && (found.length ? [root.path.replace(/[\\/]+$/, ''), ...found].join('\\') : root.path)
 }
 
 export function updateFolder(roots: readonly RootView[], root: string, node: string, update: (before: FolderNode) => FolderNode): readonly RootView[] {
