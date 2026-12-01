@@ -247,7 +247,7 @@ test('a file or folder that failed to open is not recorded as a recent', async (
   await expect(live.win.getByRole('tab', { name: 'no-such-file.md', exact: true })).toBeVisible()
   const folderDialog = (path: string) => stubOpenDialog(live.app, path, 'folder-dialog')
   await folderDialog(missingFolder)
-  await live.win.keyboard.press('ControlOrMeta+K') // the palette: macOS has the native menu, not the ☰
+  await live.win.keyboard.press('ControlOrMeta+K') // the palette: macOS has the native menu, not the in-window menu bar
   await live.win.getByRole('combobox', { name: 'Search commands' }).fill('Open folder')
   await live.win.keyboard.press('Enter')
   await expect(live.win.getByText(/Cannot add folder/)).toBeVisible()

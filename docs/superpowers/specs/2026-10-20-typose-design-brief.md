@@ -804,7 +804,7 @@ See §7.10.
 - For the Transcript, the session file (`session-7f3a.jsonl`) must be shaped like a **Claude Code session**: user text, then assistant text + thinking + `tool_use` (Read `launch-plan.md`) with its nested `tool_result`, and one collapsed sidechain.
 - Unless noted, each screen comes in **dark and light**.
 
-1. **Main view (Windows):** the title bar with ☰, the sidebar, md **Rendered** | csv **Grid**, and tab pills on the canvas. Start from ref 02, applying the §11 Ignore notes.
+1. **Main view (Windows):** the title bar with the menu bar, the sidebar, md **Rendered** | csv **Grid**, and tab pills on the canvas. Start from ref 02, applying the §11 Ignore notes.
 2. **Link peek:** the `tasks.csv` peek over the md card, with the scrim and full header actions. Include a second variant with the **←** back control.
 3. **JSONL:** **Rows** (one row expanded); **Transcript** for a Claude Code session; and **Transcript** for an OpenAI chat dataset, showing two conversation dividers, a collapsed system prompt and a `tool_calls` call with its nested result.
 4. **Tree:** `agent.yaml` (comments, a tag badge, a collapsed alias) and `schema.json`, with fold counts and indent guides.

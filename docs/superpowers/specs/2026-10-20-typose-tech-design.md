@@ -555,11 +555,11 @@ Nothing can expose DOM that doesn't exist (§14, D5). The design:
 ## 9. OS chrome
 | OS | Title bar | Menu |
 |---|---|---|
-| **Windows** | `titleBarStyle: 'hidden'` + `titleBarOverlay` (Window Controls Overlay, 40 **logical** px). Caption buttons are native, and **Snap Layouts** comes from WCO's `HTMAXBUTTON` hit-test. This is source-documented but unverified, so Spike A checks it on the packaged build. | ☰ (React Aria `Menu`) |
-| **macOS** | `titleBarStyle: 'hidden'` + `trafficLightPosition` (centered in the 40px bar), with » after the lights. Fullscreen follows the system. | Native application menu built from the same command table as ☰ |
-| **Linux** (best effort) | Frameless + WCO where Electron supports client-side decorations on Wayland. The native frame is the fallback where server-side decorations are forced; ☰ and » then move to the top-left of the canvas (brief §3.1). | ☰ |
+| **Windows** | `titleBarStyle: 'hidden'` + `titleBarOverlay` (Window Controls Overlay, 40 **logical** px). Caption buttons are native, and **Snap Layouts** comes from WCO's `HTMAXBUTTON` hit-test. This is source-documented but unverified, so Spike A checks it on the packaged build. | Menu bar (React Aria `Menu`s) |
+| **macOS** | `titleBarStyle: 'hidden'` + `trafficLightPosition` (centered in the 40px bar), with » after the lights. Fullscreen follows the system. | Native application menus built from the same command table as the menu bar |
+| **Linux** (best effort) | Frameless + WCO where Electron supports client-side decorations on Wayland. The native frame is the fallback where server-side decorations are forced; the menu bar and » then move to the top-left of the canvas (brief §3.1). | Menu bar |
 
-- **One command table** (id, label, shortcut, enabled predicate) drives the ☰ menu, the native macOS menu, the command palette, context menus and the shortcut list in Settings (brief §3.2, §4.3, §7.2).
+- **One command table** (id, label, shortcut, enabled predicate) drives the menu bar, the native macOS menus, the command palette, context menus and the shortcut list in Settings (brief §3.2, §4.3, §7.2).
 
 ---
 
