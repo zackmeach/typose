@@ -37,8 +37,8 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
   const config = useSyncExternalStore(settings.subscribe, settings.getSnapshot)
   const [overlay, setOverlay] = useState<'open' | 'palette' | null>(null)
   const overlayRef = useRef<'open' | 'palette' | null>(null)
-  const [settingsTabs, setSettingsTabs] = useState<Record<string, { active: boolean; section: SettingsSection }>>({})
-  const settingsTabsRef = useRef(settingsTabs)
+  const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null)
+  const settingsSectionRef = useRef<SettingsSection | null>(null)
   const [indexes, setIndexes] = useState<Record<string, QuickIndex>>({})
   const [quickUsed, setQuickUsed] = useState(false) // the walk starts at the first quick open, never when a folder is added
   const [groups, setGroups] = useState<readonly ReaderGroup[]>(() => [{ id: 'card-1', workspace: new WorkspaceStore('card-1-tab'), weight: 1 }])
@@ -123,8 +123,8 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
     setActiveNode(reports.current.get(id)?.node)
   }
   function focusedReader(): ReaderHandle | undefined { return handles.current.get(focusedRef.current) }
-  /** An argv, drop or queued open shows its file, so a card showing Settings switches back to its file tabs. */
-  function openInFocused(path: string): void { settingsTab(focusedRef.current, 'file'); focusedReader()?.open(path) }
+  /** An argv, drop or queued open, or Settings' own config.toml, shows its file, so it closes Settings. */
+  function openInFocused(path: string): void { showSettings(null); focusedReader()?.open(path) }
 
   function rememberRecent(entry: RecentLocation): void {
     const next = [entry, ...recentRef.current.filter(item => item.kind !== entry.kind || item.path !== entry.path)].slice(0, 8)
@@ -287,7 +287,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
     }
   }
 
-  const windowTitle = !preview && settingsTabs[focused]?.active ? 'Settings — Typose' : title
+  const windowTitle = !preview && settingsSection ? 'Settings — Typose' : title
   useEffect(() => { document.title = windowTitle }, [windowTitle])
   useEffect(() => { void settings.refresh().catch(error => setWorkspaceNotice('Cannot load settings · ' + String(error))) }, [settings])
   useEffect(() => { if (hello.current) void core.call('preferences', { encodingFallback: config.values.encoding_fallback }).catch(error => setWorkspaceNotice('Cannot apply file preferences · ' + String(error))) }, [core, config.values.encoding_fallback])
@@ -853,18 +853,13 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
     }
   }
   function showOverlay(value: 'open' | 'palette' | null): void { overlayRef.current = value; setOverlay(value); if (value === 'open') setQuickUsed(true) }
-  function settingsTab(id: string, action: 'show' | 'file' | 'close', section: SettingsSection = 'Appearance'): void {
-    const next = { ...settingsTabsRef.current }
-    if (action === 'file' && !next[id]) return
-    if (action === 'close') delete next[id]
-    else next[id] = { active: action === 'show', section: action === 'file' ? next[id]?.section ?? section : section }
-    settingsTabsRef.current = next; setSettingsTabs(next)
-  }
+  /** Settings is one panel over the window, opened at `section`; null closes it. */
+  function showSettings(section: SettingsSection | null): void { settingsSectionRef.current = section; setSettingsSection(section) }
   function commandEnabled(command: Command): boolean {
     const definition = COMMANDS.find(item => item.id === command)
     const target = previewRef.current ?? groupRef.current.find(group => group.id === focusedRef.current)
     if (definition?.document) {
-      if (!target || !previewRef.current && settingsTabsRef.current[target.id]?.active) return false
+      if (!target || !previewRef.current && settingsSectionRef.current) return false
       const tab = target.workspace.tab(target.workspace.getSnapshot().selected ?? '')
       return tab?.card.kind === 'open' || command === 'reload' && (tab?.card.kind === 'failed' || tab?.card.kind === 'gone') // Reload retries a missing file
     }
@@ -880,7 +875,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
     if (side) [destination] = await sideCard(destination)
     try {
       const target = await waitForReader(destination.id)
-      settingsTab(destination.id, 'file'); focusCard(destination.id)
+      showSettings(null); focusCard(destination.id)
       if ('file' in choice) target.open(choice.file.absolute)
       else target.open(choice.recent.path)
     } catch (error) { setWorkspaceNotice('Cannot open file · ' + String(error)) }
@@ -896,14 +891,14 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
     }
     if (command === 'settings' || command === 'shortcuts') {
       if (previewRef.current) { setWorkspaceNotice('Close the preview before opening Settings'); return }
-      settingsTab(focusedRef.current, 'show', command === 'shortcuts' ? 'Shortcuts' : 'Appearance'); return
+      showSettings(command === 'shortcuts' ? 'Shortcuts' : settingsSectionRef.current ? null : 'Appearance'); return
     }
     if (command.startsWith('theme-')) { settings.change('theme_mode', command.slice(6)); return }
     if (command.startsWith('zoom-')) { window.typose.zoom(command === 'zoom-reset' ? 'reset' : command === 'zoom-in' ? 'in' : 'out'); return }
     if (command === 'full-screen') { void window.typose.fullScreen(); return }
     if (command === 'wrap-lines') { settings.change('wrap_lines', !settings.getSnapshot().values.wrap_lines); return }
     if (command === 'switch-lens') { reader?.switchLens(); return }
-    if (command === 'close-tab' && settingsTabsRef.current[focusedRef.current]?.active && !previewRef.current) { settingsTab(focusedRef.current, 'close'); return }
+    if (command === 'close-tab' && settingsSectionRef.current && !previewRef.current) { showSettings(null); return }
     if (command === 'go-to' || command === 'copy' || command === 'print') {
       if (command === 'go-to') reader?.goTo()
       else if (command === 'copy') void reader?.copy()
@@ -926,7 +921,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
       else setWorkspaceNotice('Close the preview before changing the workspace')
       return
     }
-    if (command === 'browse') { settingsTab(focusedRef.current, 'file'); void reader?.pick() }
+    if (command === 'browse') { showSettings(null); void reader?.pick() }
     else if (command === 'open-folder') void pickFolder()
     else if (command === 'toggle-sidebar') setSidebarOpen(open => !open)
     else if (command === 'refresh-folders') refreshFolders()
@@ -958,7 +953,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
     <div className="workspace-canvas" style={{ '--sidebar-offset': `${sidebarOpen && !sidebarOverlay ? sidebarWidth + 16 : 0}px` } as CSSProperties}>
       {sidebarOpen ? <FolderSidebar roots={folderRoots} width={sidebarWidth} overlay={sidebarOverlay} activeNode={activeNode}
         onWidth={setSidebarWidth} onCollapse={() => { setSidebarOpen(false); requestAnimationFrame(() => document.querySelector<HTMLElement>('.sidebar-toggle')?.focus()) }}
-        onAdd={() => void pickFolder()} onToggle={toggleFolder} onOpen={(root, node) => void focusedReader()?.openChild(root, node)}
+        onAdd={() => void pickFolder()} onSettings={() => run('settings')} onToggle={toggleFolder} onOpen={(root, node) => void focusedReader()?.openChild(root, node)}
         onRefresh={refreshDirectory} onMore={(root, node) => void listDirectory(root, node, true)} onRemove={removeFolder}
         onLocate={root => void pickFolder(root, folders.current.find(item => item.id === root && item.network)?.path)}
         onHandoff={(rootId, nodeId, kind) => {
@@ -969,7 +964,6 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
         {groups.map((group, index) => <div className="card-slot" style={{ flexGrow: group.weight }} key={group.id}>
           <ReaderCard id={group.id} label={index + 1} workspace={group.workspace} window={shared} fonts={fonts} focused={focused === group.id}
             onFocus={() => focusCard(group.id)} onCloseCard={() => void closeCard(group.id)} onlyCard={groups.length === 1} windowNotice={workspaceNotice}
-            settings={settingsTabs[group.id] ? { active: settingsTabs[group.id].active, content: <SettingsPanel controller={settings} initial={settingsTabs[group.id].section} openFile={path => { settingsTab(group.id, 'file'); focusCard(group.id); handles.current.get(group.id)?.open(path) }} />, onSelect: () => settingsTab(group.id, 'show', settingsTabs[group.id].section), onClose: () => settingsTab(group.id, 'close'), onFile: () => settingsTab(group.id, 'file') } : undefined}
             emptyContent={<div className="workspace-empty">
               <h1>Drop files or folders anywhere</h1>
               <div className="workspace-empty-actions"><Button className="open-button" onPress={() => { focusCard(group.id); run('open') }}>Open file… <kbd>{MAC ? '⌘O' : 'Ctrl+O'}</kbd></Button>
@@ -996,6 +990,13 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
             <ReaderCard id={preview.id} label={0} workspace={preview.workspace} window={shared} fonts={fonts} focused
               onFocus={() => {}} onCloseCard={() => void closePreview()} windowNotice={workspaceNotice}
               preview={{ busy: previewBusy, onTab: () => void promotePreview(false), onSide: () => void promotePreview(true), onClose: () => void closePreview() }} />
+          </Dialog>
+        </Modal>
+      </ModalOverlay> : null}
+      {settingsSection ? <ModalOverlay isOpen isDismissable className="settings-overlay" onOpenChange={open => { if (!open) showSettings(null) }}>
+        <Modal className="settings-modal">
+          <Dialog aria-label="Settings" className="settings-dialog">
+            <SettingsPanel controller={settings} initial={settingsSection} openFile={openInFocused} onClose={() => showSettings(null)} />
           </Dialog>
         </Modal>
       </ModalOverlay> : null}

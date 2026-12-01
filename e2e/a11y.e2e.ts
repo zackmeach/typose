@@ -265,7 +265,7 @@ async function keyboardMenu(win: Page): Promise<void> {
   await expect(win.locator('.menu-button')).toBeFocused()
 }
 
-test('axe finds no violations on the chrome: empty, with Raw, with ☰ open, and at 200% zoom', async () => {
+test('axe finds no violations on the chrome: empty, with Raw, with ☰ open, with Settings open, and at 200% zoom', async () => {
   const report: Record<string, string[]> = {}
   const empty = await launch()
   await expect(empty.win.getByRole('button', { name: /^Open file…/ })).toBeVisible()
@@ -286,11 +286,17 @@ test('axe finds no violations on the chrome: empty, with Raw, with ☰ open, and
     report.menu = await axe(win)
     await win.keyboard.press('Escape')
   }
+  const settings = win.getByRole('dialog', { name: 'Settings', exact: true })
+  await win.keyboard.press('ControlOrMeta+,')
+  await expect(settings).toBeVisible()
+  report.settings = await axe(win)
+  await win.keyboard.press('Escape')
+  await expect(settings).toHaveCount(0)
   const width = await win.evaluate(() => innerWidth)
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(2))
   await expect.poll(() => win.evaluate(() => innerWidth)).toBe(width / 2)
   report.zoom = await axe(win)
-  expect(report).toEqual({ empty: [], raw: [], find: [], ...(MAC ? {} : { menu: [] }), zoom: [] })
+  expect(report).toEqual({ empty: [], raw: [], find: [], ...(MAC ? {} : { menu: [] }), settings: [], zoom: [] })
   await finish(l)
 })
 

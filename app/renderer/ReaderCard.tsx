@@ -77,14 +77,13 @@ interface RetainedRendered {
   view: RenderedLens
 }
 
-export function ReaderCard({ id, label, workspace, window: shared, fonts, focused, onFocus, onCloseCard, onlyCard, windowNotice, preview, emptyContent, settings }: {
+export function ReaderCard({ id, label, workspace, window: shared, fonts, focused, onFocus, onCloseCard, onlyCard, windowNotice, preview, emptyContent }: {
   id: string; label: number; workspace: WorkspaceStore; window: ReaderWindow; fonts: Promise<void>; focused: boolean
   onFocus(): void; onCloseCard(): void; windowNotice: string
   /** No other card: ✕ has nothing to close while this one has nothing open (App's `closeCard`). */
   onlyCard?: boolean
   preview?: { busy: boolean; onTab(): void; onSide(): void; onClose(): void }
   emptyContent?: ReactNode
-  settings?: { active: boolean; content: ReactNode; onSelect(): void; onClose(): void; onFile(): void }
 }) {
   const core = shared.core
   const [fontLayoutReady, setFontLayoutReady] = useState(false)
@@ -1711,10 +1710,9 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       if (goToOpen) { setGoToOpen(false); lens.current?.focus(); event.preventDefault(); event.stopPropagation(); return }
       if (findAction('close')) { event.preventDefault(); event.stopPropagation() }
     }}>
-      {preview ? null : <FileTabs panelId={'file-card-' + id} tabs={snapshot.tabs} selected={snapshot.selected} settings={settings} onSelect={(id) => { settings?.onFile(); void selectTab(id) }} onClose={(id) => close(id)} />}
+      {preview ? null : <FileTabs panelId={'file-card-' + id} tabs={snapshot.tabs} selected={snapshot.selected} onSelect={(id) => void selectTab(id)} onClose={(id) => close(id)} />}
       <div className="card">
-        {settings?.active ? <div className="settings-card-panel" role="tabpanel" aria-labelledby={'settings-tab-file-card-' + id}>{settings.content}</div> : null}
-        <div className="file-card-panel" style={settings?.active ? { visibility: 'hidden' } : undefined} inert={settings?.active || undefined} aria-hidden={settings?.active || undefined} id={'file-card-' + id} role={snapshot.selected ? 'tabpanel' : undefined} aria-labelledby={snapshot.selected ? `file-label-${snapshot.selected}` : undefined}>
+        <div className="file-card-panel" id={'file-card-' + id} role={snapshot.selected ? 'tabpanel' : undefined} aria-labelledby={snapshot.selected ? `file-label-${snapshot.selected}` : undefined}>
         {(workspaceNotice || focused && windowNotice) ? <div className="banner" role="status">{workspaceNotice || windowNotice}</div> : null}
         {findOpen ? <FindBar controller={findController} query={findQuery} matchCase={findCase} onQuery={setFindQuery} onCase={setFindCase} onClose={() => findAction('close')}
           grew={!!findQuery && foundAt !== undefined && card.kind === 'open' && (card.size ?? card.opened.size) > foundAt} onRerun={() => {
