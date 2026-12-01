@@ -374,9 +374,10 @@ impl Task for Build {
                 std::thread::Builder::new()
                     .name("typose-jsonl".into())
                     .spawn(move || {
-                        let _slot = slot;
                         #[cfg(feature = "test-hooks")]
-                        let _job = job;
+                        let _job = job; // dropped last, after the job's hold on the index and the document (below)
+                        let (index, raw, run, flag) = (index, raw, run, flag);
+                        let _slot = slot;
                         let result = cancellable(&flag, || index.build_reserved(raw.document(), generation, temp));
                         if let Err(error) = result
                             && !matches!(error, DocError::Cancelled)

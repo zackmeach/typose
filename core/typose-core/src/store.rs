@@ -75,6 +75,9 @@ pub struct ByteStore {
     cache: Mutex<Cache>,
     /// The most chunks the cache may hold, whatever the length: `extend` sizes it again from this.
     cache_chunks: usize,
+    /// Last, so the count goes down once the file is closed and the hash tables' and cache's charges given back.
+    #[cfg(feature = "test-hooks")]
+    _handle: crate::hooks::Live,
 }
 
 impl From<io::Error> for StoreError {
@@ -641,10 +644,17 @@ impl ByteStore {
         let chunks = len.div_ceil(CHUNK as u64);
         let hashes = ChunkHashes::new(chunks).map_err(io::Error::other)?;
         let cache = Cache::new(cache_chunks.min(chunks as usize).max(1), len).map_err(io::Error::other)?;
-        #[cfg(feature = "test-hooks")]
-        crate::hooks::HANDLES.fetch_add(1, Ordering::Relaxed); // until `drop` below
         let published = AtomicU64::new(len);
-        Ok(ByteStore { file, len: RwLock::new(len), published, hashes, cache: Mutex::new(cache), cache_chunks })
+        Ok(ByteStore {
+            file,
+            len: RwLock::new(len),
+            published,
+            hashes,
+            cache: Mutex::new(cache),
+            cache_chunks,
+            #[cfg(feature = "test-hooks")]
+            _handle: crate::hooks::Live::new(&crate::hooks::HANDLES),
+        })
     }
 
     /// The actual source handle, borrowed only while its local origin is captured during explicit open.
@@ -836,13 +846,6 @@ impl ByteStore {
             pos += take as u64;
         }
         Ok(out)
-    }
-}
-
-#[cfg(feature = "test-hooks")]
-impl Drop for ByteStore {
-    fn drop(&mut self) {
-        crate::hooks::HANDLES.fetch_sub(1, Ordering::Relaxed); // the file closes with it
     }
 }
 
