@@ -33,6 +33,8 @@ export interface FolderSidebarProps {
   onWidth(width: number): void
   onCollapse(): void
   onAdd(): void
+  /** The Settings row pinned to the sidebar's bottom left. */
+  onSettings(): void
   onToggle(root: string, node: string): void
   onOpen(root: string, node: string): void
   onRefresh(root: string, node: string): void
@@ -155,6 +157,7 @@ export function FolderSidebar(props: FolderSidebarProps) {
         {props.roots.map(root => nodeView(root, root.node, 1))}
       </div>
       <Button className="folder-add" onPress={props.onAdd}>+ Add folder…</Button>
+      <Button className="folder-settings" onPress={props.onSettings}><Icon name="settings-gear" />Settings</Button>
       {menu ? <Popover className="menu-popover" aria-label="File actions" triggerRef={menuRow} isOpen placement="bottom start"
         onOpenChange={open => { if (!open) closeMenu() }}>
         <Menu className="menu" aria-label={'Actions for ' + menu.node.name} autoFocus="first"
