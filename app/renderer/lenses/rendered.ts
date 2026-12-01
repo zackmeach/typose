@@ -14,6 +14,7 @@ import { SourceCopyQueue } from './source-copy-queue'
 import { renderedSelection } from './rendered-selection'
 import { markdownExtras } from './markdown-extras'
 import { iconElement } from '../icons'
+import { onReadingWidth, widthSlider } from '../reading-width'
 import '../markdown-extras.css'
 
 export { renderedCharge } from './rendered-charge'
@@ -79,6 +80,8 @@ export class RenderedLens {
   private readonly outlineNav: HTMLElement
   private extras = Promise.resolve()
   private readonly outlineResize: ResizeObserver
+  private readonly slider = widthSlider()
+  private readonly offWidth: () => void
 
   constructor(
     host: HTMLElement,
@@ -109,15 +112,20 @@ export class RenderedLens {
     outline.append(summary, this.outlineNav)
     outline.hidden = true
     this.outline = outline
+    // The rail takes its own column once the card holds the column's width and the rail's 232px: 936px at the default
+    // 70ch, wider or narrower with the reading width.
     const outlineLayout = () => {
-      this.scroller.dataset.outlineColumn = outline.open && this.scroller.clientWidth >= 936 ? '1' : '0'
+      this.scroller.dataset.outlineColumn = outline.open && this.scroller.clientWidth >= Math.floor(Number.parseFloat(getComputedStyle(this.column).maxWidth) + 232) ? '1' : '0'
     }
     outline.addEventListener('toggle', outlineLayout)
     this.outlineResize = new ResizeObserver(outlineLayout)
     this.outlineResize.observe(this.scroller)
+    this.offWidth = onReadingWidth(outlineLayout)
     this.copyStatus = Object.assign(document.createElement('div'), { className: 'md-copy-status' })
     this.copyStatus.setAttribute('role', 'status')
-    this.scroller.append(outline, this.column, this.copyStatus)
+    const corner = Object.assign(document.createElement('div'), { className: 'lens-corner' })
+    corner.append(this.slider.element, outline)
+    this.scroller.append(corner, this.column, this.copyStatus)
     host.append(this.scroller)
     this.element = this.scroller
     this.find = new RenderedFind(this.scroller, this.column, () => this.cursor >= this.blocks, options.budget, opened.gen)
@@ -377,6 +385,8 @@ export class RenderedLens {
     this.stopped = true
     this.images.dispose()
     this.outlineResize.disconnect()
+    this.offWidth()
+    this.slider.dispose()
     this.placeGen++
     this.flight?.abort()
     this.scroller.removeEventListener('click', this.onLink, true)
