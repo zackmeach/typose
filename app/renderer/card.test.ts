@@ -2,7 +2,7 @@
 // covers them all, the slow open and the memory refusal (plan §7 proposal 1, triggered from PR 6) included.
 import { expect, it } from 'vitest'
 import type { Opened } from '../shared/protocol'
-import { type Card, RENDERED_OFF, parentName, view } from './card'
+import { type Card, RENDERED_OFF, infoLine, jsonlCounts, parentName, view } from './card'
 
 const PATH = 'C:\\logs\\run.jsonl'
 const opened = (over: Partial<Opened> = {}): Opened => ({
@@ -42,8 +42,9 @@ it('shows each file state', () => {
     ['no file', { kind: 'empty' }, { body: { message: '', actions: ['Open file…'] } }],
     ['opening, before 300 ms', { kind: 'opening', path: PATH, slow: false }, { status: '', progress: null, body: { message: '', actions: [] } }],
     ['slow open', { kind: 'opening', path: PATH, slow: true }, { status: 'Opening…', progress: 'indeterminate', body: { message: '', actions: ['Close'] } }],
-    ['indexing', open(), { status: 'Indexing 1.2M lines…', progress: 0.25, banner: null, body: { raw: true } }],
-    ['indexed', open({ indexed: true }), { status: '1,234,567 lines · UTF-8', progress: null, banner: null }],
+    ['indexing', open(), { status: 'Indexing 1.2M lines…', lines: undefined, progress: 0.25, banner: null, body: { raw: true } }],
+    // Brief §7.6: at rest the header says nothing; the count and encoding are in File info.
+    ['indexed', open({ indexed: true }), { status: '', lines: 1_234_567, progress: null, banner: null }],
     ['one line, indexing', open({ lines: 1 }), { status: 'Indexing 1 line…' }],
     ['empty file', open({ opened: opened({ size: 0, blank: true }), lines: 0, indexed: true }), { body: { message: 'Empty file', actions: [] } }],
     ['changed on disk', open({ indexed: true, frozen: 'changed on disk' }), { banner: { text: 'Changed on disk', action: 'Reload (Ctrl+R)' }, body: { raw: true } }],
@@ -79,10 +80,10 @@ it('shows each file state', () => {
 it('Z95: a run that continues the index after an append keeps the settled status; the budget refusing the growth says so', () => {
   // Indexed once, then an append: the continuation sends done: false. No "Indexing…", and no bar past its end.
   const continuing = open({ lines: 1_234_570, bytes: 1500, size: 2000, indexed: false, indexedOnce: true })
-  expect(view(continuing)).toMatchObject({ status: '1,234,570 lines · UTF-8', progress: null, banner: null })
+  expect(view(continuing)).toMatchObject({ status: '', lines: 1_234_570, progress: null, banner: null })
   // A first index's bar is a share of the live size, never past 1.
   expect(view(open({ bytes: 500, size: 2000 })).progress).toBe(0.25)
-  expect(view(open({ indexed: true, cantFollow: true }))).toMatchObject({ status: '1,234,567 lines · UTF-8',
+  expect(view(open({ indexed: true, cantFollow: true }))).toMatchObject({ status: '',
     banner: { text: "Can't follow · memory budget is full", action: 'Retry' }, body: { raw: true } })
   // Every lens says it: Grid, Tree and Rendered are asked about their file too, and Retry asks for them, or they would
   // never hear of a growth again.
@@ -90,9 +91,9 @@ it('Z95: a run that continues the index after an append keeps the settled status
     expect(view(open({ opened: opened({ format }), indexed: true, cantFollow: true, lens })).banner?.action, lens).toBe('Retry')
   // A freeze is the stronger news.
   expect(view(open({ indexed: true, cantFollow: true, frozen: 'changed on disk' })).banner).toEqual({ text: 'Changed on disk', action: 'Reload (Ctrl+R)' })
-  // A JSONL card keeps its counts while Raw's index continues.
+  // A JSONL card stays settled while Raw's index continues.
   const info = { ref: { session: 1, doc: 1, gen: 1, revision: 1 }, format: 'jsonl' as const, status: 'ready' as const, parsed: 3, failed: 0, blank: 0, done: true, problems: [] }
-  expect(view(open({ opened: opened({ format: 'jsonl' }), lines: 4, indexedOnce: true, structured: info })).status).toBe('4 lines · 3 parsed · 0 failed · 0 blank')
+  expect(view(open({ opened: opened({ format: 'jsonl' }), lines: 4, indexedOnce: true, structured: info })).status).toBe('')
 })
 
 it('Z95: Grid, Tree and Rendered say the file grew once it is longer than they were built from, below the freeze, never over a lens that follows', () => {
@@ -119,17 +120,29 @@ it('Z95: Grid, Tree and Rendered say the file grew once it is longer than they w
 it('counts every JSONL source line once, blank and failed lines included', () => {
   const info = (done: boolean) => ({ ref: { session: 1, doc: 1, gen: 1, revision: 1 }, format: 'jsonl' as const, status: 'ready' as const, rows: 13, parsed: 11, failed: 2, blank: 1, done, problems: [] })
   const jsonl = open({ opened: opened({ format: 'jsonl' }), lines: 14, indexed: true, structured: info(true) })
-  expect(view(jsonl).status).toBe('14 lines · 11 parsed · 2 failed · 1 blank')
-  expect(view({ ...jsonl, structured: info(false) }).status).toBe('14 lines · 11 parsed · 2 failed · 1 blank…')
+  // At rest the counts are in File info; the header shows them while the JSONL index runs.
+  expect(view(jsonl)).toMatchObject({ status: '', lines: 14 })
+  expect(jsonlCounts(info(true), 14)).toBe('14 lines · 11 parsed · 2 failed · 1 blank')
+  expect(view({ ...jsonl, structured: info(false) })).toMatchObject({ status: '14 lines · 11 parsed · 2 failed · 1 blank…', lines: undefined })
   expect(view({ ...jsonl, structured: { ...info(false), parsed: 0, failed: 0, blank: 0 } }).status).toBe('14 lines · 0 parsed · 0 failed · 0 blank…')
   expect(view({ ...jsonl, indexed: false }).status).toBe('Indexing 14 lines…')
+})
+
+it('counts CSV rows in the header only while they grow; File info gives every format its size, encoding and lines', () => {
+  const csv = (done: boolean) => ({ ref: { session: 1, doc: 1, gen: 1, revision: 1 }, status: 'ready' as const, delimiter: ',' as const, header: true,
+    encoding: 'UTF-8', sourceRecords: 1_235, done, expectedColumns: 3, maxColumnsKnown: 3, metadataDone: done })
+  const card = open({ opened: opened({ format: 'csv' }), indexed: true, csv: csv(false) })
+  expect(view(card)).toMatchObject({ status: '1,234 rows…', lines: undefined })
+  expect(view({ ...card, csv: csv(true) })).toMatchObject({ status: '', lines: 1_234_567 })
+  expect(infoLine(open({ size: 2_000 }))).toBe('2,000 bytes · UTF-8 · 1,234,567 lines')
+  expect(infoLine(open({ lines: 1 }))).toBe('1,000 bytes · UTF-8 · 1 line')
 })
 
 it('gives Markdown its switch, and the reasons Rendered stays off', () => {
   const md = open({ opened: opened({ format: 'markdown' }), indexed: true, lens: 'raw' })
   expect(view(md).lenses).toEqual({ showing: 'raw', renderedOff: undefined })
   expect(view({ ...md, lens: 'rendered' }).body).toEqual({ rendered: true })
-  expect(view({ ...md, rendering: true }).status).toBe('Rendering…')
+  expect(view({ ...md, rendering: true })).toMatchObject({ status: 'Rendering…', lines: undefined })
   expect(view({ ...md, renderedOff: 'ceiling' }).lenses).toEqual({ showing: 'raw', renderedOff: RENDERED_OFF.ceiling })
   expect(view({ ...md, renderedOff: 'memory' }).lenses).toEqual({ showing: 'raw', renderedOff: RENDERED_OFF.memory })
   expect(view(open({ indexed: true })).lenses).toBeNull()

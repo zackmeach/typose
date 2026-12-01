@@ -18,14 +18,15 @@
 .md-code-copy { float: right; display: flex; margin: -8px -8px 4px 8px; padding: 3px; background: var(--surface); opacity: 0; }
 .md-code-copy svg { display: block; }
 pre:hover > .md-code-copy, pre:focus-within > .md-code-copy { opacity: 1; }
-.md-outline { position: sticky; top: calc(100% - 48px); float: right; height: 0; margin-right: 18px; z-index: 4; }
-.md-outline summary { position: absolute; top: 0; right: 0; width: max-content; cursor: pointer; padding: 7px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-raised); }
-.md-outline nav { position: absolute; right: 0; bottom: 8px; width: 216px; max-height: 65vh; overflow: auto; padding: 8px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 28px #0005; }
+/* The pill sits in the lens's corner (reading-width.css), right of the Width slider; its rail opens above it. */
+.md-outline { position: relative; }
+.md-outline summary { width: max-content; cursor: pointer; padding: 7px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-raised); }
+.md-outline nav { position: absolute; right: 0; bottom: calc(100% + 8px); width: 216px; max-height: 65vh; overflow: auto; padding: 8px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 28px #0005; }
 .md-outline button { display: block; background: transparent; border: 0; color: var(--text2); text-align: left; padding: 5px 8px; }
 .md-outline button:hover { color: var(--text); }
 .md-outline button[aria-current="location"] { color: var(--accent); background: var(--surface); }
-/* The rail's 232px, unless the centred column (its 70ch and 48px of padding, style.css) already leaves that: it moves only as far as the rail needs. */
-.md-scroller[data-outline-column="1"] .md-column { margin-right: max(232px, (100% - 70ch - 48px) / 2); margin-left: auto; }
+/* The rail's 232px, unless the centred column (its reading width and 48px of padding, style.css) already leaves that: it moves only as far as the rail needs. */
+.md-scroller[data-outline-column="1"] .md-column { margin-right: max(232px, (100% - var(--reading-width) - 48px) / 2); margin-left: auto; }
 /* Highlighted code carries github-dark and github-light colors; the app theme picks one, with no re-tokenize. */
 .tp-token { color: var(--tp-dark); }
 :root[data-theme="light"] .tp-token { color: var(--tp-light); }

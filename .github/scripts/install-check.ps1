@@ -119,14 +119,26 @@ if ($exe) {
   $typose = Start-Process @launch
   Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
   $until = (Get-Date).AddSeconds(60)
-  # Opened: the window names the file, and the card's JSONL status counts its two records parsed (renderer/card.ts's
-  # jsonlCounts). The Rows view gives the records themselves no accessible text.
+  # Opened: the window names the file, and File info counts its two records parsed (renderer/card.ts's jsonlCounts).
+  # The card header shows no count once the file is read, and the Rows view gives the records themselves no accessible
+  # text, so the check opens the card's File info popover once, and its counts follow the file from there. The button
+  # has a popup, so Chromium gives it UI Automation's ExpandCollapse pattern, not Invoke: Expand presses it.
+  $fileInfo = [Windows.Automation.AndCondition]::new(
+    [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'File info'),
+    [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button))
+  $pressed = $false
   while (-not $opened -and -not $typose.HasExited -and (Get-Date) -lt $until) {
     Start-Sleep -Milliseconds 500
     $typose.Refresh()
     if ($typose.MainWindowHandle -eq 0) { continue }
     $window = [Windows.Automation.AutomationElement]::FromHandle($typose.MainWindowHandle)
-    $opened = $window.Current.Name -eq $title -and [bool]($window.FindAll([Windows.Automation.TreeScope]::Descendants,
+    if ($window.Current.Name -ne $title) { continue }
+    if (-not $pressed) {
+      $button = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $fileInfo)
+      if (-not $button) { continue }
+      try { $button.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); $pressed = $true } catch { continue }
+    }
+    $opened = [bool]($window.FindAll([Windows.Automation.TreeScope]::Descendants,
       [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like '2 lines * 2 parsed * 0 failed*' } | Select-Object -First 1)
   }
   $shown = if ($typose.HasExited) { "it exited $($typose.ExitCode)" } else { "its window is '$($typose.MainWindowTitle)'" }

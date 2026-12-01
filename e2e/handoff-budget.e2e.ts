@@ -2,7 +2,7 @@
 // A share that tab asks for meanwhile is refused by the freeze, not by the ledger: no memory-budget message says it was.
 import { type Page, expect } from '@playwright/test'
 import { rmSync } from 'node:fs'
-import { type Launched, debugStats, fixture, launch, test, waitOpen, waitRendered } from './app'
+import { type Launched, debugStats, expectInfo, fixture, launch, test, waitOpen, waitRendered } from './app'
 
 const ROWS = Array.from({ length: 60 }, (_, i) => JSON.stringify({ ts: '2026-11-01T09:00:00.000Z', type: 'info', msg: `entry ${i + 1}` })).join('\n') + '\n'
 const send = (l: Launched, channel: 'open-path' | 'command', value: string) =>
@@ -254,7 +254,7 @@ test('a Reopen that fails during a Reload leaves the Reload\'s freeze on: nothin
   expect(await viewBytes(win)).toBe(frozen)
   // The Reload lands. Its Raw settles first, then its Rows renders on a granted grid share. With the first build done
   // (no more polls of it), the next structuredBuild held is the new generation's.
-  await expect(win.locator('.card-status')).toHaveText('60 lines · 60 parsed · 0 failed · 0 blank')
+  await expectInfo(win, '60 lines · 60 parsed · 0 failed · 0 blank · Generic JSONL')
   await hold(win, 'structuredBuild', 'releaseBuild2')
   await release(win, 'releaseReload')
   await held(win, 'releaseBuild2')

@@ -3,15 +3,18 @@
 // page read then still freezes the document. So each append waits for the reads before it to end, and nothing scrolls.
 import { type Page, expect } from '@playwright/test'
 import { appendFileSync, closeSync, openSync, writeSync } from 'node:fs'
-import { type TestHooks, debugStats, finish, fixture, holdReply, launch, recordClipboard, test, visibleRows, waitIndexed, waitOpen } from './app'
+import { type TestHooks, debugStats, expectInfo, finish, fixture, holdReply, launch, recordClipboard, test, visibleRows, waitIndexed, waitOpen } from './app'
 
-/** What the card's status said at each change from here on, with " +bar" while the progress line showed. */
+/** What the card's status said at each change from here on, "|" and the line count it holds at rest, and " +bar" while
+ *  the progress line showed. */
 async function watchStatus(win: Page): Promise<() => Promise<string[]>> {
   await win.evaluate(() => {
     const card = document.querySelector('.reader-card')!, seen: string[] = []
     Object.assign(window, { statuses: seen })
-    new MutationObserver(() => seen.push((card.querySelector('.card-status')?.textContent ?? '') + (card.querySelector('.progress-line') ? ' +bar' : '')))
-      .observe(card, { childList: true, characterData: true, subtree: true })
+    new MutationObserver(() => {
+      const status = card.querySelector('.card-status')
+      seen.push(`${status?.textContent ?? ''}|${status?.getAttribute('data-lines') ?? ''}` + (card.querySelector('.progress-line') ? ' +bar' : ''))
+    }).observe(card, { childList: true, characterData: true, subtree: true })
   })
   return () => win.evaluate(() => (window as unknown as { statuses: string[] }).statuses)
 }
@@ -32,11 +35,12 @@ test('an append shows in Raw without Reload, followed at the end, with the statu
   // The old last line had no newline: it is fetched again, completed, and the new lines come after it.
   appendFileSync(file, ' now ended\nthird\nfourth\n')
   await expect.poll(async () => (await visibleRows(win)).map((r) => r.text)).toEqual(['first', 'second, unterminated now ended', 'third', 'fourth'])
-  await expect(win.locator('.card-status')).toHaveText('4 lines · UTF-8')
-  expect((await statuses()).filter((s) => !/^[2-4] lines · UTF-8$/.test(s))).toEqual([]) // no "Indexing…", no bar
+  await expect(win.locator('.card-status')).toHaveAttribute('data-lines', '4')
+  expect((await statuses()).filter((s) => !/^\|[2-4]$/.test(s))).toEqual([]) // no "Indexing…", no bar
   await expect(win.locator('.vl-scroller')).toBeFocused()
   await expect(win.locator('.raw-host')).toHaveAttribute('data-gen', '1')
   await expect(win.locator('.banner')).toHaveCount(0)
+  await expectInfo(win, / · UTF-8 · 4 lines$/)
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })
@@ -51,7 +55,7 @@ test('a view not at the end stays put while the count grows; at the end, it foll
   await settled(win)
 
   appendFileSync(file, line(501))
-  await expect(win.locator('.card-status')).toHaveText('501 lines · UTF-8')
+  await expectInfo(win, / · UTF-8 · 501 lines$/)
   expect((await visibleRows(win))[0]).toEqual({ line: 1, text: 'line 1' })
 
   // To the end (a scroll, not a key, so nothing else moves it), and the reads there end before the next append.
@@ -60,7 +64,7 @@ test('a view not at the end stays put while the count grows; at the end, it foll
   await settled(win)
   appendFileSync(file, line(502) + line(503))
   await expect.poll(async () => (await visibleRows(win)).at(-1)).toEqual({ line: 503, text: 'line 503' })
-  await expect(win.locator('.card-status')).toHaveText('503 lines · UTF-8')
+  await expectInfo(win, / · UTF-8 · 503 lines$/)
   await expect(win.locator('.banner')).toHaveCount(0)
   expect(l.pageErrors).toEqual([])
   await finish(l)
@@ -96,14 +100,15 @@ test("a growth the memory budget can't hold says so, unfrozen, and Retry follows
   await debugStats(win, { limit: ledger.used }) // no room: the extend is refused, and the document stays as it was
   appendFileSync(file, 'two\n')
   await expect(win.locator('.banner')).toHaveText("Can't follow · memory budget is full · Retry")
-  await expect(win.locator('.card-status')).toHaveText('1 line · UTF-8')
+  await expectInfo(win, / · UTF-8 · 1 line$/)
   await debugStats(win, { limit: ledger.limit })
   await win.locator('.banner-button').click()
   await expect(win.locator('.banner')).toHaveCount(0)
   await expect.poll(async () => (await visibleRows(win)).map((r) => r.text)).toEqual(['one', 'two'])
-  await expect(win.locator('.card-status')).toHaveText('2 lines · UTF-8')
+  await expect(win.locator('.card-status')).toHaveAttribute('data-lines', '2')
   await expect(win.locator('.vl-scroller')).toBeFocused() // the button went with the banner
   await expect(win.locator('.raw-host')).toHaveAttribute('data-gen', '1')
+  await expectInfo(win, / · UTF-8 · 2 lines$/)
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })
@@ -139,7 +144,7 @@ test('reads alone extend: with the poll held, scrolling finds the growth, and no
     await win.locator('.vl-scroller').evaluate((el) => { el.scrollTop = el.scrollHeight })
     return (await visibleRows(win)).at(-1)
   }).toEqual({ line: 5200, text: 'line 5200' })
-  await expect(win.locator('.card-status')).toHaveText('5,200 lines · UTF-8')
+  await expectInfo(win, / · UTF-8 · 5,200 lines$/)
   expect(await win.evaluate(() => (window as unknown as { bannersSeen: string[] }).bannersSeen)).toEqual([])
   await expect(win.locator('.raw-host')).toHaveAttribute('data-gen', '1')
   await win.evaluate(() => (window as unknown as { releasePoll: () => void }).releasePoll())
@@ -162,7 +167,7 @@ test('a tab that grew while another was shown, shown again: the new lines and co
   await expect(win.locator('.card-name')).toHaveText('live-tail-inactive-a.log')
   await waitOpen(win)
   await expect.poll(async () => (await visibleRows(win)).map((r) => r.text)).toEqual(['one', 'two', 'three', 'four'])
-  await expect(win.locator('.card-status')).toHaveText('4 lines · UTF-8')
+  await expectInfo(win, / · UTF-8 · 4 lines$/)
   await expect(win.locator('.banner')).toHaveCount(0)
   expect(l.pageErrors).toEqual([])
   await finish(l)
@@ -196,19 +201,19 @@ test('JSONL Rows shows appended records without Reload, and a half-written last 
   const { win } = l
   const rows = win.locator('[data-lens="rows"]'), row = (line: number) => rows.locator(`.jsonl-entry[data-line="${line}"]`)
   await expect(rows).toBeVisible({ timeout: 30_000 })
-  await expect(win.locator('.card-status')).toHaveText('2 lines · 2 parsed · 0 failed · 0 blank')
+  await expectInfo(win, '2 lines · 2 parsed · 0 failed · 0 blank · Generic JSONL')
   await settled(win)
 
   // The last line is cut off inside a string: counted as failed, for now.
   const half = record(4, 'record 4, written in two parts')
   appendFileSync(file, `${record(3)}\n${half.slice(0, 30)}`)
   await expect(row(2).locator('.text')).toHaveText('record 3')
-  await expect(win.locator('.card-status')).toHaveText('4 lines · 3 parsed · 1 failed · 0 blank')
+  await expectInfo(win, '4 lines · 3 parsed · 1 failed · 0 blank · Generic JSONL')
   await expect(row(3).locator('.jsonl-row')).toHaveClass(/structured-problem/)
   await settled(win)
   appendFileSync(file, `${half.slice(30)}\n`)
   await expect(row(3).locator('.text')).toHaveText('record 4, written in two parts')
-  await expect(win.locator('.card-status')).toHaveText('4 lines · 4 parsed · 0 failed · 0 blank')
+  await expectInfo(win, '4 lines · 4 parsed · 0 failed · 0 blank · Generic JSONL')
   await expect(row(3).locator('.jsonl-row')).not.toHaveClass(/structured-problem/)
   await expect(rows).toHaveAttribute('data-gen', '1')
   await expect(win.locator('.banner')).toHaveCount(0)
@@ -223,11 +228,11 @@ test('JSONL Rows not at the end stays put while the count grows; at the end, it 
   const { win } = l
   const rows = win.locator('[data-lens="rows"]'), row = (line: number) => rows.locator(`.jsonl-entry[data-line="${line}"]`)
   await expect(rows).toBeVisible({ timeout: 30_000 })
-  await expect(win.locator('.card-status')).toHaveText('300 lines · 300 parsed · 0 failed · 0 blank')
+  await expectInfo(win, '300 lines · 300 parsed · 0 failed · 0 blank · Generic JSONL')
   await settled(win)
 
   appendFileSync(file, record(301))
-  await expect(win.locator('.card-status')).toHaveText('301 lines · 301 parsed · 0 failed · 0 blank')
+  await expectInfo(win, '301 lines · 301 parsed · 0 failed · 0 blank · Generic JSONL')
   await expect(row(0)).toBeInViewport()
 
   // To the end (a scroll, not a key, so nothing else moves it), and the reads there end before the next append.
@@ -237,7 +242,7 @@ test('JSONL Rows not at the end stays put while the count grows; at the end, it 
   appendFileSync(file, record(302) + record(303))
   await expect(row(302).locator('.text')).toHaveText('record 303')
   await expect(row(302)).toBeInViewport()
-  await expect(win.locator('.card-status')).toHaveText('303 lines · 303 parsed · 0 failed · 0 blank')
+  await expectInfo(win, '303 lines · 303 parsed · 0 failed · 0 blank · Generic JSONL')
 
   await win.getByRole('tab', { name: 'Table', exact: true }).click()
   await expect(win.getByRole('cell', { name: '"record 303"', exact: true })).toBeVisible() // the source text
@@ -260,7 +265,7 @@ test('JSONL Table not at the end, drawn again as its file grows: the same page, 
   const l = await launch({ hooks: true, file })
   const { win } = l
   await expect(win.locator('[data-lens="rows"]')).toBeVisible({ timeout: 30_000 })
-  await expect(win.locator('.card-status')).toHaveText('300 lines · 300 parsed · 0 failed · 0 blank')
+  await expectInfo(win, '300 lines · 300 parsed · 0 failed · 0 blank · Generic JSONL')
   await win.getByRole('tab', { name: 'Table', exact: true }).click()
   const range = win.locator('.structured-pagination span', { hasText: 'Source lines' })
   const row = (line: number) => win.locator('table.jsonl-table tbody tr').filter({ has: win.locator(`th:text-is("${line}")`) })
@@ -272,11 +277,12 @@ test('JSONL Table not at the end, drawn again as its file grows: the same page, 
   // A record with a key of its own: the columns change, so the page is drawn again.
   appendFileSync(file, JSON.stringify({ type: 'info', msg: 'record 301', extra: 1 }) + '\n')
   await expect(win.locator('table.jsonl-table thead th:text-is("extra")')).toBeVisible()
-  await expect(win.locator('.card-status')).toHaveText('301 lines · 301 parsed · 0 failed · 0 blank')
+  await expect(win.locator('.card-status')).toHaveAttribute('data-lines', '301')
   await expect(range).toHaveText(/^Source lines 1–100/)
   await expect(row(10)).toBeFocused()
   await expect(row(50)).toHaveAttribute('aria-selected', 'true')
   await expect(win.locator('.banner')).toHaveCount(0)
+  await expectInfo(win, '301 lines · 301 parsed · 0 failed · 0 blank · Generic JSONL')
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })
@@ -287,7 +293,7 @@ test('JSONL Table: a source update while Go to is answering keeps the navigation
   const l = await launch({ hooks: true, file })
   const { win } = l
   await expect(win.locator('[data-lens="rows"]')).toBeVisible({ timeout: 30_000 })
-  await expect(win.locator('.card-status')).toHaveText('300 lines · 300 parsed · 0 failed · 0 blank')
+  await expectInfo(win, '300 lines · 300 parsed · 0 failed · 0 blank · Generic JSONL')
   await win.getByRole('tab', { name: 'Table', exact: true }).click()
   const range = win.locator('.structured-pagination span', { hasText: 'Source lines' })
   await expect(range).toHaveText(/^Source lines 1–100/)
@@ -299,7 +305,7 @@ test('JSONL Table: a source update while Go to is answering keeps the navigation
   await expect.poll(() => win.evaluate(() => typeof (window as unknown as Record<string, unknown>).releaseRows), { timeout: 10_000 }).toBe('function')
   // A record with a key of its own: the source takes it in, and the held answer is the only one still to come.
   appendFileSync(file, JSON.stringify({ type: 'info', msg: 'record 301', extra: 1 }) + '\n')
-  await expect(win.locator('.card-status')).toHaveText('301 lines · 301 parsed · 0 failed · 0 blank')
+  await expectInfo(win, '301 lines · 301 parsed · 0 failed · 0 blank · Generic JSONL')
   await win.evaluate(() => (window as unknown as { releaseRows: () => void }).releaseRows())
   await expect(range).toHaveText(/^Source lines 250–/)
   await expect(win.locator('table.jsonl-table tbody tr').filter({ has: win.locator('th:text-is("250")') })).toBeVisible()
@@ -314,7 +320,7 @@ test('JSONL Table at the end, drawn again as its file grows: focus on a paging b
   const l = await launch({ hooks: true, file })
   const { win } = l
   await expect(win.locator('[data-lens="rows"]')).toBeVisible({ timeout: 30_000 })
-  await expect(win.locator('.card-status')).toHaveText('150 lines · 150 parsed · 0 failed · 0 blank')
+  await expectInfo(win, '150 lines · 150 parsed · 0 failed · 0 blank · Generic JSONL')
   await win.getByRole('tab', { name: 'Table', exact: true }).click()
   await win.getByRole('button', { name: 'Next rows', exact: true }).click()
   await expect(win.getByRole('cell', { name: '"record 150"', exact: true })).toBeVisible()
@@ -432,7 +438,7 @@ test('Transcript shown over a session that grew in Rows: a first page a re-finis
   await expect(win.locator('[data-lens="rows"]')).toBeVisible()
   await settled(win)
   appendFileSync(file, records(2_000, 2_004))
-  await expect(win.locator('.card-status')).toHaveText('2,004 lines · 2,004 parsed · 0 failed · 0 blank')
+  await expectInfo(win, '2,004 lines · 2,004 parsed · 0 failed · 0 blank · claude-code-v1')
   await settled(win)
   // Picking Transcript asks for a re-finish, whose reply is held. The first page is asked once the core has the new
   // order, so it's answered `Stale` before the finish's reply lands.
@@ -482,14 +488,14 @@ test('Grid shows what it built while its CSV grows, says so, and Refresh builds 
   appendFileSync(file, 'gamma,3\n')
   await expect(grew(win)).toBeVisible()
   await expect(grid.getByRole('row').filter({ hasText: 'gamma' })).toHaveCount(0) // it has not moved by itself
-  await expect(win.locator('.card-status')).toHaveText(/^2 rows/)
+  await expectInfo(win, /^2 rows/)
   await grew(win).getByRole('button', { name: 'Refresh' }).focus()
   await win.keyboard.press('Enter')
   await expect(grid.getByRole('row').filter({ hasText: 'gamma' })).toBeVisible()
-  await expect(win.locator('.card-status')).toHaveText(/^3 rows/)
   await expect(win.locator('.banner')).toHaveCount(0)
   await expect(win.locator('.grid-host:focus-within')).toHaveCount(1)
   await expect(win.locator('.grid-host')).toHaveAttribute('data-gen', before!)
+  await expectInfo(win, /^3 rows/)
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })
@@ -657,13 +663,13 @@ test('a switch to Raw while a Refresh of Grid is out stays: the build lands unde
   await expect(win.locator('.raw-host')).toBeVisible()
   await win.evaluate(() => (window as unknown as Record<string, () => void>).releaseConfigure())
   // The build landed: the card has its first answer (only a Grid on screen asks for the counts after that).
-  await expect(win.locator('.card-status')).not.toHaveText(/^2 rows/)
+  await expectInfo(win, /^(?!2 rows)[\d,]+ rows/)
   await win.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
   await expect(win.getByRole('tab', { name: 'Raw', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(win.locator('.raw-host')).toBeVisible()
   await win.getByRole('tab', { name: 'Grid', exact: true }).click()
   await expect(grid.getByRole('row').filter({ hasText: 'gamma' })).toBeVisible()
-  await expect(win.locator('.card-status')).toHaveText(/^3 rows/)
+  await expectInfo(win, /^3 rows/)
   await expect(win.locator('.banner')).toHaveCount(0)
   expect(l.pageErrors).toEqual([])
   await finish(l)

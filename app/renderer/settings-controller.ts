@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS, type SettingKey, type SettingsSnapshot, type Theme } from '../shared/settings'
+import { saveReadingWidthWith, setReadingWidth } from './reading-width'
 export const DARK_TOKENS = { canvas: '#111113', surface: '#1b1b1d', surface_raised: '#232326', border: '#26262a', text: '#ededed', text_secondary: '#a1a1a8', accent: '#8fb0ff' }
 export const LIGHT_TOKENS = { canvas: '#f7f7f7', surface: '#ffffff', surface_raised: '#f0f0f2', border: '#dcdce0', text: '#202024', text_secondary: '#64646d', accent: '#285ac9' }
 const BUILTIN: Theme[] = [{ id: 'Typose Dark', name: 'Typose Dark', scheme: 'dark', tokens: DARK_TOKENS }, { id: 'Typose Light', name: 'Typose Light', scheme: 'light', tokens: LIGHT_TOKENS }]
@@ -7,7 +8,7 @@ export class SettingsController {
   private readonly listeners = new Set<() => void>()
   private serial = Promise.resolve()
   private readonly media = window.matchMedia('(prefers-color-scheme: dark)')
-  constructor() { this.media.addEventListener('change', () => this.apply()) }
+  constructor() { this.media.addEventListener('change', () => this.apply()); saveReadingWidthWith(width => this.change('reading_width', width)) }
   getSnapshot = () => this.state
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   private accept(next: SettingsSnapshot): void { this.state = next; this.apply(); for (const listener of this.listeners) listener() }
@@ -36,6 +37,7 @@ export class SettingsController {
     const element = document.documentElement, settings = this.state.values, theme = this.activeTheme()
     element.dataset.theme = theme.scheme; element.dataset.frame = settings.frame; element.dataset.density = settings.density
     element.dataset.wrapLines = String(settings.wrap_lines)
+    setReadingWidth(settings.reading_width)
     element.style.colorScheme = theme.scheme
     for (const [key, value] of Object.entries(theme.tokens)) if (['canvas', 'surface', 'surface_raised', 'border', 'text', 'text_secondary', 'accent'].includes(key))
       element.style.setProperty('--' + (key === 'text_secondary' ? 'text2' : key.replaceAll('_', '-')), String(value))

@@ -369,11 +369,15 @@ Every opened file is untrusted, including files written by your own agents.
 ### 5.1 Raw (all formats)
 - JetBrains Mono with syntax highlighting and a line-number gutter in `text.secondary`.
 - No wrapping by default; View → Wrap lines toggles it.
+- **Wrapped, the text keeps the reading width** (§5.2): it is capped at `measure` and centred in the card, its line numbers beside it, and the **Width** slider takes the card's bottom-right corner. With Wrap lines off there is no cap and no slider.
 - **Lines over 10,000 characters always wrap**, with a ↪ continuation marker.
 - **Lines over 1MB** show their first 1MB followed by a "+N MB more on this line · Copy line" control. Nothing is cut silently.
 
 ### 5.2 Markdown: Rendered
-- **Reading column:** centered, max `measure` (70ch).
+- **Reading column:** centered, max `measure`: 70ch by default, adjustable from 40ch to 200ch. A wider value than the card fills the card.
+  - A **Width** slider at the card's bottom right, to the left of the Outline pill (in the corner itself when there is none), moves the column as it slides and saves the value when the slide ends.
+  - It is one value for the app, not per file, kept until it is moved again; Settings → Appearance lists it too (§7.10).
+  - Tables, code blocks, diagrams and images follow the column. Print keeps its own layout.
 - **CommonMark + GFM:** tables, task lists (read-only checkboxes), strikethrough, autolinks and footnotes.
 - **Code blocks:** filled blocks (§3.5) with syntax highlighting. A **copy** button appears on hover *and* on keyboard focus.
 - **Frontmatter [Z16]:** rendered as a compact **property block** above the H1, a key/value grid with keys in `text.secondary` and values in `text`.
@@ -400,7 +404,7 @@ Every opened file is untrusted, including files written by your own agents.
 - **Outline [Z20]:**
   - A floating **"Outline" pill** in the card's bottom-right corner, shown only when the doc has 3 or more headings. Pattern: [Obvious](https://mobbin.com/screens/cf1f91e1-dfc8-425f-a5c7-5c3305bff52a).
   - Clicking it expands a rail inside the card listing H1–H3, with the current section highlighted.
-  - The rail takes its own column only when the card is at least 936px wide: the 640px reading column, its padding, and the 232px rail. Below that, it overlays the content from the right (`surface`, `shadow`), so it never squeezes the reading column. On a wider card the column moves left only as far as the rail needs, and stays centred where it already leaves the rail its 232px.
+  - The rail takes its own column only when the card is at least as wide as the reading column and the 232px rail: 936px at the default 70ch, wider or narrower as the Width slider moves. Below that, it overlays the content from the right (`surface`, `shadow`), so it never squeezes the reading column. On a wider card the column moves left only as far as the rail needs, and stays centred where it already leaves the rail its 232px.
   - It is keyboard reachable.
 
 ### 5.3 CSV/TSV: Grid
@@ -529,7 +533,7 @@ All values are **tokens** (§6.7). These are the v1 defaults; Claude Design may 
 | `size.ui` | 13px |
 | `size.reading` | 16px / 1.6 |
 | `size.mono` | 13px / 1.55 |
-| `measure` | 70ch |
+| `measure` | 70ch by default; adjustable from 40ch to 200ch (§5.2) |
 | Reading headings | H1 30/1.2 semibold · H2 22 semibold · H3 18 semibold |
 
 ### 6.2 Color [Z14] (follows the OS by default; §7.10)
@@ -706,6 +710,7 @@ See §7.10.
     - a **live preview** at the top: a miniature card with sample md, csv and jsonl that updates as you change values (pattern: [Amie](https://mobbin.com/screens/2b71e067-9630-4408-8a90-095797b68eb8));
     - **theme: a Light slot and a Dark slot.** The OS mode picks which one applies, with an override: System / Always light / Always dark. Theme cards are drawn as "Aa" samples (pattern: [Twenty](https://mobbin.com/screens/f42390bf-a8f7-4cad-ad42-a95091b84285));
     - fonts and sizes;
+    - **reading width**: the reading column's width in ch, 40 to 200 and 70 by default, the value the Width slider sets (§5.2);
     - **density**: Compact / Default / Spacious (pattern: [Discord](https://mobbin.com/screens/b78c80ab-7423-4e66-92c8-33cdd2a6d5da));
     - frame: card / flush;
     - **accent**: a color picker that warns when contrast drops below 4.5:1.

@@ -344,7 +344,7 @@ test('two thousand small formulas, or two thousand one-line code blocks, all ren
   }
 })
 
-test('the Outline moves the column only as far as its rail needs: not at all on a wide card, against the rail at 936 px', async () => {
+test('the Outline moves the column only as far as its rail needs: not at all on a wide card, against the rail at 936 px, and so at another reading width', async () => {
   // Long enough to scroll at either width, so the scrollbar doesn't come or go between them.
   const source = Array.from({ length: 6 }, (_, i) => `## Section ${i + 1}\n\n${'Words in a paragraph. '.repeat(80)}\n`).join('\n')
   const live = await launch({ file: fixture('outline-column.md', source) })
@@ -370,6 +370,23 @@ test('the Outline moves the column only as far as its rail needs: not at all on 
   await width(936)
   await expect.poll(async () => (await column()).gap).toBe(232)
   await expect(scroller).toHaveAttribute('data-outline-column', '1')
+  // At another reading width the same holds, and the rail takes its column once the card holds that column and the rail.
+  await live.win.getByRole('slider', { name: 'Width' }).fill('100')
+  await toggle()
+  await width(2000)
+  await expect.poll(() => scroller.evaluate(el => el.clientWidth)).toBe(2000)
+  const wide = await column()
+  await toggle()
+  await expect(scroller).toHaveAttribute('data-outline-column', '1')
+  expect((await column()).left).toBe(wide.left)
+  expect(wide.gap).toBeGreaterThanOrEqual(232)
+  const fits = await scroller.evaluate(el => Math.floor(Number.parseFloat(getComputedStyle(el.querySelector('.md-column')!).maxWidth) + 232))
+  expect(fits).toBeGreaterThan(1200)
+  await width(fits)
+  await expect.poll(async () => (await column()).gap).toBe(232)
+  await expect(scroller).toHaveAttribute('data-outline-column', '1')
+  await width(fits - 1)
+  await expect(scroller).toHaveAttribute('data-outline-column', '0')
   expect(live.pageErrors).toEqual([])
   await finish(live)
 })

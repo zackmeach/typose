@@ -1,7 +1,7 @@
 import { type Page, expect } from '@playwright/test'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { FIXTURES, assertNetLog, axe, debugStats, finish, fixture, launch, test, waitIndexed, waitOpen } from './app'
+import { FIXTURES, assertNetLog, axe, debugStats, expectInfo, finish, fixture, launch, test, waitIndexed, waitOpen } from './app'
 
 type PrintApi = {
   typose: { printDocument(title: string, blocks: unknown[], pages: number, confirmed: boolean): Promise<{ kind: string; pages?: number; reason?: string }> }
@@ -196,7 +196,7 @@ test('Refresh, then print: Rendered built again over the longer file opens its s
   appendFileSync(path, '\nsecond\n\nthird\n\nfourth\n')
   await card.locator('.banner').filter({ hasText: 'File grew · Refresh' }).getByRole('button', { name: 'Refresh' }).click()
   await expect(l.win.locator('.md-scroller')).toContainText('fourth')
-  await expect(card.locator('.card-status')).toHaveText('9 lines · UTF-8')
+  await expectInfo(card, / · UTF-8 · 9 lines$/)
   await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('command', 'print'))
   const sheet = card.getByRole('dialog', { name: 'Print print-after-refresh.md' })
   await expect(sheet).toBeVisible()

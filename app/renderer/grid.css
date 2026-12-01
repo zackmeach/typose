@@ -54,6 +54,7 @@
 .csv-value-text { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.55 var(--font-mono); }
 .csv-value-inspector button { margin: 8px 8px 0 0; }
 .csv-info-button { display: inline-flex; align-items: center; flex: none; padding: 2px 6px; border: 0; background: transparent; color: var(--text2); font: 16px/24px var(--font-ui); }
+.csv-info-button[data-focus-visible] { border-radius: 6px; outline: 2px solid var(--accent); outline-offset: 2px; }
 .csv-info-popover { z-index: 20; width: min(320px, calc(100vw - 32px)); border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); padding: 16px; }
 .csv-info-popover label { display: block; margin: 10px 0; }
 .csv-info-popover select { margin-left: 8px; padding: 4px 8px; background: var(--surface-raised); color: var(--text); border: 1px solid var(--border); border-radius: 4px; font: inherit; }

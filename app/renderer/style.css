@@ -55,6 +55,7 @@
   --font-mono-base: ui-monospace, 'Cascadia Mono', Consolas, monospace;
   --font-ui: var(--font-ui-base);
   --font-mono: var(--font-mono-base);
+  --reading-width: 70ch;
 }
 :root[data-fonts='ready'] {
   --font-ui-base: Inter, system-ui, sans-serif;
@@ -572,7 +573,7 @@ body {
   inset: 0;
 }
 
-/* Rendered (brief §5.2, plan §2.2). The column is 70ch. Everything wraps. Code is the one filled block (brief §3.5).
+/* Rendered (brief §5.2, plan §2.2). The column is the reading width. Everything wraps. Code is the one filled block (brief §3.5).
    Offscreen blocks stay in the tree and skip their paint. The new lens fades in over 90 ms (brief §6.6); the slice
    fades only the lens coming in. */
 .md-scroller {
@@ -601,7 +602,7 @@ body {
   }
 }
 .md-column {
-  max-width: 70ch;
+  max-width: var(--reading-width);
   margin: 0 auto;
   padding: 32px 24px 48px;
   overflow-wrap: anywhere;

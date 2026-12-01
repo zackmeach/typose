@@ -303,7 +303,9 @@ test('Raw wraps a 10,000-character line and CJK to the card when Wrap lines is o
   const long = Array.from({ length: 1000 }, (_, i) => `seg${String(i).padStart(6, '0')} `).join('')
   const cjk = '漢字𠀋かな'.repeat(120)
   const text = ['first', long, cjk, ...Array.from({ length: 200 }, (_, i) => `line ${i + 4}`)].join('\n') + '\n'
-  const l = await launch({ hooks: true, file: fixture('open-paths-wrap.txt', text) })
+  const userData = mkdtempSync(join(tmpdir(), 'typose-wrap-'))
+  writeFileSync(join(userData, 'config.toml'), 'reading_width = 200\n') // the card, not the reading width, limits the rows
+  const l = await launch({ hooks: true, userData, file: fixture('open-paths-wrap.txt', text) })
   const { win } = l
   await waitOpen(win)
   await waitIndexed(win)

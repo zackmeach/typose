@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { cachedItems, finish, fixture, holdReply, launch, test, visibleRows, waitIndexed, waitOpen } from './app'
+import { cachedItems, expectInfo, finish, fixture, holdReply, launch, test, visibleRows, waitIndexed, waitOpen } from './app'
 
 test('a JSONL file named on the command line opens in Rows and reaches its last source line in Raw', async () => {
   const lines = Array.from({ length: 5000 }, (_, i) => `{"type":"tool","msg":"row ${i}"}`)
@@ -33,7 +33,7 @@ for (const [name, label, bytes] of ENCODINGS) {
     want.pop() // the file ends with a newline
     const l = await launch({ file: fixture(name, bytes) })
     await waitOpen(l.win)
-    await expect(l.win.locator('.card-status')).toHaveText(new RegExp(` · ${label === 'windows-1252' ? 'windows-1252' : label.toUpperCase()}$`))
+    await expectInfo(l.win, new RegExp(` · ${label === 'windows-1252' ? 'windows-1252' : label.toUpperCase()} · ${want.length} lines$`))
     expect((await visibleRows(l.win)).map((r) => r.text)).toEqual(want)
     await finish(l)
   })
