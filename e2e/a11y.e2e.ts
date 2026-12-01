@@ -215,6 +215,7 @@ async function focusStart(win: Page): Promise<void> {
 test('the keyboard reaches ☰ and Raw, ☰ runs its commands from the keyboard, and the focus ring shows', async () => {
   const l = await opened()
   const { win } = l
+  await waitIndexed(win) // at rest the status says nothing, so it is no stop
   await win.emulateMedia({ colorScheme: 'dark' }) // the ring is the dark accent; the default theme follows the OS
   await expect(win.locator('html')).toHaveAttribute('data-theme', 'dark')
   await focusStart(win)
@@ -223,14 +224,14 @@ test('the keyboard reaches ☰ and Raw, ☰ runs its commands from the keyboard,
     ['.sidebar-toggle', '2px'],
     ['.file-tab[aria-selected="true"]', '2px'],
     ['.file-pill[data-selected] .file-tab-close', '2px'],
-    ['.card-header .card-status', '2px'],
+    ['.card-header .csv-info-button', '2px'],
     ['.file-actions-button', '2px'],
     ['.close-card-button', '2px'],
     ['.vl-scroller', '-2px']
   ]
   const atStop = async ([selector, offset]: [string, string]) => {
     await expect(win.locator(selector)).toBeFocused()
-    // Brief §9's accent ring: outside the chrome controls and status, inset on Raw.
+    // Brief §9's accent ring: outside the chrome controls, inset on Raw.
     expect(await win.locator(selector).evaluate((el) => {
       const style = getComputedStyle(el)
       return [style.outlineStyle, style.outlineColor, style.outlineWidth, style.outlineOffset]

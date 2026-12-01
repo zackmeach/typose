@@ -4,7 +4,7 @@ import { Button, Dialog, DialogTrigger, Heading, Menu, MenuItem, MenuTrigger, Mo
 import { MAX_PRINT_PAGES, type CapturedLocation, type CsvInfo, type CsvOptions, type HandoffSubject, type Hello, type Limits, type MdBuild, type Methods, type Opened, type SurfaceRef, type ViewRef } from '../shared/protocol'
 import { canOpen, extension, isExecutable } from '../shared/handoff'
 import { type HandoffKind, SHOW_IN_FOLDER, handOff, useHandOffNotice } from './handoff'
-import { type Action, type Card, FOLLOW_RETRY, GREW_REFRESH, type LensName, SNAPSHOT_LENSES, fileName, jsonlCounts, parentName, view } from './card'
+import { type Action, type Card, FOLLOW_RETRY, GREW_REFRESH, type LensName, SNAPSHOT_LENSES, fileName, infoLine, jsonlCounts, parentName, view } from './card'
 import { followed, follower } from './follow'
 import { FileIcon } from './file-icon'
 import { type CoreClient, CoreCallError } from './core'
@@ -1380,11 +1380,13 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         </MenuTrigger>
         </>
       ) : null}
-      {card.kind === 'open' && card.opened.format === 'csv' ? <DialogTrigger>
-        <Button className="csv-info-button" aria-label="File info"><Icon name="info" />{card.csv?.problems?.length ? <span className="structured-problem" aria-label="File has problems"> <Icon name="circle-filled" size={8} /></span> : null}</Button>
+      {card.kind === 'open' ? <DialogTrigger>
+        <Button className="csv-info-button" aria-label="File info"><Icon name="info" />{card.csv?.problems?.length || card.structured?.problems.length ? <span className="structured-problem" aria-label="File has problems"> <Icon name="circle-filled" size={8} /></span> : null}</Button>
         <Popover className="csv-info-popover" placement="bottom end">
-          <Dialog aria-label="CSV file info">
-            <p>{card.csv ? `${Math.max(0, card.csv.sourceRecords - (card.csv.header ? 1 : 0))} rows${card.csv.done ? '' : '…'} · ${card.csv.expectedColumns} columns · ${card.csv.encoding}` : 'Preparing CSV…'}</p>
+          <Dialog aria-label={card.opened.format === 'csv' ? 'CSV file info' : 'File info'}>
+            <p>{card.path}</p><p>{infoLine(card)}</p>
+            {card.opened.format === 'csv' ? <>
+            <p>{card.csv ? `${Math.max(0, card.csv.sourceRecords - (card.csv.header ? 1 : 0))} rows${card.csv.done ? '' : '…'} · ${card.csv.expectedColumns} columns` : 'Preparing CSV…'}</p>
             <label><input type="checkbox" checked={card.csv?.header ?? false} disabled={!card.csv} aria-disabled={csvChanging || undefined} onChange={event => void configureCsv({ ...(card.csvOptions ?? CSV_OPTIONS), header: event.target.checked })} /> First row is header</label>
             <label>Delimiter <select aria-label="Delimiter" value={card.csvOptions?.delimiter ?? 'auto'} aria-disabled={csvChanging || undefined} onChange={event => void configureCsv({ ...(card.csvOptions ?? CSV_OPTIONS), delimiter: event.target.value as CsvOptions['delimiter'] })}>
               <option value="auto">Auto{detectedDelimiter ? ` (${detectedDelimiter})` : ''}</option><option value=",">Comma</option><option value={'\t'}>Tab</option><option value=";">Semicolon</option><option value="|">Pipe</option>
@@ -1395,21 +1397,16 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
               else if (card.opened.view) void core.call('sourceLineAt', { view: card.opened.view, offset: problem.first.start }).then(result => { jumpTo.current = result.line; onLens('raw') }).catch(error => shared.notice(String(error)))
             }}>First at {problem.sourceRecord !== undefined ? `source record ${problem.sourceRecord + 1}` : `byte ${problem.first.start}`} · View in Raw</button></details>)}</div>
             <p>Read-only grid · decoded cell values.</p>
+            </> : null}
+            {card.structured?.parsedAs ? <p>Parsed as {card.structured.parsedAs === 'jsonc' ? 'JSONC' : 'JSON'}</p> : null}
+            {card.opened.format === 'jsonl' ? <p>{card.structured?.parsed === undefined ? '…' : jsonlCounts(card.structured, card.lines)} · {card.structured?.transcript?.adapter ?? 'Generic JSONL'}</p> : null}
+            {card.structuredOff ? <p>{card.structuredOff}</p> : null}
+            {card.transcriptOff ? <p>{card.transcriptOff}</p> : null}
+            {card.structured ? <div className="structured-problem-list">{card.structured.problems.map((problem, index) => <details key={index}><summary>{problem.kind}: {problem.count.toLocaleString()}</summary><button type="button" onClick={() => { jumpTo.current = Math.max(0, (problem.line ?? 1) - 1); onLens('raw') }}>{problem.message} · {problem.line ? `line ${problem.line}` : `byte ${problem.first.start}`}</button></details>)}</div> : null}
           </Dialog>
         </Popover>
       </DialogTrigger> : null}
-      {card.kind === 'open' && ['json', 'jsonl', 'yaml'].includes(card.opened.format) ? <DialogTrigger>
-        <Button className="csv-info-button" aria-label="File info"><Icon name="info" />{card.structured?.problems.length ? <span className="structured-problem" aria-label="File has problems"> <Icon name="circle-filled" size={8} /></span> : null}</Button>
-        <Popover className="csv-info-popover" placement="bottom end"><Dialog aria-label="File info">
-          <p>{card.path}</p><p>{card.opened.size.toLocaleString()} bytes · {card.opened.encoding} · {card.lines.toLocaleString()} lines</p>
-          {card.structured?.parsedAs ? <p>Parsed as {card.structured.parsedAs === 'jsonc' ? 'JSONC' : 'JSON'}</p> : null}
-          {card.opened.format === 'jsonl' ? <p>{card.structured?.parsed === undefined ? '…' : jsonlCounts(card.structured, card.lines)} · {card.structured?.transcript?.adapter ?? 'Generic JSONL'}</p> : null}
-          {card.structuredOff ? <p>{card.structuredOff}</p> : null}
-          {card.transcriptOff ? <p>{card.transcriptOff}</p> : null}
-          <div className="structured-problem-list">{card.structured?.problems.map((problem, index) => <details key={index}><summary>{problem.kind}: {problem.count.toLocaleString()}</summary><button type="button" onClick={() => { jumpTo.current = Math.max(0, (problem.line ?? 1) - 1); onLens('raw') }}>{problem.message} · {problem.line ? `line ${problem.line}` : `byte ${problem.first.start}`}</button></details>)}</div>
-        </Dialog></Popover>
-      </DialogTrigger> : null}
-      <span className="card-status" title={shown.status} tabIndex={shown.status ? 0 : undefined}>{shown.status}</span>
+      <span className="card-status" title={shown.status} tabIndex={shown.status ? 0 : undefined} data-lines={shown.lines}>{shown.status}</span>
       <span className="card-status-tooltip" aria-hidden="true">{shown.status}</span>
       {card.kind === 'open' || card.kind === 'failed' && !card.localOnly ? <MenuTrigger>
         <Button className="file-actions-button" aria-label="File actions"><span aria-hidden="true" title="File actions"><Icon name="ellipsis" /></span></Button>
