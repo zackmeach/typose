@@ -514,9 +514,10 @@ export class RenderedLens {
     })
   }
 
-  /** Copy image: the PNG through the page's own clipboard, under its sanitized-write permission. The page checks for a
-   *  trusted Copy press (the preload's clipboard token), as Copy path's `writeText` does; main sees no token. `charge` is
-   *  held from before the PNG exists until the clipboard has read it. Only a failure is said. */
+  /** Copy image: the PNG through the page's own clipboard, under its sanitized-write permission, as the sidebar's Copy
+   *  path writes its text (handoff.ts). The check for a trusted Copy press (the preload's clipboard token) is the page's
+   *  own; main sees no token. `charge` is held from before the PNG exists until the clipboard has read it. Only a
+   *  failure is said. */
   private copyImage(charge: number, png: () => Promise<Blob>): void {
     const token = window.typose.beginClipboardWrite()
     if (!token) return this.options.notice('Copy unavailable · use the menu with a click or a key')
