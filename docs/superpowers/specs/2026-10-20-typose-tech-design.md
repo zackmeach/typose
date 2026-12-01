@@ -534,7 +534,7 @@ Nothing can expose DOM that doesn't exist (§14, D5). The design:
   - `themes/*.toml` beside it.
 - **Edits** go through **`toml_edit`** in the core, which re-reads the file and edits only the changed keys, preserving comments and formatting (brief §7.10).
 - **Parse errors:** the last good values are kept, and Settings shows a banner with the line and column.
-- **When hand edits are picked up:** on launch and whenever the Settings tab gains focus. Nothing watches the file.
+- **When hand edits are picked up:** on launch and whenever Settings opens. Nothing watches the file.
 - **Theme files:** `version = 1`, and token names match the brief's §6.
 - **Live preview:** Settings' preview opens bundled sample files (md, csv, jsonl) through the normal `open` path. It doesn't need a separate in-memory document API.
 

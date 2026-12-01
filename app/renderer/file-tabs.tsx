@@ -7,17 +7,15 @@ import type { TabId, WorkspaceTab } from './workspace'
 import './file-tabs.css'
 
 /** Permanent files on the canvas; the selected card alone owns a document lens. */
-export function FileTabs({ tabs, selected, onSelect, onClose, panelId = 'file-card', settings }: {
+export function FileTabs({ tabs, selected, onSelect, onClose, panelId = 'file-card' }: {
   tabs: readonly WorkspaceTab[]
   selected: TabId | null
   onSelect(id: TabId): void
   onClose(id: TabId): void
   panelId?: string
-  settings?: { active: boolean; onSelect(): void; onClose(): void }
 }) {
   const row = useRef<HTMLDivElement>(null)
   const [overflow, setOverflow] = useState(false)
-  const hasSettings = settings !== undefined
   useLayoutEffect(() => {
     const element = row.current!
     const measure = () => setOverflow(element.scrollWidth > element.clientWidth)
@@ -25,10 +23,10 @@ export function FileTabs({ tabs, selected, onSelect, onClose, panelId = 'file-ca
     observer.observe(element)
     measure()
     return () => observer.disconnect()
-  }, [tabs, hasSettings])
+  }, [tabs])
   useLayoutEffect(() => {
     row.current?.querySelector<HTMLElement>('.file-pill[data-selected]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [selected, settings?.active, overflow])
+  }, [selected, overflow])
   const names = new Map<string, number>()
   for (const tab of tabs) names.set(fileName(tab.path), (names.get(fileName(tab.path)) ?? 0) + 1)
   const move = (event: KeyboardEvent, index: number) => {
@@ -45,13 +43,13 @@ export function FileTabs({ tabs, selected, onSelect, onClose, panelId = 'file-ca
   return (
     <nav className="file-tabs" aria-label="File tabs">
       {/* ARIA ownership groups only tabs; their visually paired close controls remain separate native buttons. */}
-      {tabs.length || settings ? <div className="file-tab-list" role="tablist" aria-label="Files" aria-owns={[...tabs.map(tab => `file-${tab.id}`), ...(settings ? ['settings-tab-' + panelId] : [])].join(' ')} /> : null}
+      {tabs.length ? <div className="file-tab-list" role="tablist" aria-label="Files" aria-owns={tabs.map((tab) => `file-${tab.id}`).join(' ')} /> : null}
       <div className="file-tab-scroll" ref={row}>
         {tabs.map((tab, index) => (
-          <div className="file-pill" data-selected={!settings?.active && tab.id === selected || undefined} key={tab.id}>
+          <div className="file-pill" data-selected={tab.id === selected || undefined} key={tab.id}>
             <button type="button" className="file-tab" role="tab" id={`file-${tab.id}`}
               aria-controls={tab.id === selected ? panelId : undefined} aria-labelledby={`file-label-${tab.id}`}
-              aria-selected={!settings?.active && tab.id === selected} tabIndex={!settings?.active && tab.id === selected ? 0 : -1} title={tab.path}
+              aria-selected={tab.id === selected} tabIndex={tab.id === selected ? 0 : -1} title={tab.path}
               onClick={() => onSelect(tab.id)} onKeyDown={(event) => {
                 if (event.key === 'Delete') {
                   event.preventDefault()
@@ -68,7 +66,6 @@ export function FileTabs({ tabs, selected, onSelect, onClose, panelId = 'file-ca
               onClick={(event) => { event.stopPropagation(); onClose(tab.id) }}><Icon name="close" /></button>
           </div>
         ))}
-        {settings ? <div className="file-pill" data-selected={settings.active || undefined}><button type="button" className="file-tab" role="tab" id={'settings-tab-' + panelId} aria-selected={settings.active} tabIndex={settings.active ? 0 : -1} onClick={settings.onSelect}><span className="file-tab-label"><Icon name="settings-gear" className="file-icon" />Settings</span></button><button type="button" className="file-tab-close" aria-label="Close Settings" onClick={settings.onClose}><Icon name="close" /></button></div> : null}
       </div>
       {overflow ? (
         <MenuTrigger>

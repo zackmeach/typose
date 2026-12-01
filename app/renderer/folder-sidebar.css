@@ -114,6 +114,29 @@
   min-height: 28px;
   text-align: left;
 }
+/* A row like the tree's, pinned to the bottom. */
+.folder-settings {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  height: var(--density-row, 28px);
+  padding: 0 8px;
+  font: inherit;
+  color: var(--text);
+  border: none;
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+.folder-settings[data-hovered] {
+  background: var(--surface-raised);
+}
+.folder-settings svg {
+  display: block;
+  color: var(--text2);
+}
 .folder-error,
 .folder-loading {
   margin: 4px 8px 8px 24px;
@@ -131,6 +154,7 @@
 [role='treeitem']:focus-visible,
 .folder-action[data-focus-visible],
 .folder-add[data-focus-visible],
+.folder-settings[data-focus-visible],
 .folder-inline[data-focus-visible],
 .folder-more[data-focus-visible] {
   outline: 2px solid var(--accent);

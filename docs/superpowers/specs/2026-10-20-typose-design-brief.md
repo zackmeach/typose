@@ -200,6 +200,7 @@ Every shortcut in §7.2 has a menu or on-screen click path **[Z8]**.
   - On hover the row shows a **⟳ refresh** button. Its context menu also has Refresh and Remove from workspace.
   - Below the roots sits **+ Add folder…**.
   - With many roots the sidebar scrolls, and the root headers stick while their own contents scroll.
+- **Settings row:** pinned to the sidebar's bottom left, the gear and the word Settings, in the rows' style. It opens Settings (§7.10), and comes after the tree and + Add folder… in the tab order.
 - **When listings refresh:** when a folder is expanded, when ⟳ is clicked, on Ctrl+R, and when the window regains focus (expanded folders only). This is a re-list, not watching.
 - **File rows:**
   - Supported files show a format icon: doc for md, grid for csv/tsv, `{ }` for json and jsonl, a list icon for yaml.
@@ -687,7 +688,9 @@ See §7.10.
 **Typose never locks a file it's viewing.** On Windows, files are opened with read, write and delete sharing, so agents and editors can save, rename and replace them freely. Files are read with positional reads and **never memory-mapped**. A mapping blocks delete and replace on Windows, and can crash the reader when another process truncates the file elsewhere.
 
 ### 7.10 Settings [Z5]
-- **Where it opens:** as a **tab** in the focused card, with a gear icon and a breadcrumb like `Settings / Appearance`.
+- **Where it opens:** as one centred **panel over the window**, from File → Settings, Ctrl+, (Cmd+, on macOS), the palette or the Settings row at the bottom of the sidebar (§3.4). The section list is at its left and the section at its right. In a small window it fits inside the window and scrolls within.
+  - Escape, its ✕, Ctrl+, again or a click outside closes it, and the focus goes back where it was.
+  - The app behind it is not dimmed, so what shows around it keeps a theme's real colors.
 - **Sections:**
   - **Appearance:**
     - a **live preview** at the top: a miniature card with sample md, csv and jsonl that updates as you change values (pattern: [Amie](https://mobbin.com/screens/2b71e067-9630-4408-8a90-095797b68eb8));
@@ -702,7 +705,7 @@ See §7.10.
 - **Applying changes:** every change **applies app-wide and persists immediately**. There's no Save button.
 - **Backing store:** a TOML config file in the OS config directory.
   - Writes re-read the file and **edit the changed keys in place**, so comments and formatting are preserved.
-  - Edits made by hand are picked up on launch and whenever the Settings tab gains focus.
+  - Edits made by hand are picked up on launch and whenever Settings opens.
   - If the file doesn't parse, a banner in Settings shows the line and column, and the app keeps the last good values.
 - **Themes:**
   - **"Save as theme…"** exports the current tokens into `themes/`, and dropping a file into `themes/` makes it selectable.
