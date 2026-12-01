@@ -35,8 +35,8 @@ const OPEN_AS_MAX = 259
 /**
  * rundll32's arguments for Windows' own Open-with dialog. rundll32 hands shell32's OpenAs_RunDLL the rest of its command
  * line, as written, and the dialog takes all of it as the file's name: so the path is passed whole, never quoted or
- * escaped (no shell reads `&`, `^` or `%`). `pathRefusal` has already made it start with its drive and hold no control
- * character and no name ending in a dot or space, and the caller keeps it within `OPEN_AS_MAX`.
+ * escaped. `pathRefusal` has already made it start with its drive and hold no control character and no name ending in a
+ * dot or space, and the caller keeps it within `OPEN_AS_MAX`.
  */
 const openAsArguments = (path: string): string[] => ['shell32.dll,OpenAs_RunDLL ' + path]
 

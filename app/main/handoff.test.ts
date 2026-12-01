@@ -196,7 +196,7 @@ describe('Open with…: every check comes first, in the same order, on every sys
 
 describe('Open with… on Windows: the system’s own Open-with dialog', () => {
   const long = (length: number) => 'C:\\kit\\' + 'a'.repeat(length - 'C:\\kit\\.pdf'.length) + '.pdf'
-  // rundll32 hands OpenAs_RunDLL the rest of its command line as written, and no shell reads it: the path goes whole.
+  // rundll32 hands OpenAs_RunDLL the rest of its command line as written: the path goes whole.
   for (const path of ['C:\\Users\\Ann Lee\\My Notes\\q3  plan.pdf', 'C:\\kit\\notes & more.pdf', 'C:\\kit\\a&calc.pdf', 'C:\\kit\\100% %PATH% %%.pdf',
     'C:\\kit\\a^b ^& c.pdf', 'C:\\kit\\-x.pdf', 'C:\\-\\--help.pdf', 'C:\\kit\\a,b.pdf', 'C:\\kit\\résumé 日本.pdf', long(259)])
     it('passes ' + JSON.stringify(path.slice(0, 48)) + ' so that it can only name the file', async () => {
@@ -206,7 +206,7 @@ describe('Open with… on Windows: the system’s own Open-with dialog', () => {
     })
 
   // A leading `/` or `-` can't start it (the path starts with its drive), nor can a name end in a dot or space, which
-  // Windows would drop; and a path longer than MAX_PATH could be cut short to name another file.
+  // Windows would drop; and a path longer than MAX_PATH is refused with its own words.
   for (const [path, reason] of [['/kit/x.pdf', 'Typose hands off only local paths'], ['-x.pdf', 'Typose hands off only local paths'],
     ['C:\\kit/x.pdf', 'Typose hands off only plain file paths'], ['C:\\kit\\x.pdf.', 'Typose hands off only plain file paths'],
     ['C:\\kit\\x.pdf ', 'Typose hands off only plain file paths'], ['C:\\kit \\x.pdf', 'Typose hands off only plain file paths'],
