@@ -49,10 +49,10 @@ struct Snapshot {
     file: File,
     id: FileId,
     bytes: Vec<u8>,
+    // Last (then the hooks' count): bytes and the held target handle drop before their memory charge.
+    _charge: Reservation,
     #[cfg(feature = "test-hooks")]
     _handle: crate::hooks::Live,
-    // Last: bytes and the held target handle drop before their memory charge.
-    _charge: Reservation,
 }
 
 impl Snapshot {

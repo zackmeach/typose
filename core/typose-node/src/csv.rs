@@ -282,7 +282,8 @@ impl Task for Configure {
                     .name("typose-csv".into())
                     .spawn(move || {
                         #[cfg(feature = "test-hooks")]
-                        let _job = job;
+                        let _job = job; // dropped last, after the job's hold on the table and the document (below)
+                        let (raw, work) = (raw, work);
                         let _slot = slot;
                         let flag = work.cancel.clone();
                         let result = cancellable(&flag, || {
