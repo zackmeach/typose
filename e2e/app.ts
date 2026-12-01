@@ -293,7 +293,7 @@ export function fixturesGen(...args: string[]): void {
   execFileSync('cargo', ['run', '--release', '-q', '-p', 'fixtures-gen', '--', ...args], { cwd: resolve(__dirname, '../core'), stdio: 'inherit' })
 }
 
-/** Runs a command by its label through the palette, which every OS has (macOS has no ☰). */
+/** Runs a command by its label through the palette, which every OS has (macOS has no in-window menu bar). */
 export async function runCommand(win: Page, label: string): Promise<void> {
   const search = win.getByRole('combobox', { name: 'Search commands' })
   // App adds its key handler in a mount effect, after `typoseTest` exists, so a press straight after launch can be
@@ -427,4 +427,11 @@ export async function visibleRows(win: Page): Promise<{ line: number; text: stri
       .sort((a, b) => a.top - b.top)
       .map(({ el }) => ({ line: Number(el.querySelector('.gutter')!.textContent), text: el.querySelector('.text')?.textContent ?? '' }))
   })
+}
+
+/** Opens the title bar's `menu` (File, Edit, View or Help; Windows and Linux, as macOS's menus are native) and picks
+ *  its row named `row`. */
+export async function menuCommand(win: Page, menu: string, row: string): Promise<void> {
+  await win.getByRole('menubar').getByRole('menuitem', { name: menu, exact: true }).click()
+  await win.getByRole('menu', { name: menu, exact: true }).getByRole('menuitem', { name: row, exact: true }).click()
 }

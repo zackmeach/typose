@@ -15,7 +15,8 @@ export interface ReaderHandle {
   openChild(root: string, node: string): Promise<void>
   openDerived(source: Opened, target: string, path: string): Promise<boolean>
   navigateLocal(source: Opened, target: string, path: string): Promise<boolean>
-  pick(): Promise<void>
+  /** True when the dialog chose a file. */
+  pick(): Promise<boolean>
   reload(): Promise<void>
   close(): Promise<void>
   reopen(): Promise<void>
