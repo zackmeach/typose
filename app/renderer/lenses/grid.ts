@@ -896,12 +896,12 @@ export class GridLens {
     const row = cell?.row ?? (rowElement ? Number(rowElement.dataset.row) : this.active.row)
     const column = header ? Number(header.dataset.column) : cell?.column ?? this.active.column
     this.closeContextMenu(false)
-    const menu = make('div', 'csv-context-menu')
+    const menu = make('div', 'csv-context-menu lens-menu')
     menu.id = `csv-grid-menu-${this.opened.view?.id ?? this.opened.doc}`
     menu.setAttribute('role', 'menu')
     menu.setAttribute('aria-label', 'Grid actions')
     const add = (label: string, action: () => void, clipboardCopy = false) => {
-      const item = make('button', 'csv-context-menu-item')
+      const item = make('button', '')
       item.type = 'button'; item.textContent = label; item.setAttribute('role', 'menuitem')
       if (clipboardCopy) item.dataset.clipboardCopy = 'true'
       item.addEventListener('click', () => { this.closeContextMenu(true); action() })

@@ -1,0 +1,212 @@
+// Rendered's right-click menu (brief §5.2): on a shown image, a Mermaid diagram and a formula, by mouse and keyboard.
+// Copies of an image are recorded in the page and text copies in main, never on the system clipboard; saves go to a
+// folder the test makes, through the test-hooks build's recorded dialog (TYPOSE_TEST_SAVE=record), never a real one.
+import { type ElectronApplication, type Page, expect } from '@playwright/test'
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { axe, finish, fixture, launch, recordClipboard, test, waitRendered } from './app'
+import { imagePng } from './image-fixtures'
+
+const SAVE = { TYPOSE_TEST_SAVE: 'record' }
+const TEX = String.raw`x^2 + \frac{a}{b}`
+const MERMAID = 'flowchart LR\n  A[Source] --> B[Reader]\n'
+const PIXEL = imagePng(24, 12)
+
+/** Image copies, recorded in the page: each item's types, and its PNG's signature, size and decoded size. */
+async function imageCopies(win: Page): Promise<() => Promise<{ types: string[]; head: number[]; bytes: number; width: number; height: number }[]>> {
+  await win.evaluate(() => {
+    const state = window as unknown as { pasted: unknown[] }
+    state.pasted = []
+    navigator.clipboard.write = async (items: ClipboardItem[]) => {
+      const blob = await items[0].getType('image/png')
+      const bitmap = await createImageBitmap(blob)
+      state.pasted.push({ types: [...items[0].types], head: [...new Uint8Array(await blob.slice(0, 8).arrayBuffer())], bytes: blob.size, width: bitmap.width, height: bitmap.height })
+    }
+  })
+  return () => win.evaluate(() => (window as unknown as { pasted: never[] }).pasted)
+}
+
+/** The recorded dialog's answer from now on: a path to save to, or a cancel. Returns the names it was asked with. */
+async function answerSave(app: ElectronApplication, path: string | null): Promise<() => Promise<string[]>> {
+  await app.evaluate((_electron, path) => { (globalThis as { typoseSavePath?: string | null }).typoseSavePath = path }, path)
+  return () => app.evaluate(() => (globalThis as { typoseSaveNames?: string[] }).typoseSaveNames ?? [])
+}
+
+const menu = (win: Page) => win.getByRole('menu')
+const item = (win: Page, name: string) => win.getByRole('menuitem', { name, exact: true })
+const items = (win: Page) => menu(win).getByRole('menuitem').allTextContents()
+const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+
+test('Rendered menus on an embedded image, a diagram and a formula copy, save and say nothing elsewhere', async () => {
+  const file = fixture('rendered-menu.md', ['# Menus', '', `![Pixel](data:image/png;base64,${PIXEL.toString('base64')})`, '',
+    '![Remote](https://example.invalid/remote.png)', '', '```mermaid', MERMAID + '```', '', `Inline $${TEX}$ in a line.`, '', 'Plain text.', ''].join('\n'))
+  const folder = mkdtempSync(join(tmpdir(), 'typose-save-'))
+  const l = await launch({ file, hooks: true, env: SAVE })
+  const { app, win } = l
+  await waitRendered(win)
+  const image = win.getByRole('img', { name: 'Pixel', exact: true })
+  const diagram = win.getByRole('img', { name: 'Mermaid diagram', exact: true })
+  await expect(image).toHaveAttribute('src', /^blob:/)
+  await expect(diagram.locator('iframe')).toHaveAttribute('sandbox', '', { timeout: 30_000 })
+  await expect(win.locator('.tp-math .katex')).toHaveCount(1, { timeout: 30_000 })
+  const copied = await recordClipboard(app)
+  const pasted = await imageCopies(win)
+
+  // An embedded image has no path.
+  await image.click({ button: 'right' })
+  await expect(menu(win)).toHaveAccessibleName('Image actions')
+  expect(await items(win)).toEqual(['Copy image', 'Save image as…'])
+  await expect(item(win, 'Copy image')).toBeFocused()
+  expect(await axe(win)).toEqual([])
+  await item(win, 'Copy image').click()
+  await expect(menu(win)).toHaveCount(0)
+  await expect.poll(pasted).toEqual([{ types: ['image/png'], head: PNG, bytes: expect.any(Number), width: 24, height: 12 }])
+
+  // Save writes exactly that PNG where the dialog answered, once; a cancel writes nothing and says nothing.
+  const saved = join(folder, 'pixel.png')
+  const names = await answerSave(app, saved)
+  await image.click({ button: 'right' })
+  await item(win, 'Save image as…').click()
+  await expect.poll(() => existsSync(saved)).toBe(true)
+  const bytes = readFileSync(saved)
+  expect([...bytes.subarray(0, 8)]).toEqual(PNG)
+  expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20), bytes.length]).toEqual([24, 12, (await pasted())[0].bytes])
+  expect(await names()).toEqual(['Pixel.png'])
+  await answerSave(app, null)
+  await image.click({ button: 'right' })
+  await item(win, 'Save image as…').click()
+  await expect.poll(names).toEqual(['Pixel.png', 'Pixel.png'])
+  expect(readdirSync(folder)).toEqual(['pixel.png'])
+  await expect(win.locator('.reader-card .banner[role="status"]')).toHaveCount(0)
+
+  // By keyboard: Shift+F10 and the Menu key on the focused image; arrows move, Escape closes back to it.
+  await image.focus()
+  await win.keyboard.press('Shift+F10')
+  await expect(item(win, 'Copy image')).toBeFocused()
+  await win.keyboard.press('ArrowDown')
+  await expect(item(win, 'Save image as…')).toBeFocused()
+  await win.keyboard.press('ArrowDown')
+  await expect(item(win, 'Copy image')).toBeFocused()
+  await win.keyboard.press('Escape')
+  await expect(menu(win)).toHaveCount(0)
+  await expect(image).toBeFocused()
+  await win.keyboard.press('ContextMenu')
+  await expect(item(win, 'Copy image')).toBeFocused()
+  await win.keyboard.press('Enter')
+  await expect.poll(async () => (await pasted()).length).toBe(2)
+
+  // The diagram: its PNG at twice its laid-out size, its source, and Save.
+  await diagram.click({ button: 'right' })
+  await expect(menu(win)).toHaveAccessibleName('Diagram actions')
+  expect(await items(win)).toEqual(['Copy as image', 'Copy source', 'Save as image…'])
+  expect(await axe(win)).toEqual([])
+  await item(win, 'Copy source').click()
+  await expect.poll(async () => (await copied()).at(-1)).toBe(MERMAID)
+  const size = await diagram.locator('iframe').evaluate(frame => {
+    const [, , w, h] = atob(frame.getAttribute('src')!.split(',')[1]).match(/viewBox="([^"]+)"/)![1].split(/\s+/).map(Number)
+    return { width: Math.ceil(2 * w), height: Math.ceil(2 * h) }
+  })
+  await diagram.click({ button: 'right' })
+  await item(win, 'Copy as image').click()
+  await expect.poll(async () => (await pasted()).length).toBe(3)
+  expect((await pasted())[2]).toMatchObject({ types: ['image/png'], head: PNG, ...size })
+  const drawing = join(folder, 'diagram.png')
+  await answerSave(app, drawing)
+  await diagram.focus()
+  await win.keyboard.press('Shift+F10')
+  await expect(item(win, 'Copy as image')).toBeFocused()
+  await win.keyboard.press('End')
+  await expect(item(win, 'Save as image…')).toBeFocused()
+  await win.keyboard.press('Enter')
+  await expect.poll(() => existsSync(drawing)).toBe(true)
+  const png = readFileSync(drawing)
+  expect([[...png.subarray(0, 8)], png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([PNG, size.width, size.height])
+  expect((await names()).at(-1)).toBe('diagram.png')
+  await expect(diagram).toBeFocused()
+
+  // The formula: Copy TeX, the source between its delimiters. Its middle: Playwright's default point is its first box's,
+  // a sliver at its top left that the drawing doesn't cover.
+  const formula = win.locator('.tp-math')
+  const box = (await formula.boundingBox())!
+  await formula.click({ button: 'right', position: { x: box.width / 2, y: box.height / 2 } })
+  await expect(menu(win)).toHaveAccessibleName('Formula actions')
+  expect(await items(win)).toEqual(['Copy TeX'])
+  expect(await axe(win)).toEqual([])
+  await item(win, 'Copy TeX').click()
+  await expect.poll(async () => (await copied()).at(-1)).toBe(TEX)
+
+  // A remote image that wasn't loaded, and plain text, get no menu, as before.
+  await win.locator('.tp-img').filter({ hasText: 'Remote' }).click({ button: 'right' })
+  await expect(menu(win)).toHaveCount(0)
+  await win.getByText('Plain text.').click({ button: 'right' })
+  await expect(menu(win)).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('Rendered menu on a local image copies its path and saves its PNG', async () => {
+  test.skip(process.platform !== 'win32', 'local images are Windows-only')
+  const picture = fixture('rendered-menu-cover.png', PIXEL)
+  const file = fixture('rendered-menu-local.md', '# Local\n\n![Cover](rendered-menu-cover.png)\n')
+  const folder = mkdtempSync(join(tmpdir(), 'typose-save-'))
+  const l = await launch({ file, hooks: true, env: SAVE })
+  const { app, win } = l
+  await waitRendered(win)
+  const image = win.getByRole('img', { name: 'Cover', exact: true })
+  await expect(image).toHaveAttribute('src', /^blob:/)
+  const copied = await recordClipboard(app)
+  await image.click({ button: 'right' })
+  expect(await items(win)).toEqual(['Copy image', 'Copy path', 'Save image as…'])
+  await item(win, 'Copy path').click()
+  await expect.poll(copied).toEqual([picture])
+  const saved = join(folder, 'cover.png')
+  const names = await answerSave(app, saved)
+  await image.focus()
+  await win.keyboard.press('Shift+F10')
+  await win.keyboard.press('ArrowUp')
+  await expect(item(win, 'Save image as…')).toBeFocused()
+  await win.keyboard.press('Enter')
+  await expect.poll(() => existsSync(saved)).toBe(true)
+  const bytes = readFileSync(saved)
+  expect([[...bytes.subarray(0, 8)], bytes.readUInt32BE(16), bytes.readUInt32BE(20)]).toEqual([PNG, 24, 12])
+  expect(await names()).toEqual(['rendered-menu-cover.png'])
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('a selection that holds or ends in a formula copies its Markdown source, the formula whole', async () => {
+  const lines = [String.raw`Area is $\pi r^2$ here.`, String.raw`Ends with $e^{x}$`, String.raw`$a+b$ starts it.`]
+  const file = fixture('rendered-menu-math.md', '# Math\n\n' + lines.join('\n\n') + '\n')
+  const l = await launch({ file, hooks: true })
+  const { app, win } = l
+  await waitRendered(win)
+  await expect(win.locator('.tp-math .katex')).toHaveCount(3, { timeout: 30_000 })
+  const copied = await recordClipboard(app)
+  await win.locator('.md-scroller').click()
+  // From the start of a paragraph's first text to the end of its last, or a point inside a drawn formula.
+  const select = (index: number, inside: 'start' | 'end' | null) => win.locator('.md-column p').nth(index).evaluate((paragraph, inside) => {
+    const texts: Text[] = []
+    const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT)
+    while (walker.nextNode()) texts.push(walker.currentNode as Text)
+    const inFormula = texts.find(text => text.parentElement!.closest('.katex-html'))!
+    const range = document.createRange()
+    if (inside === 'start') range.setStart(inFormula, 0)
+    else range.setStart(texts[0], 0)
+    if (inside === 'end') range.setEnd(inFormula, inFormula.length)
+    else range.setEnd(texts.at(-1)!, texts.at(-1)!.length)
+    window.getSelection()!.removeAllRanges()
+    window.getSelection()!.addRange(range)
+  }, inside)
+  await select(0, null)
+  await win.keyboard.press('ControlOrMeta+c')
+  await expect.poll(async () => (await copied()).at(-1)).toBe(lines[0])
+  await select(1, 'end')
+  await win.keyboard.press('ControlOrMeta+c')
+  await expect.poll(async () => (await copied()).at(-1)).toBe(lines[1])
+  await select(2, 'start')
+  await win.keyboard.press('ControlOrMeta+c')
+  await expect.poll(async () => (await copied()).at(-1)).toBe(lines[2])
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})

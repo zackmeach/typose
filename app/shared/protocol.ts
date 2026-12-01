@@ -24,6 +24,9 @@ export interface Page {
 
 export const PROTOCOL = 1
 export const MAX_CLIPBOARD_BYTES = 16 << 20
+/** The largest PNG Rendered copies or saves, and main writes: an image's canonical PNG is at most 8 MiB (the core's
+ *  cap), and a diagram's drawing is refused past this. */
+export const MAX_PNG_BYTES = 16 << 20
 export const LARGE_COPY_CONFIRM_BYTES = 10 << 20
 export const MAX_PRINT_BYTES = 32 << 20
 export const MAX_PRINT_PAGES = 1000
@@ -382,6 +385,12 @@ export interface TyposeApi {
   /** Z79's hand-offs. Main resolves and checks the subject; Open with default app refuses programs, scripts and folders. */
   showInFolder(subject: HandoffSubject): Promise<HandoffResult>
   openWithDefault(subject: HandoffSubject): Promise<HandoffResult>
+  /** Copy path on a Rendered image: main has the core host resolve `src` (the image's `data-src`), checks the path as a
+   *  hand-off's, and writes it to the clipboard. Spends the hand-off gesture. */
+  copyImagePath(subject: { session: number; doc: number; gen: number; src: string }): Promise<HandoffResult>
+  /** Save image as…: a PNG of at most `MAX_PNG_BYTES` and the name to suggest. Main spends the hand-off gesture, checks
+   *  the bytes, and writes them only where the user chooses in the system's save dialog. A cancel is not ok, with no reason. */
+  saveImage(png: Uint8Array, name: string): Promise<HandoffResult>
   /** Claim/revoke the one-use token armed by a trusted Grid copy shortcut. */
   beginClipboardWrite(): string | null
   cancelClipboardWrite(token: string): void

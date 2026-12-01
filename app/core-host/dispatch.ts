@@ -1723,8 +1723,9 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
 
   /**
    * Z79's hand-off, asked by main and never by the page's port: the path of an entry a sidebar root lists, a document
-   * this session holds, or a program or script one of its Markdown links names (`href`, which the native build must
-   * hold as a link). Anything else is a Refusal.
+   * this session holds, a program or script one of its Markdown links names (`href`, which the native build must
+   * hold as a link), or a local image it shows (`src`, decoded as `prepareImage` decodes it, which the native build must
+   * hold as an image's source). Anything else is a Refusal.
    */
   const handoffPath = (value: unknown): string => {
     if (!isRecord(value)) throw new Refusal('InvalidParams', 'a hand-off names a held document, folder entry or link')
@@ -1736,6 +1737,11 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
     const [id, gen] = [int(value, 'doc'), int(value, 'gen')]
     const doc = getDoc(id)
     if (doc.generation !== gen) throw new Refusal('Stale', `generation ${gen} was replaced`)
+    if (value.src !== undefined) {
+      const target = boundedLink(value.src) ? localTarget(value.src) : null
+      if (target === null) throw new Refusal('InvalidParams', 'src must be a local image path', 'src')
+      return doc.linkPath(gen, target, value.src as string)
+    }
     if (value.href === undefined) return doc.path
     // Only the executable sheet asks for a link's path; every other link target opens through openLocal.
     const target = boundedLink(value.href) ? localTarget(value.href, !!doc.folder) : null

@@ -1,7 +1,7 @@
 import { parseDocument, stringify } from 'yaml'
 import { renderMath } from '../math/math'
 import { renderDiagram } from '../mermaid/diagram'
-import { dropMappedUnits } from './rendered-selection'
+import { dropMappedUnits, mappedRange } from './rendered-selection'
 import { HIGHLIGHT_MAX_CHARS, OFFLINE_LANGUAGES, tokenizeOffline } from './syntax'
 
 const CALLOUTS: Record<string, string> = {
@@ -108,6 +108,13 @@ function removeCalloutMarker(paragraph: HTMLElement, units: number): void {
   }
 }
 
+/** A formula's TeX or a diagram's code as source bytes `start,end`, kept before the drawing replaces its mapped text:
+ *  Rendered's menu copies it (Copy TeX, Copy source). */
+function keepSourceRange(el: HTMLElement): void {
+  const range = mappedRange(el)
+  if (range) el.dataset.sourceRange = `${range.start},${range.end}`
+}
+
 /**
  * Enhances only native-generated inert markers; raw HTML never supplies these own tags/attributes. `reserve` grows the
  * lens's extras share; a negative amount returns what a settled job no longer holds.
@@ -133,18 +140,26 @@ export function markdownExtras(root: HTMLElement, current: () => boolean, reserv
   for (const math of root.querySelectorAll<HTMLElement>('.tp-math')) {
     if (!current()) break
     const source = math.textContent ?? ''
+    keepSourceRange(math)
     pending.push(async () => {
       // Transit only: renderMath reserves what the rendered formula keeps.
       const transit = JOB_TRANSIT_BYTES + source.length * 512
       if (!current() || source.length > 8192 || !await reserve(transit)) { math.title = 'Math source kept · rendering budget exceeded'; return }
       try { await renderMath(math, source, math.dataset.display === '1', bytes => current() ? reserve(bytes) : Promise.resolve(false)) }
-      finally { await reserve(-transit) }
+      finally {
+        // The whole formula is one source atom (md.rs `R`); its map counts the drawing's units, so a selection that
+        // ends inside the drawing copies the formula whole.
+        const atom = /^(R:\d+:\d+):\d+$/.exec(math.dataset.sourceMap ?? '')
+        if (atom) math.dataset.sourceMap = `${atom[1]}:${math.textContent?.length ?? 0}`
+        await reserve(-transit)
+      }
     })
   }
   for (const code of root.querySelectorAll<HTMLElement>('pre > code')) {
     if (code.classList.contains('language-mermaid')) {
       const host = code.parentElement!
       host.classList.add('md-diagram')
+      keepSourceRange(host)
       const source = code.textContent ?? ''
       pending.push(async () => {
         if (!current() || source.length > 32768 || !await reserve((16 << 20) + source.length * 512)) { host.title = 'Diagram source kept · rendering budget exceeded'; return }

@@ -1,4 +1,4 @@
-import { MAX_CLIPBOARD_BYTES, MAX_PRINT_BYTES, MAX_PRINT_PAGES, type Limits, type MdBuild, type MdItem, type Opened } from '../../shared/protocol'
+import { MAX_CLIPBOARD_BYTES, MAX_PNG_BYTES, MAX_PRINT_BYTES, MAX_PRINT_PAGES, type Limits, type MdBuild, type MdItem, type Opened } from '../../shared/protocol'
 import { type CoreClient, CoreCallError, testHooks } from '../core'
 import { renderedCharge } from './rendered-charge'
 import { viewportCap } from './raw'
@@ -11,13 +11,32 @@ import { PRINT_LINES_PER_PAGE, type PrintPayload, type PrintPlan } from '../prin
 import { utf8ByteLength } from './grid-interactions'
 import { copySourceSpan } from './source-copy'
 import { SourceCopyQueue } from './source-copy-queue'
-import { renderedSelection } from './rendered-selection'
+import { mappedRange, renderedSelection } from './rendered-selection'
+import { type MenuItem, MAX_DIAGRAM_PIXELS, diagramPixels, diagramPng, diagramSvg, openMenu } from './rendered-menu'
 import { markdownExtras } from './markdown-extras'
 import { iconElement } from '../icons'
 import { onReadingWidth, widthSlider } from '../reading-width'
 import '../markdown-extras.css'
 
 export { renderedCharge } from './rendered-charge'
+
+/** The source bytes markdown-extras kept for a formula's TeX or a diagram's code, or its mapped text's while it has it. */
+function sourceRange(el: HTMLElement): { start: number; end: number } | undefined {
+  const [start, end] = (el.dataset.sourceRange ?? '').split(',').map(Number)
+  const range = Number.isSafeInteger(start) && Number.isSafeInteger(end) ? { start, end } : mappedRange(el)
+  return range && range.end > range.start ? range : undefined
+}
+
+/** What shows behind a diagram's frame on screen. Mermaid's page has no color scheme of its own, so under the app's dark
+ *  one Chromium backs the frame with the light canvas, white; otherwise the frame is clear over its block. */
+function backgroundBehind(frame: Element): string {
+  if (getComputedStyle(frame).colorScheme.includes('dark')) return '#ffffff'
+  for (let node: Element | null = frame; node; node = node.parentElement) {
+    const color = getComputedStyle(node).backgroundColor
+    if (color && color !== 'transparent' && !/^rgba\(.*,\s*0\)$/.test(color)) return color
+  }
+  return '#ffffff'
+}
 
 /** A link with nothing to open: a dashed grey underline (markdown-extras.css), and the target in its tooltip. */
 function unresolved(a: HTMLElement, target: string): void {
@@ -82,6 +101,7 @@ export class RenderedLens {
   private readonly outlineResize: ResizeObserver
   private readonly slider = widthSlider()
   private readonly offWidth: () => void
+  private closeMenu: ((restore: boolean) => void) | undefined
 
   constructor(
     host: HTMLElement,
@@ -130,6 +150,9 @@ export class RenderedLens {
     this.element = this.scroller
     this.find = new RenderedFind(this.scroller, this.column, () => this.cursor >= this.blocks, options.budget, opened.gen)
     this.images = new RenderedImages(this.scroller, core, opened, options.budget, options.onFrozen)
+    this.images.focusable = true
+    this.scroller.addEventListener('contextmenu', this.onMenu)
+    this.scroller.addEventListener('keydown', event => { if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') this.onMenu(event) })
     // Every link click, including one a key fires. `href="#"` would otherwise jump. Capture, so it runs first.
     this.scroller.addEventListener('click', this.onLink, true)
     this.scroller.addEventListener('auxclick', this.onLink, true)
@@ -222,13 +245,14 @@ export class RenderedLens {
     this.schedule()
   }
 
-  /** Ctrl+A then Copy returns the original source; a partial visual selection needs per-run native maps. */
-  async copy(): Promise<boolean> {
+  /** Ctrl+A then Copy returns the original source; a partial visual selection needs per-run native maps. `range`, the
+   *  menu's Copy TeX or Copy source, copies those source bytes instead. */
+  async copy(range?: { start: number; end: number }): Promise<boolean> {
     this.copies.cancel()
     const token = window.typose.beginClipboardWrite()
     if (!token) { this.copyStatus.textContent = 'Copy unavailable · use the reader Copy command'; return false }
-    const all = this.copyAll, size = this.options.size ?? this.opened.size
-    const selection = all ? { start: 0, end: size } : renderedSelection(this.column, window.getSelection())
+    const all = this.copyAll && !range, size = this.options.size ?? this.opened.size
+    const selection = range ?? (all ? { start: 0, end: size } : renderedSelection(this.column, window.getSelection()))
     if (!selection) { window.typose.cancelClipboardWrite(token); this.copyStatus.textContent = 'Copy refused · select mapped source text or press Ctrl+A'; return false }
     const { start, end } = selection
     const view = this.opened.view, owner = this.options.budget, generation = this.opened.gen
@@ -239,7 +263,7 @@ export class RenderedLens {
     }
     const valid = () => {
       if (this.stopped || this.paused || this.copyAll !== all || !owner.current(generation)) return false
-      if (all) return true
+      if (all || range) return true
       const selected = renderedSelection(this.column, window.getSelection())
       return selected?.start === start && selected?.end === end
     }
@@ -355,6 +379,7 @@ export class RenderedLens {
 
   /** Keep this generation's DOM, but stop paging and alignment while Raw is on screen. */
   pause(): void {
+    this.closeMenu?.(false)
     this.find.close()
     this.remember()
     this.paused = true
@@ -380,6 +405,7 @@ export class RenderedLens {
 
   /** `release` is Raw's. Closing the document releases the reservation; a lens switch must not zero it first. */
   dispose(_release = true): void {
+    this.closeMenu?.(false)
     this.copies.cancel()
     this.find.destroy()
     this.stopped = true
@@ -406,6 +432,96 @@ export class RenderedLens {
     if (e.type === 'click' && (!(e instanceof MouseEvent) || e.button === 0)) void this.follow(a, {
       mode: e instanceof MouseEvent && (e.ctrlKey || e.metaKey) ? 'tab' : e instanceof MouseEvent && e.shiftKey ? 'side' : 'peek', trigger: a
     })
+  }
+
+  /** Rendered's right-click menu (brief §5.2), on a shown image, a drawn diagram or a formula; anywhere else there is
+   *  none. Shift+F10 and the Menu key open it on the focused image or diagram. */
+  private onMenu = (event: MouseEvent | KeyboardEvent): void => {
+    const at = event.target instanceof Element ? event.target : null
+    const image = at?.closest('.tp-img'), shown = image ? this.images.shown(image) : undefined
+    const diagram = shown ? null : at?.closest<HTMLElement>('.md-diagram'), frame = diagram?.querySelector('iframe')
+    const formula = shown || frame ? null : at?.closest<HTMLElement>('.tp-math')
+    const element = shown?.image ?? (frame ? diagram : formula)
+    if (!element || this.stopped || this.paused) return
+    event.preventDefault()
+    const [label, items] = shown ? ['Image actions', this.imageItems(shown)] : frame ? ['Diagram actions', this.diagramItems(diagram!, frame)] : ['Formula actions', this.formulaItems(formula!)]
+    const box = element.getBoundingClientRect()
+    const [x, y] = event instanceof MouseEvent ? [event.clientX, event.clientY] : [box.left + 8, box.top + 8]
+    this.closeMenu?.(false)
+    this.closeMenu = openMenu(this.scroller.parentElement!, label, items, x, y, formula ? this.scroller : element, () => { this.closeMenu = undefined })
+  }
+
+  private imageItems({ blob, src, alt }: { blob: Blob; src?: string; alt: string }): MenuItem[] {
+    // The file saved is a PNG, whatever the source's format: the name suggested is the source's stem, or the alt text.
+    let stem = src?.split(/[\\/]/).pop() ?? ''
+    try { stem = decodeURIComponent(stem) } catch { /* kept as written */ }
+    const name = src === undefined ? alt : stem.replace(/\.[^.]*$/, '')
+    return [
+      { label: 'Copy image', gesture: 'copy', run: () => void this.copyImage(async () => blob) },
+      ...src === undefined ? [] : [{ label: 'Copy path', gesture: 'handoff' as const, run: () => void this.copyPath(src) }],
+      // Transient: the bytes for main, and their message.
+      { label: 'Save image as…', gesture: 'handoff', run: () => void this.savePng(2 * blob.size, async () => blob, name) }
+    ]
+  }
+
+  private diagramItems(diagram: HTMLElement, frame: HTMLIFrameElement): MenuItem[] {
+    const drawn = diagramSvg(frame), range = sourceRange(diagram), pixels = drawn ? diagramPixels(drawn) : 0
+    const off = !drawn ? 'no drawing to copy' : pixels > MAX_DIAGRAM_PIXELS ? 'over the 16.8-megapixel limit' : undefined
+    // Transient: the canvas and the SVG's raster, 4 bytes a pixel each; the PNG, its bytes for main and their message.
+    const charge = 8 * pixels + 3 * Math.min(MAX_PNG_BYTES, 4 * pixels + (64 << 10))
+    const png = () => diagramPng(drawn!, backgroundBehind(frame))
+    return [
+      { label: 'Copy as image', gesture: 'copy', off, run: () => void this.copyImage(() => this.transient(charge, png)) },
+      { label: 'Copy source', gesture: 'copy', off: range ? undefined : 'no source to copy', run: () => void this.copy(range) },
+      { label: 'Save as image…', gesture: 'handoff', off, run: () => void this.savePng(charge, png, 'diagram') }
+    ]
+  }
+
+  private formulaItems(formula: HTMLElement): MenuItem[] {
+    const range = sourceRange(formula)
+    return [{ label: 'Copy TeX', gesture: 'copy', off: range ? undefined : 'no source to copy', run: () => void this.copy(range) }]
+  }
+
+  /** Copy image: the PNG through the page's own clipboard, under its sanitized-write permission, after the same trusted
+   *  Copy press a text copy needs (the preload's token). Only a failure is said. */
+  private async copyImage(png: () => Promise<Blob>): Promise<void> {
+    const token = window.typose.beginClipboardWrite()
+    if (!token) return this.options.notice('Copy unavailable · use the menu with a click or a key')
+    window.typose.cancelClipboardWrite(token) // main's text writer takes no image: the page's clipboard writes it
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png() })])
+    } catch (error) {
+      this.options.notice(`Copy failed · ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /** Copy path: main has the core host resolve the image's own source, and checks the path as a hand-off's. */
+  private async copyPath(src: string): Promise<void> {
+    const session = this.options.budget?.session
+    const result = session === undefined ? { ok: false as const, reason: 'Copy path is unavailable here' }
+      : await window.typose.copyImagePath({ session, doc: this.opened.doc, gen: this.opened.gen, src })
+    if (!result.ok && result.reason) this.options.notice(result.reason)
+  }
+
+  /** Save image as…: the PNG to main, which asks where (save-image.ts). A failure is said; success and a cancel aren't. */
+  private async savePng(charge: number, png: () => Promise<Blob>, name: string): Promise<void> {
+    try {
+      const result = await this.transient(charge, async () => window.typose.saveImage(new Uint8Array(await (await png()).arrayBuffer()), name))
+      if (!result.ok && result.reason) this.options.notice(result.reason)
+    } catch (error) {
+      this.options.notice(`Save failed · ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /** `work` in the lens's copy queue, `bytes` of transient memory charged to the copy share until it settles: one copy
+   *  share, so a source copy and this never overlap. The queue's token is the clipboard's; this work holds none. */
+  private transient<T>(bytes: number, work: () => Promise<T>): Promise<T> {
+    const owner = this.options.budget, generation = this.opened.gen
+    let result: T | undefined, failure: unknown = new Error('cancelled')
+    return this.copies.run('', async () => {
+      if (!owner || !await owner.reserveCopy(generation, bytes)) { failure = new Error('the memory budget is full'); return false }
+      try { result = await work(); return true } catch (error) { failure = error; return false }
+    }, async () => { await owner?.reserveCopy(generation, 0) }).then(done => { if (!done) throw failure; return result as T })
   }
 
   private async follow(a: HTMLAnchorElement, gesture: LocalGesture): Promise<void> {

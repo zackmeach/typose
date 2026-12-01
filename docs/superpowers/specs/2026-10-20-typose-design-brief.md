@@ -337,6 +337,11 @@ Every opened file is untrusted, including files written by your own agents.
 - `href` and `src` follow the rules above. Every other attribute is stripped, including `style`.
 - Anything not on the list renders as **literal text**.
 
+**Saving an image (§5.2's Save image as…):** the one file Typose writes where the user chooses. The page hands main a PNG and a name to suggest, over the `save-image` channel, from the app's main frame only:
+- it spends the same one-shot token as a hand-off, armed by a real click or key press on the menu item;
+- main refuses anything but a PNG of at most 16 MiB, and reduces the name to a plain file name ending in `.png`;
+- main shows the system's save dialog and writes only the path chosen there, once, and only if its name ends in `.png`. A cancel writes nothing.
+
 **Mermaid and KaTeX:**
 - **Mermaid** runs at `sandbox` security level: the diagram renders inside a sandboxed iframe, with no click handlers and no HTML labels. Strict mode still renders in the app's own DOM, and a read-only viewer loses nothing in sandbox mode.
 - **KaTeX** runs with `trust: false` and `maxExpand`/`maxSize` limits.
@@ -394,6 +399,18 @@ Every opened file is untrusted, including files written by your own agents.
   Callouts never use `warn`, which is reserved for Typose's own problem reporting.
 - **Math [Z16]:** KaTeX, `$inline$` and `$$block$$`, under the hardening in §4.6.
 - **Images and HTML:** §4.6 rules apply.
+- **Right-click menu**, in the lenses' one menu look, kept inside the card:
+  | On | Menu |
+  |---|---|
+  | An image from a local file | Copy image · Copy path · Save image as… |
+  | An image embedded in the document (`data:`) | Copy image · Save image as… |
+  | A Mermaid diagram | Copy as image · Copy source · Save as image… |
+  | A formula | Copy TeX |
+
+  - Images and diagrams take the keyboard focus, and Shift+F10 or the Menu key opens the same menu. Formulas don't; a selection that holds or ends in one copies its Markdown source, the formula whole.
+  - An image copies and saves as the PNG on screen. A diagram is drawn at twice its size, on the background it has on screen, up to 16.8 megapixels and 16 MiB; past that, its image items say so and are off.
+  - Copy path copies the path Typose resolved for the image. Copy TeX and Copy source copy the source, without the formula's `$` delimiters or the diagram's fence.
+  - Text and links get no menu. A remote image that wasn't loaded gets none.
 - **Oversized blocks:** a block over 64KiB (a giant code fence, table, list or paragraph) renders in bounded pieces: code by lines, lists by items, tables by rows, paragraphs at word boundaries. A block that can't be split sensibly shows its source in a bounded Raw view, with a note. Nothing renders as one giant block.
 - **Outline [Z20]:**
   - A floating **"Outline" pill** in the card's bottom-right corner, shown only when the doc has 3 or more headings. Pattern: [Obvious](https://mobbin.com/screens/cf1f91e1-dfc8-425f-a5c7-5c3305bff52a).
@@ -867,7 +884,7 @@ This section audits the v1 table in §2 and all of §4 against the source at com
 |---|---|---|---|
 | The ten v1 extensions open in their lenses | true | `core/typose-node/src/lib.rs:852-861`, `core/typose-node/src/structured.rs:8-15`, `core/typose-node/src/csv.rs:6-10` | Manual open, launch and drop classify all ten. |
 | Every entry point accepts all ten | partly | `core/typose-core/src/local/folder.rs:204-212`, `app/renderer/workspace-search.ts:40`, `core/typose-core/src/doc.rs:413-421` | The sidebar and quick open treat `.jsonc` and `.ndjson` as unsupported. Links reach only md, markdown, txt, csv and tsv. |
-| Files are only read, never written | true | `core/typose-core/src/store.rs:392`, `core/typose-core/src/store.rs:401` | Documents open read-only on every system. |
+| Files are only read, never written | true | `core/typose-core/src/store.rs:392`, `core/typose-core/src/store.rs:401` | Documents open read-only on every system. One exception: Rendered's Save image as… writes a new PNG where the user chooses in the save dialog (§4.6). Documents are still never modified. |
 | Full v1 on Windows, macOS and Linux | partly | `core/typose-core/src/local/folder.rs:39-43`, `core/typose-core/src/local.rs:115-118`, `app/package.json:12` | Windows has every feature; macOS and Linux lack folder roots, local links and local images. Packaging makes an unpacked `--dir` build only. |
 | Linux is built and smoke-tested | true | `.github/workflows/pr.yml:70`, `.github/workflows/pr.yml:76`, `.github/workflows/weekly-linux.yml:26` | Smoke e2e on every PR, the full suite weekly. |
 | Accessibility and 60fps gates hold on Windows and macOS | unverified | `package.json:20`, `.github/workflows/pr.yml:1-2` | No workflow runs `npm run perf`, and the full Windows e2e is a local gate. Settled by perf and full e2e results on Windows and macOS at this commit. |

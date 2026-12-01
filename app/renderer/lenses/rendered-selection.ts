@@ -114,6 +114,16 @@ function endpoint(root: HTMLElement, node: Node, offset: number, side: 'start' |
   return mappedBoundary(run.dataset.sourceMap ?? '', prefix.toString().length, side)
 }
 
+/** The source bytes from the first mapped run in `root` to the end of its last: a diagram's code, a formula's TeX. */
+export function mappedRange(root: Element): { start: number; end: number } | undefined {
+  const runs = root.querySelectorAll<HTMLElement>('[data-source-map]')
+  const last = runs[runs.length - 1]
+  if (!last) return
+  const start = mappedBoundary(runs[0].dataset.sourceMap ?? '', 0, 'start')
+  const end = mappedBoundary(last.dataset.sourceMap ?? '', last.textContent?.length ?? 0, 'end')
+  return start !== undefined && end !== undefined && end >= start ? { start, end } : undefined
+}
+
 /** Uses parser provenance, never a search/re-encode of the rendered text. Generated UI is refused. */
 export function renderedSelection(root: HTMLElement, selection: Selection | null): { start: number; end: number } | undefined {
   if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) return

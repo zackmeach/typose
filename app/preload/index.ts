@@ -127,6 +127,8 @@ const typose: TyposeApi = {
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   showInFolder: (subject) => ipcRenderer.invoke('show-in-folder', subject, takeHandoff()),
   openWithDefault: (subject) => ipcRenderer.invoke('open-with-default', subject, takeHandoff()),
+  copyImagePath: (subject) => ipcRenderer.invoke('copy-image-path', subject, takeHandoff()),
+  saveImage: (png, name) => ipcRenderer.invoke('save-image', png, name, takeHandoff()),
   beginClipboardWrite: () => {
     if (!clipboardGesture) return null
     clipboardGesture = false
