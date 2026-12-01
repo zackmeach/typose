@@ -1707,6 +1707,8 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     return shared.register(id, handle)
   }, [])
 
+  // The card's and the window's notice: on the panel that shows, so a selected Start tab states it too, and only once.
+  const notice = (workspaceNotice || focused && windowNotice) ? <div className="banner" role="status">{workspaceNotice || windowNotice}</div> : null
   return <section className={preview ? 'reader-card preview-reader' : 'reader-card'} role="region" aria-label={preview ? 'Preview reader' : 'Reader card ' + label} data-card={id} data-focused={focused || undefined} onPointerDownCapture={onFocus} onFocusCapture={onFocus}
     onKeyDown={event => {
       if (event.defaultPrevented || event.key !== 'Escape' || event.nativeEvent.isComposing) return
@@ -1717,13 +1719,14 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       {preview ? null : <FileTabs panelId={'file-card-' + id} tabs={snapshot.tabs} selected={snapshot.selected} start={startShown} onSelect={(id) => { startShown?.onFile(); void selectTab(id) }} onClose={(id) => close(id)} />}
       <div className="card">
         {startShown?.active ? <div className="start-card-panel" role="tabpanel" aria-labelledby={'start-tab-file-card-' + id}>
+          {notice}
           <div className="card-header"><span className="card-identity"><span className="card-name" role="heading" aria-level={1}>Start</span></span>
             <Button className="close-card-button" aria-label="Close card" onPress={onCloseCard}><Icon name="close" /></Button></div>
           <div className="card-body"><div className="card-message">{emptyContent}</div></div>
         </div> : null}
         <div className="file-card-panel" style={startShown?.active ? { visibility: 'hidden' } : undefined} inert={startShown?.active || undefined} aria-hidden={startShown?.active || undefined}
           id={'file-card-' + id} role={snapshot.selected ? 'tabpanel' : undefined} aria-labelledby={snapshot.selected ? `file-label-${snapshot.selected}` : undefined}>
-        {(workspaceNotice || focused && windowNotice) ? <div className="banner" role="status">{workspaceNotice || windowNotice}</div> : null}
+        {startShown?.active ? null : notice}
         {findOpen ? <FindBar controller={findController} query={findQuery} matchCase={findCase} onQuery={setFindQuery} onCase={setFindCase} onClose={() => findAction('close')}
           grew={!!findQuery && foundAt !== undefined && card.kind === 'open' && (card.size ?? card.opened.size) > foundAt} onRerun={() => {
             // A snapshot lens searches what it built: it is built again, and its new mount runs the query over that.
