@@ -417,3 +417,10 @@ export async function visibleRows(win: Page): Promise<{ line: number; text: stri
       .map(({ el }) => ({ line: Number(el.querySelector('.gutter')!.textContent), text: el.querySelector('.text')?.textContent ?? '' }))
   })
 }
+
+/** Opens the title bar's `menu` (File, Edit, View or Help; Windows and Linux, as macOS's menus are native) and picks
+ *  its row named `row`. */
+export async function menuCommand(win: Page, menu: string, row: string): Promise<void> {
+  await win.getByRole('menubar').getByRole('menuitem', { name: menu, exact: true }).click()
+  await win.getByRole('menu', { name: menu, exact: true }).getByRole('menuitem', { name: row, exact: true }).click()
+}

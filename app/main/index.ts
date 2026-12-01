@@ -1,5 +1,5 @@
 import { BrowserWindow, Menu, MessageChannelMain, app, clipboard, crashReporter, dialog, ipcMain, protocol, screen, session, shell, systemPreferences, utilityProcess } from 'electron'
-import type { IpcMainInvokeEvent, WebContents } from 'electron'
+import type { IpcMainInvokeEvent, MenuItemConstructorOptions, WebContents } from 'electron'
 import { once } from 'node:events'
 import { readFile, stat } from 'node:fs/promises'
 import { extname, join, sep } from 'node:path'
@@ -13,7 +13,7 @@ import { startLifecycle } from './lifecycle'
 import { envWhole, isMark, marksHook } from './marks'
 import { SessionStore } from './session-store'
 import { ConfigStore, type TomlCodec } from './config-store'
-import { COMMANDS } from '../shared/commands'
+import { COMMANDS, MENUS } from '../shared/commands'
 import { addonTarget } from '../shared/addon-target'
 import { MAX_PRINT_PDF_BYTES, physicalPageCount, validatePrintDocument } from './print-validation'
 import { printWithDialog, spoolKeeper } from './print-dialog'
@@ -239,21 +239,31 @@ function createWindow(): BrowserWindow {
 }
 
 /**
- * macOS's native menu (spec §9): ☰'s commands, with Cmd+W closing a tab (or the empty window, brief §7.2),
- * and the app, Edit and Window menus of every Mac app (Edit's Copy and Select All are how Cmd+C and Cmd+A reach the
- * page). Command labels and accelerators come from the same table as the palette and shortcut reference.
+ * macOS's native menus (spec §9), from the menu bar's grouping: the app menu with Settings…, File, Edit, View, Window
+ * and Help, with Cmd+W closing a tab (or the empty window, brief §7.2). Edit keeps every Mac app's role items (its Copy
+ * and Select All are how Cmd+C and Cmd+A reach the page), so Copy selection has no accelerator of its own. Exit is the
+ * app menu's Quit, and the two hand-offs stay out: a native click carries no web gesture for their token (#43). Labels
+ * and accelerators come from the same table as the palette and shortcut reference.
  */
 function macMenu(win: BrowserWindow): Menu {
   const run = (command: Command) => () => win.isDestroyed() || win.webContents.send('command', command)
+  const item = (id: Command): MenuItemConstructorOptions => {
+    const command = COMMANDS.find(command => command.id === id)!
+    return { label: command.label, ...(command.shortcut && id !== 'copy' ? { accelerator: command.shortcut.replace('Ctrl+', 'Cmd+') } : {}), click: run(id) }
+  }
+  const items = (title: string, leave: readonly Command[] = []): MenuItemConstructorOptions[] => MENUS.find(menu => menu.title === title)!.sections
+    .map(section => section.filter(id => !leave.includes(id))).filter(section => section.length)
+    .flatMap((section, index) => [...(index ? [{ type: 'separator' as const }] : []), ...section.map(item)])
   return Menu.buildFromTemplate([
-    { role: 'appMenu' },
-    { label: 'File', submenu: [
-      ...COMMANDS.filter(command => command.id !== 'exit' && command.id !== 'browse' && command.id !== 'show-in-folder' && command.id !== 'open-default').map(command => ({ label: command.label,
-        ...(command.shortcut && command.id !== 'copy' ? { accelerator: command.shortcut.replace('Ctrl+', 'Cmd+') } : {}), click: run(command.id) })),
-      { role: 'close', accelerator: 'Shift+Cmd+W' }
-    ] },
-    { role: 'editMenu' },
-    { role: 'windowMenu' }
+    { label: app.name, submenu: [{ role: 'about' }, { type: 'separator' }, { ...item('settings'), label: 'Settings…' }, { type: 'separator' }, { role: 'services' },
+      { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] },
+    { label: 'File', submenu: [...items('File', ['settings', 'exit', 'show-in-folder', 'open-default']), { type: 'separator' }, { role: 'close', accelerator: 'Shift+Cmd+W' }] },
+    { label: 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'pasteAndMatchStyle' },
+      { role: 'delete' }, { role: 'selectAll' }, { type: 'separator' }, { label: 'Speech', submenu: [{ role: 'startSpeaking' }, { role: 'stopSpeaking' }] },
+      { type: 'separator' }, ...items('Edit')] },
+    { label: 'View', submenu: items('View') },
+    { role: 'windowMenu' },
+    { role: 'help', submenu: items('Help') }
   ])
 }
 
@@ -340,7 +350,7 @@ void app.whenReady().then(() => {
     win.webContents.send('capture-session', request)
   })
   // Electron's default menu goes (PR 4's residual): its accelerators, Force Reload's Ctrl+Shift+R among them, were live
-  // even with its bar hidden. ☰ is the menu on Windows and Linux; macOS gets a minimal native one (spec §9).
+  // even with its bar hidden. The page's menu bar is the menu on Windows and Linux; macOS gets native ones (spec §9).
   Menu.setApplicationMenu(process.platform === 'darwin' ? macMenu(win) : null)
   // Spec §6.2's accessibility mode: Electron's accessibility support, at each load and on every change. Electron has it
   // on macOS and Windows only, where Z28 gates accessibility. Linux can't tell whether a screen reader is on, so its

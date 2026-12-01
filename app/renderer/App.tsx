@@ -5,7 +5,7 @@ import { CoreCallError, type CoreClient } from './core'
 import { AppIcon, FileIcon } from './file-icon'
 import { Icon } from './icons'
 import { fileName } from './card'
-import { AppMenu, LINUX } from './menu'
+import { MenuBar, LINUX } from './menu'
 import { markPainted } from './perf'
 import { ReaderCard } from './ReaderCard'
 import { WorkspaceStore, WorkspaceMetadataQueue, type WorkspaceTab, sameSession } from './workspace'
@@ -39,6 +39,8 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
   const overlayRef = useRef<'open' | 'palette' | null>(null)
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null)
   const settingsSectionRef = useRef<SettingsSection | null>(null)
+  const [startTabs, setStartTabs] = useState<Record<string, boolean>>({}) // a card's Start tab, and whether it's selected
+  const startTabsRef = useRef(startTabs)
   const [indexes, setIndexes] = useState<Record<string, QuickIndex>>({})
   const [quickUsed, setQuickUsed] = useState(false) // the walk starts at the first quick open, never when a folder is added
   const [groups, setGroups] = useState<readonly ReaderGroup[]>(() => [{ id: 'card-1', workspace: new WorkspaceStore('card-1-tab'), weight: 1 }])
@@ -123,8 +125,9 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
     setActiveNode(reports.current.get(id)?.node)
   }
   function focusedReader(): ReaderHandle | undefined { return handles.current.get(focusedRef.current) }
-  /** An argv, drop or queued open, or Settings' own config.toml, shows its file, so it closes Settings. */
-  function openInFocused(path: string): void { showSettings(null); focusedReader()?.open(path) }
+  /** An argv, drop or queued open, or Settings' own config.toml, shows its file, so it closes Settings, and takes a
+   *  selected Start tab's place. */
+  function openInFocused(path: string): void { showSettings(null); startTab(focusedRef.current, 'open'); focusedReader()?.open(path) }
 
   function rememberRecent(entry: RecentLocation): void {
     const next = [entry, ...recentRef.current.filter(item => item.kind !== entry.kind || item.path !== entry.path)].slice(0, 8)
@@ -287,7 +290,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
     }
   }
 
-  const windowTitle = !preview && settingsSection ? 'Settings — Typose' : title
+  const windowTitle = !preview && settingsSection ? 'Settings — Typose' : !preview && startTabs[focused] ? 'Typose' : title
   useEffect(() => { document.title = windowTitle }, [windowTitle])
   useEffect(() => { void settings.refresh().catch(error => setWorkspaceNotice('Cannot load settings · ' + String(error))) }, [settings])
   useEffect(() => { if (hello.current) void core.call('preferences', { encodingFallback: config.values.encoding_fallback }).catch(error => setWorkspaceNotice('Cannot apply file preferences · ' + String(error))) }, [core, config.values.encoding_fallback])
@@ -313,6 +316,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
       return group.workspace.subscribe(() => {
         const now = group.workspace.getSnapshot()
         if (!sameSession(seen, now)) scheduleSession()
+        if (!now.tabs.length) startTab(group.id, 'close') // a card with no file shows Start already
         seen = now
       })
     })
@@ -396,7 +400,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
       if (command && event.key.toLowerCase() === 't' && event.shiftKey && !event.altKey) { event.preventDefault(); run('reopen-tab'); return }
       if (command && event.key.toLowerCase() === 'w' && !event.altKey && !event.shiftKey) { event.preventDefault(); run('close-tab'); return }
       const step = event.ctrlKey && event.key === 'Tab' && !event.altKey ? event.shiftKey ? -1 : 1 : !MAC && event.ctrlKey && !event.shiftKey && !event.altKey && (event.key === 'PageDown' || event.key === 'PageUp') ? event.key === 'PageDown' ? 1 : -1 : 0
-      if (step) { event.preventDefault(); if (!previewRef.current) focusedReader()?.cycle(step); return }
+      if (step) { event.preventDefault(); if (!previewRef.current) cycle(step); return }
       if (LINUX && event.ctrlKey && event.key.toLowerCase() === 'q' && !event.altKey && !event.shiftKey) { run('exit'); return }
       if (command && event.key.toLowerCase() === 'r' && !event.shiftKey && !event.altKey || event.key === 'F5' && !command && !event.shiftKey && !event.altKey) { event.preventDefault(); run('reload') }
     }
@@ -649,6 +653,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
       if (!from || !to || !await core.call('transferDoc', { from, to, doc: tab.card.opened.doc, gen: tab.card.opened.gen })) throw new Error('The preview document could not move')
       destination.workspace.adoptTabs(group.workspace.takeTabs([tab.id]))
       destination.workspace.select(tab.id)
+      startTab(destination.id, 'file')
       moved = true
       await target.resume()
       if (from.session === hello.current?.session && !await core.call('releaseSurface', { surface: from, retiredBytes: a.bytes })) throw new Error('The empty preview surface could not be released')
@@ -766,7 +771,8 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
       }
       return
     }
-    if (groupRef.current.length === 1) { await handle.close(); return }
+    // The only card closes what it shows: a selected Start tab, else its file.
+    if (groupRef.current.length === 1) { if (startTabsRef.current[id]) startTab(id, 'close'); else await handle.close(); return }
     closingCards.current.add(id)
     const index = groupRef.current.indexOf(source)
     const destination = groupRef.current[index > 0 ? index - 1 : 1]
@@ -837,6 +843,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
       }
       destination.workspace.adoptTabs(source.workspace.takeTabs([tab.id]))
       destination.workspace.select(tab.id)
+      startTab(destination.id, 'file')
       moved = true
       await Promise.all([handle.resume(), target.resume()])
       focusCard(destination.id)
@@ -855,11 +862,30 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
   function showOverlay(value: 'open' | 'palette' | null): void { overlayRef.current = value; setOverlay(value); if (value === 'open') setQuickUsed(true) }
   /** Settings is one panel over the window, opened at `section`; null closes it. */
   function showSettings(section: SettingsSection | null): void { settingsSectionRef.current = section; setSettingsSection(section) }
+  /** Card `id`'s Start tab, never saved: 'show' adds and selects it (only beside files: a card with none shows Start
+   *  already), 'file' selects a file tab instead, 'open' gives a selected one's place to a file opening, 'close' removes it. */
+  function startTab(id: string, action: 'show' | 'file' | 'open' | 'close'): void {
+    const before = startTabsRef.current
+    if (action === 'show' ? !groupRef.current.find(group => group.id === id)?.workspace.getSnapshot().tabs.length : !(id in before) || action === 'open' && !before[id]) return
+    const next = { ...before, [id]: action === 'show' }
+    if (action === 'open' || action === 'close') delete next[id]
+    startTabsRef.current = next; setStartTabs(next)
+  }
+  /** Ctrl+Tab and its kin, with a card's Start tab last in its row. */
+  function cycle(step: number): void {
+    const id = focusedRef.current, start = startTabsRef.current[id], reader = focusedReader()
+    const { tabs, selected } = groupRef.current.find(group => group.id === id)?.workspace.getSnapshot() ?? { tabs: [], selected: null }
+    if (start === undefined || !tabs.length) { reader?.cycle(step); return }
+    const at = tabs.findIndex(tab => tab.id === selected), next = ((start ? tabs.length : at) + step + tabs.length + 1) % (tabs.length + 1)
+    if (next === tabs.length) { startTab(id, 'show'); return }
+    startTab(id, 'file')
+    reader?.cycle(next - at)
+  }
   function commandEnabled(command: Command): boolean {
     const definition = COMMANDS.find(item => item.id === command)
     const target = previewRef.current ?? groupRef.current.find(group => group.id === focusedRef.current)
     if (definition?.document) {
-      if (!target || !previewRef.current && settingsSectionRef.current) return false
+      if (!target || !previewRef.current && (settingsSectionRef.current || startTabsRef.current[target.id])) return false
       const tab = target.workspace.tab(target.workspace.getSnapshot().selected ?? '')
       return tab?.card.kind === 'open' || command === 'reload' && (tab?.card.kind === 'failed' || tab?.card.kind === 'gone') // Reload retries a missing file
     }
@@ -875,7 +901,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
     if (side) [destination] = await sideCard(destination)
     try {
       const target = await waitForReader(destination.id)
-      showSettings(null); focusCard(destination.id)
+      showSettings(null); focusCard(destination.id); startTab(destination.id, 'open')
       if ('file' in choice) target.open(choice.file.absolute)
       else target.open(choice.recent.path)
     } catch (error) { setWorkspaceNotice('Cannot open file · ' + String(error)) }
@@ -899,6 +925,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
     if (command === 'wrap-lines') { settings.change('wrap_lines', !settings.getSnapshot().values.wrap_lines); return }
     if (command === 'switch-lens') { reader?.switchLens(); return }
     if (command === 'close-tab' && settingsSectionRef.current && !previewRef.current) { showSettings(null); return }
+    if (command === 'close-tab' && startTabsRef.current[focusedRef.current] && !previewRef.current) { startTab(focusedRef.current, 'close'); return }
     if (command === 'go-to' || command === 'copy' || command === 'print') {
       if (command === 'go-to') reader?.goTo()
       else if (command === 'copy') void reader?.copy()
@@ -921,13 +948,18 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
       else setWorkspaceNotice('Close the preview before changing the workspace')
       return
     }
-    if (command === 'browse') { showSettings(null); void reader?.pick() }
+    if (command === 'browse') { showSettings(null); const id = focusedRef.current; void reader?.pick().then(chosen => { if (chosen) startTab(id, 'open') }) }
+    else if (command === 'start') startTab(focusedRef.current, 'show')
     else if (command === 'open-folder') void pickFolder()
     else if (command === 'toggle-sidebar') setSidebarOpen(open => !open)
     else if (command === 'refresh-folders') refreshFolders()
     else if (command === 'reload') { refreshFolders(); void reader?.reload() }
     else if (command === 'close-tab') void reader?.close()
-    else if (command === 'reopen-tab') void (handles.current.get(closed.current.at(-1)?.cardId ?? '') ?? reader)?.reopen()
+    else if (command === 'reopen-tab') {
+      const owner = closed.current.at(-1)?.cardId ?? '', id = handles.current.has(owner) ? owner : focusedRef.current
+      if (closed.current.length) startTab(id, 'open')
+      void handles.current.get(id)?.reopen()
+    }
     else if (command === 'clear-closed') reader?.clearClosed()
     else if (command === 'split-right') void splitRight()
     else if (command === 'close-card') void closeCard(focusedRef.current)
@@ -945,7 +977,8 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
 
   return <>
     <header className={MAC ? 'titlebar mac' : 'titlebar'}>
-      <span className="titlebar-start">{MAC ? null : <><AppIcon /><AppMenu run={run} enabled={commandEnabled} /></>}
+      <span className="titlebar-start">{MAC ? null : <><Button className="start-button" aria-label="Start page" onPress={() => run('start')}><span title="Start page"><AppIcon /></span></Button>
+        <MenuBar run={run} enabled={commandEnabled} /></>}
         <Button className="sidebar-toggle" aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'} onPress={() => setSidebarOpen(open => !open)}><Icon name={sidebarOpen ? 'layout-sidebar-left' : 'layout-sidebar-left-off'} /></Button>
       </span>
       <span className="title" {...{ elementtiming: 'titlebar' }}>{windowTitle}</span>
@@ -953,7 +986,11 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
     <div className="workspace-canvas" style={{ '--sidebar-offset': `${sidebarOpen && !sidebarOverlay ? sidebarWidth + 16 : 0}px` } as CSSProperties}>
       {sidebarOpen ? <FolderSidebar roots={folderRoots} width={sidebarWidth} overlay={sidebarOverlay} activeNode={activeNode}
         onWidth={setSidebarWidth} onCollapse={() => { setSidebarOpen(false); requestAnimationFrame(() => document.querySelector<HTMLElement>('.sidebar-toggle')?.focus()) }}
-        onAdd={() => void pickFolder()} onSettings={() => run('settings')} onToggle={toggleFolder} onOpen={(root, node) => void focusedReader()?.openChild(root, node)}
+        onAdd={() => void pickFolder()} onSettings={() => run('settings')} onToggle={toggleFolder} onOpen={(root, node) => {
+          const entry = folders.current.find(item => item.id === root)
+          if (entry && folderNode(entry, node)?.kind === 'file') startTab(focusedRef.current, 'open') // not for the hand-off sheet
+          void focusedReader()?.openChild(root, node)
+        }}
         onRefresh={refreshDirectory} onMore={(root, node) => void listDirectory(root, node, true)} onRemove={removeFolder}
         onLocate={root => void pickFolder(root, folders.current.find(item => item.id === root && item.network)?.path)}
         onHandoff={(rootId, nodeId, kind) => {
@@ -964,6 +1001,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
         {groups.map((group, index) => <div className="card-slot" style={{ flexGrow: group.weight }} key={group.id}>
           <ReaderCard id={group.id} label={index + 1} workspace={group.workspace} window={shared} fonts={fonts} focused={focused === group.id}
             onFocus={() => focusCard(group.id)} onCloseCard={() => void closeCard(group.id)} onlyCard={groups.length === 1} windowNotice={workspaceNotice}
+            start={group.id in startTabs ? { active: startTabs[group.id], onSelect: () => startTab(group.id, 'show'), onClose: () => startTab(group.id, 'close'), onFile: () => startTab(group.id, 'file') } : undefined}
             emptyContent={<div className="workspace-empty">
               <h1>Drop files or folders anywhere</h1>
               <div className="workspace-empty-actions"><Button className="open-button" onPress={() => { focusCard(group.id); run('open') }}>Open file… <kbd>{MAC ? '⌘O' : 'Ctrl+O'}</kbd></Button>
@@ -972,7 +1010,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
                 <button className="recent-location" key={recent.kind + recent.path} title={recent.path} onClick={() => {
                   focusCard(group.id)
                   if (recent.kind === 'folder') void pickFolder(undefined, recent.path)
-                  else handles.current.get(group.id)?.open(recent.path)
+                  else { startTab(group.id, 'open'); handles.current.get(group.id)?.open(recent.path) }
                 }}>{recent.kind === 'folder' ? <Icon name="folder" className="file-icon" /> : <FileIcon path={recent.path} />}<span>{fileName(recent.path)}<small>{recent.path}</small></span></button>)}</section> : null}
             </div>} />
           {index < groups.length - 1 ? <div className="card-divider" role="separator" aria-label="Card divider" aria-orientation="vertical" tabIndex={0}

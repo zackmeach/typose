@@ -1,21 +1,15 @@
 // Checkpoint A's visible local-navigation demo on the production package. This is a short workflow smoke, not the
 // authority, lifecycle, or memory qualification suite.
-import { expect, type Page } from '@playwright/test'
+import { expect } from '@playwright/test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { FIXTURES, test, visibleRows, waitIndexed, waitOpen, waitRendered } from './app'
+import { FIXTURES, menuCommand, test, visibleRows, waitIndexed, waitOpen, waitRendered } from './app'
 import { closeCleanly, closePackaged, launchPackaged } from './packaged'
 import { armPlaceProbe, readPlaceProbe } from './place-probe'
 
 function demoDirectory(prefix: string): string {
   mkdirSync(FIXTURES, { recursive: true })
   return mkdtempSync(join(FIXTURES, `${prefix}-`))
-}
-
-async function openMenuItem(win: Page, name: string): Promise<void> {
-  await win.getByRole('button', { name: 'Menu', exact: true }).click()
-  await expect(win.getByRole('menu')).toBeVisible()
-  await win.getByRole('menuitem', { name, exact: true }).click()
 }
 
 test('packaged local-link peek: B opens C, Back restores B, and closing returns to A', async () => {
@@ -117,16 +111,16 @@ test('packaged menu reopens a closed file and Clear recently closed tabs removes
     l = await launchPackaged({ cdp: true, file })
     const win = l.page!
     await waitOpen(win)
-    await openMenuItem(win, 'Close tab')
+    await menuCommand(win, 'File', 'Close tab')
     await expect(win.getByRole('button', { name: /^Open file…/ })).toBeVisible()
 
-    await openMenuItem(win, 'Reopen closed tab')
+    await menuCommand(win, 'File', 'Reopen closed tab')
     await expect(win.locator('.card-name')).toHaveText('menu-reopen.txt')
     await waitOpen(win)
-    await openMenuItem(win, 'Close tab')
+    await menuCommand(win, 'File', 'Close tab')
     await expect(win.getByRole('button', { name: /^Open file…/ })).toBeVisible()
-    await openMenuItem(win, 'Clear recently closed tabs')
-    await openMenuItem(win, 'Reopen closed tab')
+    await menuCommand(win, 'File', 'Clear recently closed tabs')
+    await menuCommand(win, 'File', 'Reopen closed tab')
     await expect(win.getByRole('button', { name: /^Open file…/ })).toBeVisible()
     await expect(win.locator('.file-tab')).toHaveCount(0)
     await closeCleanly(l)

@@ -424,7 +424,7 @@ test('Copy path copies with no notice; Settings names the window; the palette sa
   await expect(win).toHaveTitle('polish-doc.md — Typose')
   await expect(win.locator('.titlebar .title')).toHaveText('polish-doc.md — Typose')
 
-  // The palette and ☰ use the platform's name for revealing a file, and the palette shows Wrap lines' state.
+  // The palette and the File menu use the platform's name for revealing a file, and the palette shows Wrap lines' state.
   await win.keyboard.press('ControlOrMeta+K')
   await expect(palette.getByRole('option', { name: SHOW, exact: true })).toBeVisible()
   await expect(palette.getByRole('option', { name: 'Wrap lines, Off', exact: true }).locator('.workspace-badge')).toHaveText('Off')
@@ -437,7 +437,7 @@ test('Copy path copies with no notice; Settings names the window; the palette sa
   await expect(palette.getByRole('option', { name: 'Wrap lines, On', exact: true }).locator('.workspace-badge')).toHaveText('On')
   await win.keyboard.press('Escape')
   if (process.platform !== 'darwin') {
-    await win.getByRole('button', { name: 'Menu', exact: true }).click()
+    await win.getByRole('menubar').getByRole('menuitem', { name: 'File', exact: true }).click()
     await expect(win.getByRole('menuitem', { name: SHOW, exact: true })).toBeVisible()
     await win.keyboard.press('Escape')
   }

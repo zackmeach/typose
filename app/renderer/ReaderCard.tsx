@@ -77,18 +77,21 @@ interface RetainedRendered {
   view: RenderedLens
 }
 
-export function ReaderCard({ id, label, workspace, window: shared, fonts, focused, onFocus, onCloseCard, onlyCard, windowNotice, preview, emptyContent }: {
+export function ReaderCard({ id, label, workspace, window: shared, fonts, focused, onFocus, onCloseCard, onlyCard, windowNotice, preview, emptyContent, start }: {
   id: string; label: number; workspace: WorkspaceStore; window: ReaderWindow; fonts: Promise<void>; focused: boolean
   onFocus(): void; onCloseCard(): void; windowNotice: string
   /** No other card: ✕ has nothing to close while this one has nothing open (App's `closeCard`). */
   onlyCard?: boolean
   preview?: { busy: boolean; onTab(): void; onSide(): void; onClose(): void }
   emptyContent?: ReactNode
+  /** The Start tab beside the files: `emptyContent` over them while it's selected. */
+  start?: { active: boolean; onSelect(): void; onClose(): void; onFile(): void }
 }) {
   const core = shared.core
   const [fontLayoutReady, setFontLayoutReady] = useState(false)
   useEffect(() => { let alive = true; void fonts.then(() => { if (alive) setFontLayoutReady(true) }); return () => { alive = false } }, [fonts])
   const snapshot = useSyncExternalStore(workspace.subscribe, workspace.getSnapshot)
+  const startShown = snapshot.tabs.length ? start : undefined // a card with no file shows Start already
   const [card, setCardState] = useState<Card>({ kind: 'connecting' })
   const [limits, setLimits] = useState<Limits | null>(null)
   const [workspaceNotice, setWorkspaceNotice] = useState('')
@@ -1120,7 +1123,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     if (!id || !tab) return
     if (c.kind === 'failed') {
       if (tab.card.kind === 'open' && activationFailed.current.has(id)) return selectTab(id)
-      if (tab.card.kind !== 'open') return c.localOnly ? pick() : open(c.path, tab.anchor, id)
+      if (tab.card.kind !== 'open') { await (c.localOnly ? pick() : open(c.path, tab.anchor, id)); return }
     }
     const source = c.kind === 'open' ? c : c.kind === 'failed' && tab.card.kind === 'open' ? tab.card : undefined
     if (!source || !l || reloading.current.has(id)) return
@@ -1239,9 +1242,9 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     }
   }
 
-  async function pick(locate = false): Promise<void> {
+  async function pick(locate = false): Promise<boolean> {
     const chosen = await window.typose.openDialog()
-    if (!chosen) return
+    if (!chosen) return false
     // A path chosen before the window's startup charge settles waits for it, as a launch path does: `open` refused it
     // with "Finish the current operation" (macOS run 43099969055, an e2e dialog stubbed to answer at once).
     await shared.paid()
@@ -1249,6 +1252,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     const c = latest.current.card
     // Recovery replaces the unusable slot but obtains new manual authority from the real dialog.
     await open(chosen, undefined, tab && (c.kind === 'gone' || c.kind === 'failed') && (locate || c.localOnly) ? tab : undefined)
+    return true
   }
 
   /** A path a launch, a second instance or a drop named (App's `open`): the explicit gesture a folder root needs. */
@@ -1713,9 +1717,15 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       if (goToOpen) { setGoToOpen(false); lens.current?.focus(); event.preventDefault(); event.stopPropagation(); return }
       if (findAction('close')) { event.preventDefault(); event.stopPropagation() }
     }}>
-      {preview ? null : <FileTabs panelId={'file-card-' + id} tabs={snapshot.tabs} selected={snapshot.selected} onSelect={(id) => void selectTab(id)} onClose={(id) => close(id)} />}
+      {preview ? null : <FileTabs panelId={'file-card-' + id} tabs={snapshot.tabs} selected={snapshot.selected} start={startShown} onSelect={(id) => { startShown?.onFile(); void selectTab(id) }} onClose={(id) => close(id)} />}
       <div className="card">
-        <div className="file-card-panel" id={'file-card-' + id} role={snapshot.selected ? 'tabpanel' : undefined} aria-labelledby={snapshot.selected ? `file-label-${snapshot.selected}` : undefined}>
+        {startShown?.active ? <div className="start-card-panel" role="tabpanel" aria-labelledby={'start-tab-file-card-' + id}>
+          <div className="card-header"><span className="card-identity"><span className="card-name" role="heading" aria-level={1}>Start</span></span>
+            <Button className="close-card-button" aria-label="Close card" onPress={onCloseCard}><Icon name="close" /></Button></div>
+          <div className="card-body"><div className="card-message">{emptyContent}</div></div>
+        </div> : null}
+        <div className="file-card-panel" style={startShown?.active ? { visibility: 'hidden' } : undefined} inert={startShown?.active || undefined} aria-hidden={startShown?.active || undefined}
+          id={'file-card-' + id} role={snapshot.selected ? 'tabpanel' : undefined} aria-labelledby={snapshot.selected ? `file-label-${snapshot.selected}` : undefined}>
         {(workspaceNotice || focused && windowNotice) ? <div className="banner" role="status">{workspaceNotice || windowNotice}</div> : null}
         {findOpen ? <FindBar controller={findController} query={findQuery} matchCase={findCase} onQuery={setFindQuery} onCase={setFindCase} onClose={() => findAction('close')}
           grew={!!findQuery && foundAt !== undefined && card.kind === 'open' && (card.size ?? card.opened.size) > foundAt} onRerun={() => {
