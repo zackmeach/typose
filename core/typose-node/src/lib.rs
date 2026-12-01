@@ -514,16 +514,16 @@ enum ImageSource {
     Embedded(std::ops::Range<u64>),
 }
 
-/// Field order is deliberate: generation state drops before its last Raw Arc, charge drops last.
+/// Field order is deliberate: generation state drops before its last Raw Arc, charge drops last (then the hooks' task).
 pub struct PrepareImage {
     pending: Pending,
     raw: Arc<Raw>,
     source: ImageSource,
     generation: u32,
     cancel: Arc<AtomicBool>,
+    _charge: Reservation,
     #[cfg(feature = "test-hooks")]
     _task: hooks::Live,
-    _charge: Reservation,
 }
 
 impl Task for PrepareImage {
@@ -570,9 +570,9 @@ pub struct ImageChunk {
     offset: usize,
     cancel: Arc<AtomicBool>,
     slot: Option<Slot>,
+    _charge: Reservation,
     #[cfg(feature = "test-hooks")]
     _task: hooks::Live,
-    _charge: Reservation,
 }
 
 impl Task for ImageChunk {
