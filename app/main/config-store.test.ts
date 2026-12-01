@@ -49,6 +49,25 @@ it('keeps the entire last good state on parse errors or invalid values and refus
   expect(config.snapshot().parse).toBeUndefined()
 })
 
+it('reads the reading width as a whole number of ch from 40 to 200, 70 when unset, and keeps the last good settings for any other', () => {
+  const { file, store: config } = store('reading-width')
+  expect(config.snapshot().values.reading_width).toBe(70)
+  for (const width of [40, 200]) {
+    writeFileSync(file, `reading_width = ${width}\n`)
+    expect(config.snapshot()).toMatchObject({ values: { reading_width: width } })
+    expect(config.snapshot().error).toBeUndefined()
+  }
+  for (const bad of ['39', '201', '70.5', '"70"']) {
+    writeFileSync(file, `reading_width = ${bad}\n`)
+    expect(config.snapshot()).toMatchObject({ values: { reading_width: 200 }, error: 'Invalid value for reading_width' })
+  }
+  expect(config.update('reading_width', 201, config.snapshot().revision).error).toBe('Invalid settings change')
+  expect(readFileSync(file, 'utf8')).toBe('reading_width = "70"\n')
+  writeFileSync(file, '')
+  expect(config.update('reading_width', 120, config.snapshot().revision)).toMatchObject({ values: { reading_width: 120 } })
+  expect(readFileSync(file, 'utf8')).toContain('reading_width = 120')
+})
+
 it('theme export stays in its fixed directory and rejects traversal, duplicate names and unknown versions', () => {
   const { path, store: config } = store('themes')
   const tokens = { scheme: 'dark', canvas: '#111113', surface: '#1b1b1d', surface_raised: '#232326', border: '#26262a', text: '#ededed', text_secondary: '#a1a1a8', accent: '#8fb0ff' }

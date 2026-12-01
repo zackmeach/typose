@@ -124,6 +124,7 @@ export class VirtualList {
   }
 
   private key(e: KeyboardEvent): void {
+    if (e.target instanceof HTMLInputElement) return // a control in the list (Raw's Width slider) keeps its own keys
     const vp = this.state.geometry.viewport
     const left = (x: number) => () => {
       this.element.scrollLeft = x
