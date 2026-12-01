@@ -2,6 +2,7 @@
 // Copies of an image are recorded in the page and text copies in main, never on the system clipboard; saves go to a
 // folder the test makes, through the test-hooks build's recorded dialog (TYPOSE_TEST_SAVE=record), never a real one.
 import { type ElectronApplication, type Page, expect } from '@playwright/test'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,15 +14,17 @@ const TEX = String.raw`x^2 + \frac{a}{b}`
 const MERMAID = 'flowchart LR\n  A[Source] --> B[Reader]\n'
 const PIXEL = imagePng(24, 12)
 
-/** Image copies, recorded in the page: each item's types, and its PNG's signature, size and decoded size. */
-async function imageCopies(win: Page): Promise<() => Promise<{ types: string[]; head: number[]; bytes: number; width: number; height: number }[]>> {
+/** Image copies, recorded in the page: each item's types, and its PNG's signature, SHA-256 and decoded size. */
+async function imageCopies(win: Page): Promise<() => Promise<{ types: string[]; head: number[]; sha256: string; width: number; height: number }[]>> {
   await win.evaluate(() => {
     const state = window as unknown as { pasted: unknown[] }
     state.pasted = []
     navigator.clipboard.write = async (items: ClipboardItem[]) => {
       const blob = await items[0].getType('image/png')
       const bitmap = await createImageBitmap(blob)
-      state.pasted.push({ types: [...items[0].types], head: [...new Uint8Array(await blob.slice(0, 8).arrayBuffer())], bytes: blob.size, width: bitmap.width, height: bitmap.height })
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))
+      state.pasted.push({ types: [...items[0].types], head: [...new Uint8Array(await blob.slice(0, 8).arrayBuffer())],
+        sha256: [...digest].map(byte => byte.toString(16).padStart(2, '0')).join(''), width: bitmap.width, height: bitmap.height })
     }
   })
   return () => win.evaluate(() => (window as unknown as { pasted: never[] }).pasted)
@@ -37,6 +40,7 @@ const menu = (win: Page) => win.getByRole('menu')
 const item = (win: Page, name: string) => win.getByRole('menuitem', { name, exact: true })
 const items = (win: Page) => menu(win).getByRole('menuitem').allTextContents()
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 
 test('Rendered menus on an embedded image, a diagram and a formula copy, save and say nothing elsewhere', async () => {
   const file = fixture('rendered-menu.md', ['# Menus', '', `![Pixel](data:image/png;base64,${PIXEL.toString('base64')})`, '',
@@ -61,7 +65,7 @@ test('Rendered menus on an embedded image, a diagram and a formula copy, save an
   expect(await axe(win)).toEqual([])
   await item(win, 'Copy image').click()
   await expect(menu(win)).toHaveCount(0)
-  await expect.poll(pasted).toEqual([{ types: ['image/png'], head: PNG, bytes: expect.any(Number), width: 24, height: 12 }])
+  await expect.poll(pasted).toEqual([{ types: ['image/png'], head: PNG, sha256: expect.any(String), width: 24, height: 12 }])
 
   // Save writes exactly that PNG where the dialog answered, once; a cancel writes nothing and says nothing.
   const saved = join(folder, 'pixel.png')
@@ -69,9 +73,7 @@ test('Rendered menus on an embedded image, a diagram and a formula copy, save an
   await image.click({ button: 'right' })
   await item(win, 'Save image as…').click()
   await expect.poll(() => existsSync(saved)).toBe(true)
-  const bytes = readFileSync(saved)
-  expect([...bytes.subarray(0, 8)]).toEqual(PNG)
-  expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20), bytes.length]).toEqual([24, 12, (await pasted())[0].bytes])
+  expect(sha256(readFileSync(saved))).toBe((await pasted())[0].sha256)
   expect(await names()).toEqual(['Pixel.png'])
   await answerSave(app, null)
   await image.click({ button: 'right' })
@@ -156,10 +158,14 @@ test('Rendered menu on a local image copies its path and saves its PNG', async (
   const image = win.getByRole('img', { name: 'Cover', exact: true })
   await expect(image).toHaveAttribute('src', /^blob:/)
   const copied = await recordClipboard(app)
+  const pasted = await imageCopies(win)
   await image.click({ button: 'right' })
   expect(await items(win)).toEqual(['Copy image', 'Copy path', 'Save image as…'])
   await item(win, 'Copy path').click()
   await expect.poll(copied).toEqual([picture])
+  await image.click({ button: 'right' })
+  await item(win, 'Copy image').click()
+  await expect.poll(async () => (await pasted()).length).toBe(1)
   const saved = join(folder, 'cover.png')
   const names = await answerSave(app, saved)
   await image.focus()
@@ -169,7 +175,7 @@ test('Rendered menu on a local image copies its path and saves its PNG', async (
   await win.keyboard.press('Enter')
   await expect.poll(() => existsSync(saved)).toBe(true)
   const bytes = readFileSync(saved)
-  expect([[...bytes.subarray(0, 8)], bytes.readUInt32BE(16), bytes.readUInt32BE(20)]).toEqual([PNG, 24, 12])
+  expect([[...bytes.subarray(0, 8)], bytes.readUInt32BE(16), bytes.readUInt32BE(20), sha256(bytes)]).toEqual([PNG, 24, 12, (await pasted())[0].sha256])
   expect(await names()).toEqual(['rendered-menu-cover.png'])
   expect(l.pageErrors).toEqual([])
   await finish(l)
