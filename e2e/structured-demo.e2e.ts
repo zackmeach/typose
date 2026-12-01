@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { assertNetLog, axe, debugStats, expectReleasedDocuments, finish, fixture, launch, recordClipboard, runCommand, stubOpenDialog, test, type TestHooks } from './app'
+import { assertNetLog, axe, debugStats, expectInfo, expectReleasedDocuments, finish, fixture, launch, recordClipboard, runCommand, stubOpenDialog, test, type TestHooks } from './app'
 import { imageJpeg, imagePng, imageWebp } from './image-fixtures'
 
 async function expectDistinctRows(card: import('@playwright/test').Locator, selector: string): Promise<void> {
@@ -75,7 +75,7 @@ test('JSONL counts every source line once and reports a line cut off mid-string 
   const live = await launch({ hooks: true, file: fixture('structured-truncated.jsonl', source) })
   const card = live.win.getByRole('region', { name: 'Reader card 1' })
   await expect(card.locator('[data-lens="rows"]')).toBeVisible({ timeout: 30_000 })
-  await expect(card.locator('.card-status')).toHaveText('13 lines · 11 parsed · 1 failed · 1 blank')
+  await expectInfo(card, '13 lines · 11 parsed · 1 failed · 1 blank · Generic JSONL')
   const failed = card.locator('.jsonl-entry[data-line="12"]')
   await expect(failed).toContainText('unexpected end of input')
   await expect(failed).not.toContainText('unescaped control')
@@ -109,7 +109,8 @@ test('JSONL Rows is one scrolling list: End reaches line 5,000 and Home line 1, 
   await expect(row(0).locator('.text')).toHaveText('entry 1')
   await expect(row(0).locator('.jsonl-time')).toHaveText('09:00:00.000')
   await expect(card.getByRole('button', { name: /^(Previous|Next) rows$/ })).toHaveCount(0)
-  await expect(card.locator('.card-status')).toHaveText('5,000 lines · 5,000 parsed · 0 failed · 0 blank', { timeout: 30_000 })
+  await expect(card.locator('.card-status')).toHaveAttribute('data-lines', '5000', { timeout: 30_000 })
+  await expectInfo(card, '5,000 lines · 5,000 parsed · 0 failed · 0 blank · Generic JSONL')
   await row(0).locator('.jsonl-row').click()
   await live.win.keyboard.press('End')
   await expect(row(4999).locator('.text')).toHaveText('entry 5000')
@@ -204,7 +205,7 @@ test('JSONL Rows compose readable summaries, tinted type pills and clock times, 
     return next!.y - (detail!.y + detail!.height)
   }).toBeGreaterThanOrEqual(-0.5)
   expect((await row(0).boundingBox())!.height).toBeGreaterThan(64)
-  await expect(card.locator('.card-status')).toHaveText('6 lines · 6 parsed · 0 failed · 0 blank')
+  await expectInfo(card, '6 lines · 6 parsed · 0 failed · 0 blank · Generic JSONL')
   expect(live.pageErrors).toEqual([])
 })
 
@@ -232,7 +233,7 @@ test('a Claude-session-shaped JSONL reads in Rows, Table and Raw without stoppin
   await expect(row(5).locator('.text')).toHaveText('Pier schedule confirmed')
   await expect(row(1).locator('.jsonl-type')).toHaveText('assistant')
   await expect(row(1).locator('.jsonl-time')).toHaveText('09:00:01.250')
-  await expect(card.locator('.card-status')).toHaveText('6 lines · 6 parsed · 0 failed · 0 blank')
+  await expectInfo(card, '6 lines · 6 parsed · 0 failed · 0 blank · claude-code-v1')
   await card.getByRole('tab', { name: 'Table', exact: true }).click()
   await expect(card.locator('.jsonl-table')).toBeVisible()
   await card.getByRole('tab', { name: 'Raw', exact: true }).click()

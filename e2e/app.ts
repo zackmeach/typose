@@ -244,11 +244,22 @@ export async function waitRendered(scope: Page | Locator, timeout = 60_000): Pro
   await expect(scope.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout })
 }
 
-/** Waits until the index reports done (the status shows the line count and encoding), and returns the count. */
+/** Waits until the index reports done and the status has nothing more to say (its `data-lines`), and returns the count. */
 export async function waitIndexed(win: Page | Locator, timeout = 120_000): Promise<number> {
   const status = win.locator('.card-status')
-  await expect(status).toHaveText(/^[\d,]+ lines? · /, { timeout })
-  return Number((await status.textContent())!.split(' ')[0].replaceAll(',', ''))
+  await expect(status).toHaveAttribute('data-lines', /^\d+$/, { timeout })
+  return Number(await status.getAttribute('data-lines'))
+}
+
+/** File info (ⓘ), where the card's line count and encoding are: opens it, waits for each line (a string is the whole
+ *  of one), and closes it, which leaves the focus on ⓘ. */
+export async function expectInfo(scope: Page | Locator, ...lines: (string | RegExp)[]): Promise<void> {
+  const page = 'keyboard' in scope ? scope : scope.page()
+  await scope.getByRole('button', { name: 'File info', exact: true }).click()
+  const info = page.getByRole('dialog', { name: /file info$/i })
+  for (const line of lines) await expect(info.getByText(line, { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(info).toHaveCount(0)
 }
 
 export type LifecycleRecord = { event: string; [k: string]: unknown }

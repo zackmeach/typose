@@ -176,9 +176,11 @@ test('long breadcrumbs preserve the filename and working lens controls through n
       await win.getByRole('tab', { name: 'Rendered', exact: true }).click()
     }
     await expect(win.locator('.md-scroller')).toHaveAttribute('data-ready', '1')
-    await win.keyboard.press('Tab')
-    await win.locator('.card-status').focus()
-    await expect(win.locator('.card-status-tooltip')).toBeVisible()
+    // At rest the status is empty; ⓘ, where the count and encoding are, stays reachable in the header.
+    const info = win.getByRole('button', { name: 'File info', exact: true })
+    await info.focus()
+    await expect(info).toBeFocused()
+    expect(await info.evaluate((el) => el.getBoundingClientRect().right <= document.querySelector('.card-header')!.getBoundingClientRect().right)).toBe(true)
     await win.locator('.md-scroller').focus()
   }
   await win.emulateMedia({ reducedMotion: 'reduce' })
