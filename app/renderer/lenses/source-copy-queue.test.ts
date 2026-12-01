@@ -21,6 +21,22 @@ it('settles an old reservation release before a newer copy can reserve', async (
   read.resolve(); expect(await first).toBe(false); expect(await second).toBe(true)
   expect(order).toEqual(['old reserve', 'old release', 'new reserve', 'new release'])
 })
+it('a held job keeps its place through cancel() and a later run, a selection copy is still cancelled, and none overlap', async () => {
+  const gate = deferred(), started = deferred(), order: string[] = [], queue = new SourceCopyQueue(() => {})
+  let holding = 0, most = 0
+  const enter = (name: string) => { order.push(name); most = Math.max(most, ++holding) }
+  const leave = async () => { holding-- }
+  const running = queue.run('copy', async current => { enter('copy'); started.resolve(); await gate.promise; return current() }, leave)
+  await started.promise
+  const held = queue.hold(async () => { enter('held'); await Promise.resolve(); return 'saved' }, leave)
+  const waiting = queue.run('waiting', async () => { enter('waiting'); return true }, leave) // cancels the running copy
+  queue.cancel() // drops the waiting copy, not the held job
+  const later = queue.run('later', async current => { enter('later'); return current() }, leave)
+  gate.resolve()
+  expect([await running, await held, await waiting, await later]).toEqual([false, 'saved', false, true])
+  expect(order).toEqual(['copy', 'held', 'later'])
+  expect([most, holding]).toEqual([1, 0])
+})
 it('cancels an old clipboard token immediately while confirmation is pending', async () => {
   const confirmation = deferred(), started = deferred(), cancelled: string[] = []
   const queue = new SourceCopyQueue(token => cancelled.push(token)); let copied = false

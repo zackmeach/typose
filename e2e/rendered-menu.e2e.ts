@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { axe, finish, fixture, launch, recordClipboard, test, waitRendered } from './app'
+import { axe, expectReleasedDocuments, finish, fixture, launch, recordClipboard, test, waitRendered } from './app'
 import { imagePng } from './image-fixtures'
 
 const SAVE = { TYPOSE_TEST_SAVE: 'record' }
@@ -97,6 +97,20 @@ test('Rendered menus on an embedded image, a diagram and a formula copy, save an
   await expect(item(win, 'Copy image')).toBeFocused()
   await win.keyboard.press('Enter')
   await expect.poll(async () => (await pasted()).length).toBe(2)
+  // Tab closes it back to the image too. F10 takes the focus to the menu bar, which closes it there.
+  await expect(image).toBeFocused()
+  await win.keyboard.press('Shift+F10')
+  await win.keyboard.press('Tab')
+  await expect(menu(win)).toHaveCount(0)
+  await expect(image).toBeFocused()
+  if (process.platform !== 'darwin') {
+    await win.keyboard.press('Shift+F10')
+    await expect(item(win, 'Copy image')).toBeFocused()
+    await win.keyboard.press('F10')
+    await expect(win.getByRole('menubar').getByRole('menuitem', { name: 'File', exact: true })).toBeFocused()
+    await expect(win.locator('.md-context-menu')).toHaveCount(0)
+    expect(await axe(win)).toEqual([])
+  }
 
   // The diagram: its PNG at twice its laid-out size, its source, and Save.
   await diagram.click({ button: 'right' })
@@ -246,9 +260,12 @@ test('Copy TeX and Copy source give the parser\'s text in a callout, a table cel
   await finish(l)
 })
 
-test('Save as image… saves a diagram slow to draw, by mouse and by keyboard, behind a Copy as image, and the last of two presses', async () => {
+/** The 45-node chain (about 17,000 px wide drawn) and an embedded image. Every encode waits 1.2 s first, so a drawing
+ *  outlives the press's one-second token on any machine; `encodes()` counts the encodes done. `saved` answers the
+ *  dialog with `name` in a temp folder, presses, and checks the PNG written there and its width. */
+async function slowChain(name: string) {
   const chain = 'flowchart LR\n  ' + Array.from({ length: 45 }, (_, i) => `c${i}`).join(' --> ') + '\n'
-  const file = fixture('rendered-menu-chain.md', `# Chain\n\n![Pixel](data:image/png;base64,${PIXEL.toString('base64')})\n\n\`\`\`mermaid\n${chain}\`\`\`\n`)
+  const file = fixture(name, `# Chain\n\n![Pixel](data:image/png;base64,${PIXEL.toString('base64')})\n\n\`\`\`mermaid\n${chain}\`\`\`\n`)
   const folder = mkdtempSync(join(tmpdir(), 'typose-save-'))
   const l = await launch({ file, hooks: true, env: SAVE })
   const { app, win } = l
@@ -258,12 +275,13 @@ test('Save as image… saves a diagram slow to draw, by mouse and by keyboard, b
   await expect(image).toHaveAttribute('src', /^blob:/)
   await expect(diagram.locator('iframe')).toHaveAttribute('sandbox', '', { timeout: 30_000 })
   const pasted = await imageCopies(win)
-  // Every encode waits 1.2 s first: the drawing outlives the press's one-second token on any machine.
   await win.evaluate(() => {
+    const state = window as unknown as { encodes: number }
+    state.encodes = 0
     const encode = OffscreenCanvas.prototype.convertToBlob
     OffscreenCanvas.prototype.convertToBlob = async function (this: OffscreenCanvas, ...args: Parameters<typeof encode>) {
       await new Promise(done => setTimeout(done, 1200))
-      return encode.apply(this, args)
+      try { return await encode.apply(this, args) } finally { state.encodes++ }
     }
   })
   const width = await diagram.locator('iframe').evaluate(frame => Math.ceil(2 * Number(atob(frame.getAttribute('src')!.split(',')[1]).match(/viewBox="([^"]+)"/)![1].split(/\s+/)[2])))
@@ -276,6 +294,12 @@ test('Save as image… saves a diagram slow to draw, by mouse and by keyboard, b
     expect([[...png.subarray(0, 8)], png.readUInt32BE(16)]).toEqual([PNG, expected])
   }
   const saveDiagram = async () => { await diagram.click({ button: 'right' }); await item(win, 'Save as image…').click() }
+  const encodes = () => win.evaluate(() => (window as unknown as { encodes: number }).encodes)
+  return { l, app, win, folder, image, diagram, pasted, saved, saveDiagram, encodes }
+}
+
+test('Save as image… saves a diagram slow to draw, by mouse and by keyboard, behind a Copy as image, and the last of two presses', async () => {
+  const { l, app, win, folder, image, diagram, pasted, saved, saveDiagram } = await slowChain('rendered-menu-chain.md')
   await saved('mouse.png', saveDiagram)
   await saved('keyboard.png', async () => { await diagram.focus(); await win.keyboard.press('Shift+F10'); await win.keyboard.press('End'); await win.keyboard.press('Enter') })
   await saved('queued.png', async () => {
@@ -296,6 +320,46 @@ test('Save as image… saves a diagram slow to draw, by mouse and by keyboard, b
   expect(readdirSync(folder).sort()).toEqual(['keyboard.png', 'mouse.png', 'pixel.png', 'queued.png', 'twice.png'])
   await expect.poll(async () => (await pasted()).length, { timeout: 60_000 }).toBe(1)
   await expect(win.locator('.reader-card .banner[role="status"]')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('a save or an image copy waiting behind a slow drawing keeps its place through a scroll and a Copy as image, and a closed tab\'s save ends', async () => {
+  const { l, app, win, folder, image, diagram, pasted, saved, saveDiagram, encodes } = await slowChain('rendered-menu-chain-queue.md')
+  const twice = async () => { await saveDiagram(); await win.waitForTimeout(300); await saveDiagram() }
+  // A wheel notch while the later of two saves waits: the selection's cancel doesn't drop it.
+  await saved('wheel.png', async () => { await twice(); await win.waitForTimeout(500); await diagram.hover(); await win.mouse.wheel(0, 40) })
+  // A Copy as image after two presses waits behind the save and doesn't drop it: both happen.
+  await saved('copied.png', async () => {
+    await twice()
+    await win.waitForTimeout(300)
+    await diagram.click({ button: 'right' })
+    await item(win, 'Copy as image').click()
+  })
+  await expect.poll(async () => (await pasted()).length, { timeout: 60_000 }).toBe(1)
+  // Copy image on the image, waiting behind a slow save, then a wheel notch: it still copies.
+  await saved('behind.png', async () => {
+    await saveDiagram()
+    await image.click({ button: 'right' })
+    await item(win, 'Copy image').click()
+    await image.hover()
+    await win.mouse.wheel(0, 40)
+  })
+  await expect.poll(async () => (await pasted()).length, { timeout: 60_000 }).toBe(2)
+  expect((await pasted())[1]).toMatchObject({ types: ['image/png'], width: 24, height: 12 })
+  const names = await answerSave(app, join(folder, 'closed.png'))
+  expect(await names()).toEqual(Array(3).fill('diagram.png'))
+  await expect(win.locator('.reader-card .banner[role="status"]')).toHaveCount(0)
+  // A save whose tab closes while it draws ends there: no dialog, no file, and the document's charge all goes.
+  const drawn = await encodes()
+  await saveDiagram()
+  await win.waitForTimeout(300)
+  await win.keyboard.press('ControlOrMeta+W')
+  await expect.poll(encodes, { timeout: 60_000 }).toBe(drawn + 1)
+  await win.waitForTimeout(500)
+  expect(await names()).toEqual(Array(3).fill('diagram.png'))
+  expect(readdirSync(folder).sort()).toEqual(['behind.png', 'copied.png', 'wheel.png'])
+  await expectReleasedDocuments(win)
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })

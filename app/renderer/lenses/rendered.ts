@@ -76,6 +76,8 @@ export class RenderedLens {
   private scheduled = false
   private stopped = false
   private paused = false
+  /** Set by `dispose`: a save still drawing ends without the dialog (`savePng`). */
+  private disposed = false
   /** Set once the reader scrolls, or presses a key, or points: a late page doesn't move them. */
   private moved = false
   private atLine: number | undefined
@@ -404,7 +406,7 @@ export class RenderedLens {
     this.closeMenu?.(false)
     this.copies.cancel()
     this.find.destroy()
-    this.stopped = true
+    this.stopped = this.disposed = true
     this.images.dispose()
     this.outlineResize.disconnect()
     this.offWidth()
@@ -524,13 +526,13 @@ export class RenderedLens {
   }
 
   /** Save image as…: the PNG to main, which asks where (save-image.ts). The press opens the save now, as its token lives
-   *  a second and a wide diagram takes seconds to draw. A failure is said; success, a cancel and a save a later press
-   *  replaced (`latestSave`) aren't. */
+   *  a second and a wide diagram takes seconds to draw. A failure is said; success, a cancel, a save a later press
+   *  replaced (`latestSave`) and one whose lens was disposed (its tab closed) aren't: those two end before the dialog. */
   private async savePng(charge: number, png: () => Promise<Blob>, name: string): Promise<void> {
     const slot = window.typose.beginSave()
     if (!slot) return this.options.notice('Saving needs a click or key press on a Typose control')
     latestSave = slot
-    const replaced = () => latestSave !== slot
+    const replaced = () => latestSave !== slot || this.disposed
     try {
       const result = await this.transient(charge, async () => {
         if (replaced()) return { ok: false as const, reason: '' }
@@ -543,15 +545,14 @@ export class RenderedLens {
     }
   }
 
-  /** `work` in the lens's copy queue, `bytes` of transient memory charged to the copy share until it settles: one copy
-   *  share, so a source copy and this never overlap. The queue's token is the clipboard's; this work holds none. */
+  /** `work` held in the lens's copy queue, `bytes` of transient memory charged to the copy share until it settles: one
+   *  copy share, so a source copy and this never overlap. A selection's cancel (a scroll, a key) doesn't drop it. */
   private transient<T>(bytes: number, work: () => Promise<T>): Promise<T> {
     const owner = this.options.budget, generation = this.opened.gen
-    let result: T | undefined, failure: unknown = new Error('cancelled')
-    return this.copies.run('', async () => {
-      if (!owner || !await owner.reserveCopy(generation, bytes)) { failure = new Error('the memory budget is full'); return false }
-      try { result = await work(); return true } catch (error) { failure = error; return false }
-    }, async () => { await owner?.reserveCopy(generation, 0) }).then(done => { if (!done) throw failure; return result as T })
+    return this.copies.hold(async () => {
+      if (!owner || !await owner.reserveCopy(generation, bytes)) throw new Error('the memory budget is full')
+      return work()
+    }, async () => { await owner?.reserveCopy(generation, 0) })
   }
 
   private async follow(a: HTMLAnchorElement, gesture: LocalGesture): Promise<void> {
