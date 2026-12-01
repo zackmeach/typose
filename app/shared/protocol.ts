@@ -405,13 +405,13 @@ export interface TyposeApi {
   mark(name: StartupMark, t: number): void
   /** Called once, when main has shown the window; main only tells the page under the TYPOSE_MARKS hook (plan C8). */
   onShown(cb: () => void): void
-  /** Called with each command chosen in macOS's native menu, which the page runs as ☰ does (spec §9). Returns the
-   *  unsubscribe. */
+  /** Called with each command chosen in macOS's native menu, which the page runs as the menu bar does (spec §9).
+   *  Returns the unsubscribe. */
   onCommand(cb: (command: Command) => void): () => void
 }
 
-/** The menu's commands (brief §3.2's M1 subset): ☰ on Windows and Linux, the native menu on macOS. */
-export type Command = 'open' | 'browse' | 'palette' | 'settings' | 'shortcuts' | 'theme-light' | 'theme-dark' | 'theme-system' | 'zoom-in' | 'zoom-out' | 'zoom-reset' | 'full-screen' | 'wrap-lines' | 'switch-lens' | 'open-folder' | 'toggle-sidebar' | 'refresh-folders' | 'split-right' | 'close-card' | 'move-tab-right' | 'reload' | 'close-tab' | 'reopen-tab' | 'clear-closed' | 'find' | 'find-next' | 'find-previous' | 'go-to' | 'copy' | 'copy-path' | 'show-in-folder' | 'open-default' | 'print' | 'exit'
+/** The menu's commands (brief §3.2): the menu bar on Windows and Linux, the native menus on macOS. */
+export type Command = 'open' | 'browse' | 'palette' | 'start' | 'settings' | 'shortcuts' | 'theme-light' | 'theme-dark' | 'theme-system' | 'zoom-in' | 'zoom-out' | 'zoom-reset' | 'full-screen' | 'wrap-lines' | 'switch-lens' | 'open-folder' | 'toggle-sidebar' | 'refresh-folders' | 'split-right' | 'close-card' | 'move-tab-right' | 'reload' | 'close-tab' | 'reopen-tab' | 'clear-closed' | 'find' | 'find-next' | 'find-previous' | 'go-to' | 'copy' | 'copy-path' | 'show-in-folder' | 'open-default' | 'print' | 'exit'
 
 /** The renderer's startup marks (plan C8, §5). */
 export const STARTUP_MARKS = [

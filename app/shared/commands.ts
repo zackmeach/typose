@@ -6,6 +6,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
   { id: 'browse', label: 'Browse…' },
   { id: 'open-folder', label: 'Open folder…' },
   { id: 'palette', label: 'Command palette', shortcut: 'Ctrl+K' },
+  { id: 'start', label: 'Start page' },
   { id: 'settings', label: 'Settings', shortcut: 'Ctrl+,' },
   { id: 'toggle-sidebar', label: 'Toggle sidebar', shortcut: 'Ctrl+B' },
   { id: 'split-right', label: 'Split right', shortcut: 'Ctrl+\\' },
@@ -41,6 +42,15 @@ export function commandShortcut(shortcut: string | undefined, mac = false): stri
 /** The palette's section headings; ids not listed here (the palette itself) are not offered. */
 export const COMMAND_GROUPS: readonly { title: 'LENS' | 'VIEW' | 'FILE'; ids: readonly Command[] }[] = [
   { title: 'LENS', ids: ['switch-lens', 'wrap-lines', 'find', 'find-next', 'find-previous', 'go-to', 'copy'] },
-  { title: 'VIEW', ids: ['settings', 'shortcuts', 'toggle-sidebar', 'split-right', 'move-tab-right', 'close-card', 'zoom-in', 'zoom-out', 'zoom-reset', 'full-screen', 'theme-light', 'theme-dark', 'theme-system', 'refresh-folders'] },
+  { title: 'VIEW', ids: ['settings', 'shortcuts', 'start', 'toggle-sidebar', 'split-right', 'move-tab-right', 'close-card', 'zoom-in', 'zoom-out', 'zoom-reset', 'full-screen', 'theme-light', 'theme-dark', 'theme-system', 'refresh-folders'] },
   { title: 'FILE', ids: ['open', 'browse', 'open-folder', 'reload', 'print', 'copy-path', 'show-in-folder', 'open-default', 'close-tab', 'reopen-tab', 'clear-closed', 'exit'] }
+]
+/** The menu bar's menus on Windows and Linux, and macOS's native ones (brief §3.2): each a list of sections, with a
+ *  separator between them. Every command but `browse` (quick open's) is in exactly one (commands.test.ts). */
+export const MENUS: readonly { title: 'File' | 'Edit' | 'View' | 'Help'; sections: readonly (readonly Command[])[] }[] = [
+  { title: 'File', sections: [['open', 'open-folder', 'reload', 'print'], ['copy-path', 'show-in-folder', 'open-default'], ['close-tab', 'reopen-tab', 'clear-closed'], ['settings', 'exit']] },
+  { title: 'Edit', sections: [['copy'], ['find', 'find-next', 'find-previous', 'go-to']] },
+  { title: 'View', sections: [['palette', 'start'], ['toggle-sidebar', 'refresh-folders'], ['switch-lens', 'wrap-lines'], ['split-right', 'move-tab-right', 'close-card'],
+    ['zoom-in', 'zoom-out', 'zoom-reset', 'full-screen'], ['theme-light', 'theme-dark', 'theme-system']] },
+  { title: 'Help', sections: [['shortcuts']] }
 ]

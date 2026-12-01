@@ -1,5 +1,6 @@
 import { type Page, expect } from '@playwright/test'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { FIXTURES, type TestHooks, axe, debugStats, expectReleasedDocuments, finish, fixture, holdReply, killCore, launch, osFocus, pressAsOS, runCommand, stubOpenDialog, test, visibleRows, waitIndexed, waitOpen, waitRendered } from './app'
 import { processMemory } from './memory'
@@ -478,4 +479,63 @@ for (const ax of [false, true]) for (const count of [16, 64]) test(count + ' tab
   await closeTabs(win)
   expect(l.pageErrors).toEqual([])
   await finish(l)
+})
+
+test('Start opens as a tab beside the files, from the title bar and the command; a file opened from it takes its place, and it is never restored', async () => {
+  const MAC = process.platform === 'darwin'
+  const [a, b, c] = ['start-a.txt', 'start-b.txt', 'start-c.txt'].map((name) => fixture(name, name + '\n'))
+  const userData = mkdtempSync(join(tmpdir(), 'typose-start-'))
+  const l = await launch({ file: [a, b], userData })
+  const { app, win } = l
+  await expect(tab(win, 'start-b.txt')).toHaveAttribute('aria-selected', 'true')
+  await waitOpen(win)
+  const tabs = (page: Page) => page.getByRole('tab').evaluateAll((els) => els.map((el) => el.textContent + (el.getAttribute('aria-selected') === 'true' ? ' *' : '')))
+  const start = win.locator('.start-card-panel')
+  // The title bar's icon opens it, or on macOS, which has none, the command.
+  const openStart = () => MAC ? runCommand(win, 'Start page') : win.getByRole('button', { name: 'Start page', exact: true }).click()
+  // After the files, and selected; they stay, and it shows what an empty card shows.
+  await openStart()
+  await expect.poll(() => tabs(win)).toEqual(['start-a.txt', 'start-b.txt', 'Start *'])
+  await expect(start.getByRole('heading', { name: 'Drop files or folders anywhere', exact: true })).toBeVisible()
+  await expect(win.locator('.file-card-panel')).toBeHidden()
+  await expect(win).toHaveTitle('Typose')
+  expect(await axe(win)).toEqual([])
+  // Open file… on it opens the file in its place. (It offers quick open once a file is recent.)
+  await stubOpenDialog(app, c)
+  await expect.poll(() => { try { return JSON.parse(readFileSync(join(userData, 'session.json'), 'utf8')).recents.length } catch { return 0 } }).toBeGreaterThan(0)
+  await start.getByRole('button', { name: /^Open file…/ }).click()
+  await win.getByRole('button', { name: 'Browse…', exact: true }).click()
+  await expect.poll(() => tabs(win)).toEqual(['start-a.txt', 'start-b.txt', 'start-c.txt *'])
+  await waitOpen(win)
+  // From the command too; a recent that is open already is selected, in Start's place.
+  await runCommand(win, 'Start page')
+  await expect.poll(() => tabs(win)).toEqual(['start-a.txt', 'start-b.txt', 'start-c.txt', 'Start *'])
+  await start.getByRole('button', { name: /^start-b\.txt/ }).click()
+  await expect.poll(() => tabs(win)).toEqual(['start-a.txt', 'start-b.txt *', 'start-c.txt'])
+  // Ctrl+W closes a selected Start tab, as the card's ✕ does, and the file under it shows again.
+  await openStart()
+  await win.keyboard.press('ControlOrMeta+W')
+  await expect.poll(() => tabs(win)).toEqual(['start-a.txt', 'start-b.txt *', 'start-c.txt'])
+  await openStart()
+  await start.getByRole('button', { name: 'Close card', exact: true }).click()
+  await expect.poll(() => tabs(win)).toEqual(['start-a.txt', 'start-b.txt *', 'start-c.txt'])
+  await expect(win.locator('.file-card-panel')).toBeVisible()
+  // It is never saved: closed while it shows, the window comes back with its files only.
+  await openStart()
+  await expect.poll(() => tabs(win)).toEqual(['start-a.txt', 'start-b.txt', 'start-c.txt', 'Start *'])
+  expect(l.pageErrors).toEqual([])
+  expect(await finish(l, true)).toEqual({ code: 0, signal: null })
+  const resumed = await launch({ userData })
+  await expect.poll(() => tabs(resumed.win)).toEqual(['start-a.txt', 'start-b.txt *', 'start-c.txt'])
+  // A card with no file shows Start already: the command adds no tab.
+  for (const left of [2, 1, 0]) {
+    await resumed.win.keyboard.press('ControlOrMeta+W')
+    await expect(resumed.win.getByRole('tab')).toHaveCount(left)
+  }
+  await expect(resumed.win.getByRole('button', { name: /^Open file…/ })).toBeVisible()
+  await runCommand(resumed.win, 'Start page')
+  await expect(resumed.win.getByRole('tab')).toHaveCount(0)
+  await expect(resumed.win.locator('.start-card-panel')).toHaveCount(0)
+  expect(resumed.pageErrors).toEqual([])
+  await finish(resumed)
 })

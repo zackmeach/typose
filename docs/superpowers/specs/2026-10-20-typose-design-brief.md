@@ -152,10 +152,10 @@ Remote or URL files; PDFs and images as standalone documents; collaboration and 
 
 ```
 ┌ title bar ─────────────────────────────────────────────────────────────────────┐
-│ ▣ ☰ »                        launch-plan.md — Typose                    ─ ▢ ✕ │  ← Windows/Linux layout
+│ ▣ File Edit View Help »      launch-plan.md — Typose                    ─ ▢ ✕ │  ← Windows/Linux layout
 ├────────────────────────────────────────────────────────────────────────────────┤
 │ canvas                                                                         │
-│ FILES  «     (launch-plan.md ✕) (agent.yaml)    (tasks.csv ✕)                  │  ← tab pills on the canvas
+│ FILES        (launch-plan.md ✕) (agent.yaml)    (tasks.csv ✕)                  │  ← tab pills on the canvas
 │ ▾ pulse ⟳    ╭───────────────────────────────╮ ╭──────────────────────────────╮│
 │   plan.md    │▤ pulse/launch-plan.md [Rnd|Raw]ⓘ│ │▦ pulse/tasks.csv [Grid|Raw] ⓘ││  ← one-row card header
 │   tasks.csv  ├───────────────────────────────┤ ├──────────────────────────────┤│
@@ -168,25 +168,31 @@ The primary reference is [`02-frame-card-pane-header.png`](../../design/refs/02-
 
 ### 3.1 Title bar (40 logical px; the native metrics apply in the native-frame fallback)
 - **Windows:**
-  - Left: the app glyph, **☰ menu** and **»**, the sidebar's one toggle: always shown, its icon showing whether the sidebar is open or hidden.
+  - Left: the app glyph, a button that opens the **Start page** (§7.8); the **menu bar**, File · Edit · View · Help (§3.2); and **»**, the sidebar's one toggle: always shown, its icon showing whether the sidebar is open or hidden. The menu names never wrap or shrink: in a narrow window the title gives way, ending in an ellipsis.
   - Center: the window title, **`<focused file> — Typose`**.
   - Right: native-behaving caption buttons, with Windows 11 **Snap Layouts** on hovering maximize.
 - **macOS:**
   - Native traffic lights inset into the custom bar on the left, followed by **»**.
-  - The **native menu bar** replaces ☰.
+  - The **native menu bar** stands in for the in-window one, with the same menus (§3.2). There is no app glyph: View → Start page opens the Start page.
   - In fullscreen the bar follows system behavior: it hides and reveals on hover.
 - **Linux:**
   - Client-side bar. The button set and side follow `gtk-decoration-layout` (GNOME defaults to close only), and it provides resize edges under Wayland.
-  - Where server-side decorations are forced (e.g. KDE), Typose uses the native title bar, and ☰ » move to the top-left of the canvas.
+  - Where server-side decorations are forced (e.g. KDE), Typose uses the native title bar, and the app glyph, the menu bar and » move to the top-left of the canvas.
 - **Layout per OS:** the bar's content **reflows per OS**. There is no reserved blank space for the other platform's controls.
 - **Drag region:** the whole bar, except its controls.
 
-### 3.2 Menu (☰ on Windows/Linux; native menu bar on macOS)
+### 3.2 Menus (the menu bar on Windows/Linux; the native menu bar on macOS)
+A `|` is a separator between a menu's groups. Each row shows its shortcut at the right; a row that acts on a file is disabled while none is shown.
+
 | Menu | Items |
 |---|---|
-| **File** | Open file… · Open folder… · Reopen closed tab · Reload · Print… · Settings · Exit (Quit on macOS/Linux) |
-| **View** | Toggle sidebar · Split right · Wrap lines · Zoom in / out / reset · Full screen · Command palette |
-| **Help** | Keyboard shortcuts · Report an issue · About Typose |
+| **File** | Open file… · Open folder… · Reload · Print… \| Copy path · Show in folder · Open with default app \| Close tab · Reopen closed tab · Clear recently closed tabs \| Settings · Exit (Quit on Linux) |
+| **Edit** | Copy selection \| Find in file… · Next match · Previous match · Go to line / row… |
+| **View** | Command palette · Start page \| Toggle sidebar · Refresh folders \| Switch lens · Wrap lines \| Split right · Move tab right · Close card \| Zoom in · Zoom out · Reset zoom · Full screen \| Theme: light · Theme: dark · Theme: system |
+| **Help** | Keyboard shortcuts. Report an issue and About Typose are not built. |
+
+- **The menu bar** is a WAI-ARIA menubar. Left and Right move between the names, also while a menu is open, which opens the next one; pointing at another name while a menu is open opens it; Escape closes a menu and returns to its name; F10 or a lone Alt moves the focus to File, and again moves it back. There are no mnemonic letters.
+- **macOS** has the same menus natively: the app menu holds Settings… and Quit (for Exit); File keeps Close Window; Edit keeps the system's items, Undo to Select All, before Copy selection. Show in Finder and Open with default app are left out: a hand-off needs a gesture in the page, which a native menu click is not.
 
 Every shortcut in §7.2 has a menu or on-screen click path **[Z8]**.
 
@@ -693,6 +699,10 @@ See §7.10.
   - **Open file…** (with its Ctrl+O chip) and **Open folder…** buttons. Open folder has no shortcut;
   - **Recent files and folders** (up to 8), each with a format badge and a dimmed path. On first run, this section is omitted.
 - **At rest there's no dashed zone.** While something is dragged over the window, a dashed **accent** outline traces the canvas.
+- **Start page:** the title bar's app glyph (Windows and Linux) and View → Start page (every OS, and the palette) show the same in a **Start** tab of the focused card, after its files, which stay.
+  - Opening a file from it (a recent, Open file…, a drop, quick open) opens the file in its place, and the Start tab goes.
+  - Ctrl+W, its pill's ✕ or the card's ✕ closes it. It is never saved in the session.
+  - A card with no file shows the empty state already, so there it adds no tab.
 
 ### 7.9 File states
 | State | What shows |
@@ -816,7 +826,7 @@ See §7.10.
 - For the Transcript, the session file (`session-7f3a.jsonl`) must be shaped like a **Claude Code session**: user text, then assistant text + thinking + `tool_use` (Read `launch-plan.md`) with its nested `tool_result`, and one collapsed sidechain.
 - Unless noted, each screen comes in **dark and light**.
 
-1. **Main view (Windows):** the title bar with ☰, the sidebar, md **Rendered** | csv **Grid**, and tab pills on the canvas. Start from ref 02, applying the §11 Ignore notes.
+1. **Main view (Windows):** the title bar with the menu bar, the sidebar, md **Rendered** | csv **Grid**, and tab pills on the canvas. Start from ref 02, applying the §11 Ignore notes.
 2. **Link peek:** the `tasks.csv` peek over the md card, with the scrim and full header actions. Include a second variant with the **←** back control.
 3. **JSONL:** **Rows** (one row expanded); **Transcript** for a Claude Code session; and **Transcript** for an OpenAI chat dataset, showing two conversation dividers, a collapsed system prompt and a `tool_calls` call with its nested result.
 4. **Tree:** `agent.yaml` (comments, a tag badge, a collapsed alias) and `schema.json`, with fold counts and indent guides.
