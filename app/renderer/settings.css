@@ -9,8 +9,8 @@
 .workspace-result[aria-selected=true] { background: var(--surface-raised); outline: 1px solid var(--accent); outline-offset: -1px; }
 .workspace-search footer { display: flex; align-items: center; gap: 16px; justify-content: space-between; padding: 10px 16px; border-top: 1px solid var(--border); color: var(--text2); font-size: 11px; }
 .index-status { color: var(--text2); font-size: 11px; padding: 6px 16px; border-top: 1px solid var(--border); max-height: 48px; overflow: auto; }
-/* Settings is a panel over the window, the app behind it undimmed: what shows around it keeps a theme's real colours. */
-.settings-overlay { position: fixed; inset: env(titlebar-area-height, 40px) 0 0; z-index: 30; display: grid; place-items: center; padding: 16px; box-sizing: border-box; }
+/* Settings is a panel over the window, dimmed behind it as behind the link preview and the hand-off sheet. */
+.settings-overlay { position: fixed; inset: env(titlebar-area-height, 40px) 0 0; z-index: 30; display: grid; place-items: center; padding: 16px; box-sizing: border-box; background: rgb(0 0 0 / 48%); }
 .settings-modal { width: min(880px, 100%); height: min(640px, 100%); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 16px 48px rgb(0 0 0 / 45%); overflow: hidden; outline: none; }
 .settings-dialog { height: 100%; outline: none; }
 /* The section list at the left, the section at the right; each scrolls within the panel. */

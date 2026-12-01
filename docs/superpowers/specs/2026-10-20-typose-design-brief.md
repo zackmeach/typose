@@ -690,7 +690,7 @@ See §7.10.
 ### 7.10 Settings [Z5]
 - **Where it opens:** as one centred **panel over the window**, from File → Settings, Ctrl+, (Cmd+, on macOS), the palette or the Settings row at the bottom of the sidebar (§3.4). The section list is at its left and the section at its right. In a small window it fits inside the window and scrolls within.
   - Escape, its ✕, Ctrl+, again or a click outside closes it, and the focus goes back where it was.
-  - The app behind it is not dimmed, so what shows around it keeps a theme's real colors.
+  - The app behind it is dimmed, as behind the app's other dialogs.
 - **Sections:**
   - **Appearance:**
     - a **live preview** at the top: a miniature card with sample md, csv and jsonl that updates as you change values (pattern: [Amie](https://mobbin.com/screens/2b71e067-9630-4408-8a90-095797b68eb8));
