@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { axe, finish, fixture, launch, recordClipboard, test, waitRendered } from './app'
+import { type TestHooks, axe, finish, fixture, launch, recordClipboard, test, waitIndexed, waitRendered } from './app'
 import { imagePng } from './image-fixtures'
 
 const SAVE = { TYPOSE_TEST_SAVE: 'record' }
@@ -257,12 +257,13 @@ test('Copy TeX and Copy source give the parser\'s text in a callout, a table cel
 
 /** The 45-node chain (about 17,000 px wide drawn) and an embedded image, in the selected tab, with `others` open in tabs
  *  before it. Every encode waits 1.2 s first, so a drawing outlives the press's one-second token on any machine.
- *  `saved` answers the dialog with `name` in a temp folder, presses, and checks the PNG written there and its width. */
-async function slowChain(name: string, others: string[] = []) {
+ *  `saved` answers the dialog with `name` in a temp folder, presses, and checks the PNG written there and its width.
+ *  `env` is added to the launch's. */
+async function slowChain(name: string, others: string[] = [], env: Record<string, string> = {}) {
   const chain = 'flowchart LR\n  ' + Array.from({ length: 45 }, (_, i) => `c${i}`).join(' --> ') + '\n'
   const file = fixture(name, `# Chain\n\n![Pixel](data:image/png;base64,${PIXEL.toString('base64')})\n\n\`\`\`mermaid\n${chain}\`\`\`\n`)
   const folder = mkdtempSync(join(tmpdir(), 'typose-save-'))
-  const l = await launch({ file: [...others, file], hooks: true, env: SAVE })
+  const l = await launch({ file: [...others, file], hooks: true, env: { ...SAVE, ...env } })
   const { app, win } = l
   if (others.length) await win.getByRole('tab', { name: new RegExp(name.replace(/\./g, '\\.')) }).click()
   await waitRendered(win)
@@ -350,6 +351,123 @@ test('a save or an image copy waiting behind a slow drawing keeps its place thro
   const names = await answerSave(app, null)
   expect(await names()).toEqual(Array(4).fill('diagram.png'))
   expect(readdirSync(folder).sort()).toEqual(['behind.png', 'copied.png', 'switched.png', 'wheel.png'])
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+/** In the page: whether an encode has finished since this was called, so whether a save still draws. */
+const markDrawn = (win: Page) => win.evaluate(() => {
+  const state = window as unknown as { drawn: boolean }
+  const encode = OffscreenCanvas.prototype.convertToBlob
+  state.drawn = false
+  OffscreenCanvas.prototype.convertToBlob = async function (this: OffscreenCanvas, ...args: Parameters<typeof encode>) {
+    const blob = await encode.apply(this, args)
+    state.drawn = true
+    return blob
+  }
+})
+const drawn = (win: Page) => win.evaluate(() => (window as unknown as { drawn: boolean }).drawn)
+
+/** The renderer's charge in the ledger (debug stats' `rendererCache`) over what it was when this was called, sampled in
+ *  the page every 25 ms with whether the save had drawn. `stop` ends the sampling. */
+async function sampleCharge(win: Page): Promise<(stop?: boolean) => Promise<{ charge: number; drawn: boolean }[]>> {
+  await win.evaluate(async () => {
+    const state = window as unknown as { typoseTest: TestHooks; drawn: boolean; sampling: boolean; samples: { charge: number; drawn: boolean }[] }
+    const charged = async () => (await state.typoseTest.core.call('debugStats', {}) as { ledger: { rendererCache: number } }).ledger.rendererCache
+    const base = await charged()
+    state.samples = []
+    state.sampling = true
+    void (async () => {
+      while (state.sampling) {
+        state.samples.push({ charge: await charged() - base, drawn: state.drawn })
+        await new Promise(done => setTimeout(done, 25))
+      }
+    })()
+  })
+  return (stop = false) => win.evaluate(stop => {
+    const state = window as unknown as { sampling: boolean; samples: { charge: number; drawn: boolean }[] }
+    if (stop) state.sampling = false
+    return state.samples
+  }, stop)
+}
+
+test('Print pressed while a save draws waits for it: the save keeps its charge while it draws and is written, then Print is sent', async () => {
+  const { l, app, win, saved, saveDiagram } = await slowChain('rendered-menu-chain-print.md', [], { TYPOSE_TEST_PRINT: '1' })
+  await waitIndexed(win)
+  await markDrawn(win)
+  const card = win.getByRole('region', { name: 'Reader card 1' })
+  const samples = await sampleCharge(win)
+  await saved('printed.png', async () => {
+    await saveDiagram()
+    await expect.poll(async () => (await samples()).at(-1)?.charge).toBeGreaterThan(0)
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('command', 'print'))
+    const sheet = card.getByRole('dialog', { name: 'Print rendered-menu-chain-print.md' })
+    await sheet.getByRole('button', { name: 'Continue to print…' }).click()
+    // It waits, and says it is preparing, while the save still draws.
+    await expect(sheet.getByRole('status').filter({ hasText: 'Preparing print document' })).toBeVisible()
+    expect(await drawn(win)).toBe(false)
+  })
+  await expect(card.getByRole('status').filter({ hasText: 'Print job sent' })).toBeVisible({ timeout: 30_000 })
+  await expect.poll(async () => (await samples()).at(-1)?.charge).toBe(0)
+  const all = await samples(true)
+  const from = all.findIndex(sample => sample.charge > 0), to = all.findIndex(sample => sample.drawn)
+  // Every sample while the save drew holds its charge: Print, pressed in that time, took none of it.
+  const charge = all[from].charge, drawing = all.slice(from, to).map(sample => sample.charge)
+  expect([drawing.length > 10, Math.min(...drawing), Math.max(...drawing)]).toEqual([true, charge, charge])
+  await expect(card.getByRole('status').filter({ hasText: /failed/ })).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('a save and a Copy as image still waiting behind a drawing when their tab is switched away from end without a word', async () => {
+  const other = fixture('rendered-menu-other.md', '# Other\n\nText.\n')
+  const { l, app, win, folder, diagram, pasted, saveDiagram } = await slowChain('rendered-menu-chain-switch.md', [other])
+  const names = await answerSave(app, join(folder, 'waiting.png'))
+  const copyAsImage = async () => { await diagram.click({ button: 'right' }); await item(win, 'Copy as image').click() }
+  await copyAsImage()
+  await saveDiagram()
+  await copyAsImage()
+  await win.waitForTimeout(300)
+  await win.getByRole('tab', { name: /rendered-menu-other\.md/ }).click()
+  // The copy that was drawing goes on; the save and the copy behind it end with no dialog, no copy and no notice.
+  await expect.poll(async () => (await pasted()).length, { timeout: 60_000 }).toBe(1)
+  await win.waitForTimeout(1000)
+  expect([await names(), readdirSync(folder), (await pasted()).length]).toEqual([[], [], 1])
+  await expect(win.locator('.reader-card .banner[role="status"]')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('a text copy behind a slow save says it is preparing while it waits, and a wheel notch while it waits cancels it', async () => {
+  const { l, app, win, saved, saveDiagram } = await slowChain('rendered-menu-chain-copy.md')
+  const copied = await recordClipboard(app)
+  const asked = () => app.evaluate(() => (globalThis as { typoseSaveNames?: string[] }).typoseSaveNames ?? [])
+  const status = win.locator('.md-copy-status')
+  const heading = win.locator('.md-column h1 [data-source-map]').first()
+  // Said while the save hasn't reached its dialog, so while the copy waits; the text comes once the save is done.
+  await saved('first.png', async () => {
+    await saveDiagram()
+    await heading.dblclick()
+    await win.keyboard.press('ControlOrMeta+c')
+    await expect(status).toHaveText('Preparing source copy…')
+    expect([await asked(), await copied()]).toEqual([[], []])
+  })
+  await expect.poll(copied).toEqual(['Chain'])
+  await expect(status).toHaveText('Copied source text')
+  // A wheel notch while it waits: "Copy cancelled" at once, and nothing is copied after the save.
+  await saved('second.png', async () => {
+    await saveDiagram()
+    await heading.dblclick()
+    await win.keyboard.press('ControlOrMeta+c')
+    await expect(status).toHaveText('Preparing source copy…')
+    await heading.hover()
+    await win.mouse.wheel(0, 40)
+    await expect(status).toHaveText('Copy cancelled')
+    expect(await asked()).toEqual(['diagram.png'])
+  })
+  await win.waitForTimeout(500)
+  expect(await copied()).toEqual(['Chain'])
+  await expect(status).toHaveText('Copy cancelled')
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })

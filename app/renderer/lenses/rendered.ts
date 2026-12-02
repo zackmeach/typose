@@ -24,6 +24,9 @@ export { renderedCharge } from './rendered-charge'
  *  replaced ends without drawing or sending, and without a notice, so the later one goes through. */
 let latestSave: string | undefined
 
+/** How a held save or image copy ends when its lens was disposed before its turn: nothing reserved, nothing said. */
+const DROPPED = new Error('dropped')
+
 /** What shows behind a diagram's frame on screen. Mermaid's page has no color scheme of its own, so under the app's dark
  *  one Chromium backs the frame with the light canvas, white; otherwise the frame is clear over its block. */
 function backgroundBehind(frame: Element): string {
@@ -75,6 +78,8 @@ export class RenderedLens {
   private readonly blocks: number
   private scheduled = false
   private stopped = false
+  /** Set by `dispose`; a held job that hasn't started by then ends there (`transient`). */
+  private disposed = false
   private paused = false
   /** Set once the reader scrolls, or presses a key, or points: a late page doesn't move them. */
   private moved = false
@@ -263,8 +268,9 @@ export class RenderedLens {
       const selected = renderedSelection(this.column, window.getSelection())
       return selected?.start === start && selected?.end === end
     }
-    // The queue starts this copy only once the one it cancelled has released its share, and only then says so: one
-    // cancelled while it waits leaves the last copy's status standing.
+    // Said as it queues, as it may wait behind a drawing or a print, and again as it starts: the queue starts it only
+    // once the copy it cancelled has released its share, and that one may have said "Copy cancelled" since.
+    this.copyStatus.textContent = 'Preparing source copy…'
     return this.copies.run(token, async (current, signal) => {
       this.copyStatus.textContent = 'Preparing source copy…'
       try {
@@ -285,7 +291,7 @@ export class RenderedLens {
         if (!signal.aborted) this.copyStatus.textContent = error instanceof Error ? `Copy failed · ${error.message}` : 'Copy failed'
         return false
       }
-    }, async () => { await owner.reserveCopy(generation, 0) })
+    }, async () => { await owner.reserveCopy(generation, 0) }, () => { this.copyStatus.textContent = 'Copy cancelled' })
   }
 
   printPlan(): PrintPlan {
@@ -294,7 +300,13 @@ export class RenderedLens {
       allFits: this.indexed && pages <= MAX_PRINT_PAGES && this.opened.size <= MAX_PRINT_BYTES }
   }
 
-  async printRange(start: number, end: number, signal: AbortSignal): Promise<PrintPayload> {
+  /** Print holds the copy share from its first reservation to its `release`, as one job in the copy queue: it waits for
+   *  a copy, a drawing or a print before it, and one after it waits for its release. */
+  printRange(start: number, end: number, signal: AbortSignal): Promise<PrintPayload> {
+    return this.copies.holdUntilReleased(() => this.buildPrint(start, end, signal))
+  }
+
+  private async buildPrint(start: number, end: number, signal: AbortSignal): Promise<PrintPayload> {
     const generation = this.opened.gen
     const current = () => !signal.aborted && !this.stopped && !this.paused && this.indexed && this.options.budget?.current(generation) !== false
     if (!current() || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end > this.totalLines)
@@ -402,6 +414,7 @@ export class RenderedLens {
   /** `release` is Raw's. Closing the document releases the reservation; a lens switch must not zero it first. */
   dispose(_release = true): void {
     this.closeMenu?.(false)
+    this.disposed = true
     this.copies.cancel()
     this.find.destroy()
     this.stopped = true
@@ -504,14 +517,15 @@ export class RenderedLens {
     let written!: () => void
     const settled = new Promise<void>(done => { written = done })
     // The write is asked for in the press, with the PNG to come; the charge is held until the write settles.
+    let dropped = false
     const blob = new Promise<Blob>((ready, failed) => {
       this.transient(charge, async () => {
         ready(await png())
         await settled
-      }).catch(failed)
+      }).catch(error => { dropped = error === DROPPED; failed(error) })
     })
     navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
-      .catch(error => this.options.notice(`Copy failed · ${error instanceof Error ? error.message : String(error)}`))
+      .catch(error => { if (!dropped) this.options.notice(`Copy failed · ${error instanceof Error ? error.message : String(error)}`) })
       .finally(written)
   }
 
@@ -539,18 +553,23 @@ export class RenderedLens {
       })
       if (!result.ok && result.reason) this.options.notice(result.reason)
     } catch (error) {
-      if (!replaced()) this.options.notice(`Save failed · ${error instanceof Error ? error.message : String(error)}`)
+      if (error !== DROPPED && !replaced()) this.options.notice(`Save failed · ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
   /** `work` held in the lens's copy queue, `bytes` of transient memory charged to the copy share until it settles: one
-   *  copy share, so a source copy and this never overlap. A selection's cancel (a scroll, a key) doesn't drop it. */
+   *  copy share, so a source copy, a print and this never overlap. A selection's cancel (a scroll, a key) doesn't drop it.
+   *  One whose lens was disposed (its tab switched away from or closed) before its turn ends there, rejecting with
+   *  `DROPPED`, without reserving or releasing anything. */
   private transient<T>(bytes: number, work: () => Promise<T>): Promise<T> {
     const owner = this.options.budget, generation = this.opened.gen
+    let dropped = false
     return this.copies.hold(async () => {
+      dropped = this.disposed
+      if (dropped) throw DROPPED
       if (!owner || !await owner.reserveCopy(generation, bytes)) throw new Error('the memory budget is full')
       return work()
-    }, async () => { await owner?.reserveCopy(generation, 0) })
+    }, async () => { if (!dropped) await owner?.reserveCopy(generation, 0) })
   }
 
   private async follow(a: HTMLAnchorElement, gesture: LocalGesture): Promise<void> {
