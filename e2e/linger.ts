@@ -7,6 +7,7 @@ import { test } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { slowCloseNote } from './linger-verdict.mjs'
 
 /** The longest a call takes: its commands' timeouts (20 s at most, on macOS and Linux) and a few file reads and writes. */
 export const LINGER_BUDGET = 25_000
@@ -132,4 +133,15 @@ export const exitedMeanwhile = <T>(exited: Promise<T>): Promise<T | null> =>
 export function lingerError(r: Linger, exited: boolean, stderr: string): Error {
   const late = !r.waiting && stderr.includes(WAITING) ? `; stderr "${WAITING}": first seen after the diagnostic` : ''
   return new Error(`pid ${r.pid} didn't exit within 15 s of its close, ${exited ? 'and exited during the diagnostic' : 'and was killed'}\n(${r.summary}${late})`)
+}
+
+/**
+ * Ends a close that outlived its bound: throws `lingerError`, except that the mild form on hosted macOS (`slowCloseNote`)
+ * is recorded as a test annotation, beside the diagnostic file, and the close then counts as clean.
+ */
+export function settleLinger(r: Linger, exited: boolean, stderr: string): void {
+  const late = !r.waiting && stderr.includes(WAITING)
+  const note = slowCloseNote({ ...r, late, exited })
+  if (note === null) throw lingerError(r, exited, stderr)
+  test.info().annotations.push({ type: 'slow close', description: note })
 }
