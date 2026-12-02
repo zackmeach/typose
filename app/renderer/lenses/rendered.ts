@@ -1,4 +1,4 @@
-import { MAX_CLIPBOARD_BYTES, MAX_PRINT_BYTES, MAX_PRINT_PAGES, type Limits, type MdBuild, type MdItem, type Opened } from '../../shared/protocol'
+import { MAX_CLIPBOARD_BYTES, MAX_PNG_BYTES, MAX_PRINT_BYTES, MAX_PRINT_PAGES, type Limits, type MdBuild, type MdItem, type Opened } from '../../shared/protocol'
 import { type CoreClient, CoreCallError, testHooks } from '../core'
 import { renderedCharge } from './rendered-charge'
 import { viewportCap } from './raw'
@@ -12,11 +12,31 @@ import { utf8ByteLength } from './grid-interactions'
 import { copySourceSpan } from './source-copy'
 import { SourceCopyQueue } from './source-copy-queue'
 import { renderedSelection } from './rendered-selection'
-import { markdownExtras } from './markdown-extras'
+import { type MenuItem, MAX_DIAGRAM_PIXELS, diagramPixels, diagramPng, diagramSvg, openMenu } from './rendered-menu'
+import { markdownExtras, parsedText } from './markdown-extras'
 import { iconElement } from '../icons'
+import { onReadingWidth, widthSlider } from '../reading-width'
 import '../markdown-extras.css'
 
 export { renderedCharge } from './rendered-charge'
+
+/** The save the last Save press opened, in any Rendered lens. Main keeps one (save-image.ts): a save a later press
+ *  replaced ends without drawing or sending, and without a notice, so the later one goes through. */
+let latestSave: string | undefined
+
+/** How a held save or image copy ends when its lens was disposed before its turn: nothing reserved, nothing said. */
+const DROPPED = new Error('dropped')
+
+/** What shows behind a diagram's frame on screen. Mermaid's page has no color scheme of its own, so under the app's dark
+ *  one Chromium backs the frame with the light canvas, white; otherwise the frame is clear over its block. */
+function backgroundBehind(frame: Element): string {
+  if (getComputedStyle(frame).colorScheme.includes('dark')) return '#ffffff'
+  for (let node: Element | null = frame; node; node = node.parentElement) {
+    const color = getComputedStyle(node).backgroundColor
+    if (color && color !== 'transparent' && !/^rgba\(.*,\s*0\)$/.test(color)) return color
+  }
+  return '#ffffff'
+}
 
 /** A link with nothing to open: a dashed grey underline (markdown-extras.css), and the target in its tooltip. */
 function unresolved(a: HTMLElement, target: string): void {
@@ -58,6 +78,8 @@ export class RenderedLens {
   private readonly blocks: number
   private scheduled = false
   private stopped = false
+  /** Set by `dispose`; a held job that hasn't started by then ends there (`transient`). */
+  private disposed = false
   private paused = false
   /** Set once the reader scrolls, or presses a key, or points: a late page doesn't move them. */
   private moved = false
@@ -79,6 +101,9 @@ export class RenderedLens {
   private readonly outlineNav: HTMLElement
   private extras = Promise.resolve()
   private readonly outlineResize: ResizeObserver
+  private readonly slider = widthSlider()
+  private readonly offWidth: () => void
+  private closeMenu: ((restore: boolean) => void) | undefined
 
   constructor(
     host: HTMLElement,
@@ -109,19 +134,27 @@ export class RenderedLens {
     outline.append(summary, this.outlineNav)
     outline.hidden = true
     this.outline = outline
+    // The rail takes its own column once the card holds the column's width and the rail's 232px: 936px at the default
+    // 70ch, wider or narrower with the reading width.
     const outlineLayout = () => {
-      this.scroller.dataset.outlineColumn = outline.open && this.scroller.clientWidth >= 936 ? '1' : '0'
+      this.scroller.dataset.outlineColumn = outline.open && this.scroller.clientWidth >= Math.floor(Number.parseFloat(getComputedStyle(this.column).maxWidth) + 232) ? '1' : '0'
     }
     outline.addEventListener('toggle', outlineLayout)
     this.outlineResize = new ResizeObserver(outlineLayout)
     this.outlineResize.observe(this.scroller)
+    this.offWidth = onReadingWidth(outlineLayout)
     this.copyStatus = Object.assign(document.createElement('div'), { className: 'md-copy-status' })
     this.copyStatus.setAttribute('role', 'status')
-    this.scroller.append(outline, this.column, this.copyStatus)
+    const corner = Object.assign(document.createElement('div'), { className: 'lens-corner' })
+    corner.append(this.slider.element, outline)
+    this.scroller.append(corner, this.column, this.copyStatus)
     host.append(this.scroller)
     this.element = this.scroller
     this.find = new RenderedFind(this.scroller, this.column, () => this.cursor >= this.blocks, options.budget, opened.gen)
     this.images = new RenderedImages(this.scroller, core, opened, options.budget, options.onFrozen)
+    this.images.focusable = true
+    this.scroller.addEventListener('contextmenu', this.onMenu)
+    this.scroller.addEventListener('keydown', event => { if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') this.onMenu(event) })
     // Every link click, including one a key fires. `href="#"` would otherwise jump. Capture, so it runs first.
     this.scroller.addEventListener('click', this.onLink, true)
     this.scroller.addEventListener('auxclick', this.onLink, true)
@@ -235,8 +268,9 @@ export class RenderedLens {
       const selected = renderedSelection(this.column, window.getSelection())
       return selected?.start === start && selected?.end === end
     }
-    // The queue starts this copy only once the one it cancelled has released its share, and only then says so: one
-    // cancelled while it waits leaves the last copy's status standing.
+    // Said as it queues, as it may wait behind a drawing or a print, and again as it starts: the queue starts it only
+    // once the copy it cancelled has released its share, and that one may have said "Copy cancelled" since.
+    this.copyStatus.textContent = 'Preparing source copy…'
     return this.copies.run(token, async (current, signal) => {
       this.copyStatus.textContent = 'Preparing source copy…'
       try {
@@ -257,7 +291,7 @@ export class RenderedLens {
         if (!signal.aborted) this.copyStatus.textContent = error instanceof Error ? `Copy failed · ${error.message}` : 'Copy failed'
         return false
       }
-    }, async () => { await owner.reserveCopy(generation, 0) })
+    }, async () => { await owner.reserveCopy(generation, 0) }, () => { this.copyStatus.textContent = 'Copy cancelled' })
   }
 
   printPlan(): PrintPlan {
@@ -266,7 +300,13 @@ export class RenderedLens {
       allFits: this.indexed && pages <= MAX_PRINT_PAGES && this.opened.size <= MAX_PRINT_BYTES }
   }
 
-  async printRange(start: number, end: number, signal: AbortSignal): Promise<PrintPayload> {
+  /** Print holds the copy share from its first reservation to its `release`, as one job in the copy queue: it waits for
+   *  a copy, a drawing or a print before it, and one after it waits for its release. */
+  printRange(start: number, end: number, signal: AbortSignal): Promise<PrintPayload> {
+    return this.copies.holdUntilReleased(() => this.buildPrint(start, end, signal))
+  }
+
+  private async buildPrint(start: number, end: number, signal: AbortSignal): Promise<PrintPayload> {
     const generation = this.opened.gen
     const current = () => !signal.aborted && !this.stopped && !this.paused && this.indexed && this.options.budget?.current(generation) !== false
     if (!current() || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end > this.totalLines)
@@ -347,6 +387,7 @@ export class RenderedLens {
 
   /** Keep this generation's DOM, but stop paging and alignment while Raw is on screen. */
   pause(): void {
+    this.closeMenu?.(false)
     this.find.close()
     this.remember()
     this.paused = true
@@ -372,11 +413,15 @@ export class RenderedLens {
 
   /** `release` is Raw's. Closing the document releases the reservation; a lens switch must not zero it first. */
   dispose(_release = true): void {
+    this.closeMenu?.(false)
+    this.disposed = true
     this.copies.cancel()
     this.find.destroy()
     this.stopped = true
     this.images.dispose()
     this.outlineResize.disconnect()
+    this.offWidth()
+    this.slider.dispose()
     this.placeGen++
     this.flight?.abort()
     this.scroller.removeEventListener('click', this.onLink, true)
@@ -396,6 +441,135 @@ export class RenderedLens {
     if (e.type === 'click' && (!(e instanceof MouseEvent) || e.button === 0)) void this.follow(a, {
       mode: e instanceof MouseEvent && (e.ctrlKey || e.metaKey) ? 'tab' : e instanceof MouseEvent && e.shiftKey ? 'side' : 'peek', trigger: a
     })
+  }
+
+  /** Rendered's right-click menu (brief §5.2), on a shown image, a drawn diagram or a formula; anywhere else there is
+   *  none. Shift+F10 and the Menu key open it on the focused image or diagram. */
+  private onMenu = (event: MouseEvent | KeyboardEvent): void => {
+    const at = event.target instanceof Element ? event.target : null
+    const image = at?.closest('.tp-img'), shown = image ? this.images.shown(image) : undefined
+    const diagram = shown ? null : at?.closest<HTMLElement>('.md-diagram'), frame = diagram?.querySelector('iframe')
+    const formula = shown || frame ? null : at?.closest<HTMLElement>('.tp-math')
+    const element = shown?.image ?? (frame ? diagram : formula)
+    if (!element || this.stopped || this.paused) return
+    event.preventDefault()
+    const [label, items] = shown ? ['Image actions', this.imageItems(shown)] : frame ? ['Diagram actions', this.diagramItems(diagram!, frame)] : ['Formula actions', this.formulaItems(formula!)]
+    const box = element.getBoundingClientRect()
+    const [x, y] = event instanceof MouseEvent ? [event.clientX, event.clientY] : [box.left + 8, box.top + 8]
+    this.closeMenu?.(false)
+    this.closeMenu = openMenu(this.scroller.parentElement!, label, items, x, y, formula ? this.scroller : element, () => { this.closeMenu = undefined })
+  }
+
+  private imageItems({ image, blob, src, alt }: { image: HTMLImageElement; blob: Blob; src?: string; alt: string }): MenuItem[] {
+    // The file saved is a PNG, whatever the source's format: the name suggested is the source's stem, or the alt text.
+    let stem = src?.split(/[\\/]/).pop() ?? ''
+    try { stem = decodeURIComponent(stem) } catch { /* kept as written */ }
+    const name = src === undefined ? alt : stem.replace(/\.[^.]*$/, '')
+    return [
+      // Transient: the PNG's bytes, and the bitmap the clipboard decodes them to, 4 bytes a pixel.
+      { label: 'Copy image', gesture: 'copy', run: () => this.copyImage(blob.size + 4 * image.naturalWidth * image.naturalHeight, async () => blob) },
+      ...src === undefined ? [] : [{ label: 'Copy path', gesture: 'handoff' as const, run: () => void this.copyPath(src) }],
+      // Transient: the bytes for main, and their message.
+      { label: 'Save image as…', gesture: 'handoff', run: () => void this.savePng(2 * blob.size, async () => blob, name) }
+    ]
+  }
+
+  private diagramItems(diagram: HTMLElement, frame: HTMLIFrameElement): MenuItem[] {
+    const drawn = diagramSvg(frame), pixels = drawn ? diagramPixels(drawn) : 0
+    const off = !drawn ? 'no drawing to copy' : pixels > MAX_DIAGRAM_PIXELS ? 'over the 16.8-megapixel limit' : undefined
+    // Transient: the canvas and the SVG's raster, 4 bytes a pixel each; the PNG, its bytes for main and their message.
+    // It covers the clipboard's PNG and its decoded bitmap after the drawing is done.
+    const charge = 8 * pixels + 3 * Math.min(MAX_PNG_BYTES, 4 * pixels + (64 << 10))
+    const png = () => diagramPng(drawn!, backgroundBehind(frame))
+    const source = parsedText.get(diagram)
+    return [
+      { label: 'Copy as image', gesture: 'copy', off, run: () => this.copyImage(charge, png) },
+      { label: 'Copy source', gesture: 'copy', off: source ? undefined : 'no source to copy', run: () => this.copyParsed(source!) },
+      { label: 'Save as image…', gesture: 'handoff', off, run: () => void this.savePng(charge, png, 'diagram') }
+    ]
+  }
+
+  private formulaItems(formula: HTMLElement): MenuItem[] {
+    const tex = parsedText.get(formula) ?? formula.textContent ?? '' // its text until KaTeX has drawn it
+    return [{ label: 'Copy TeX', gesture: 'copy', off: tex ? undefined : 'no source to copy', run: () => this.copyParsed(tex) }]
+  }
+
+  /** Copy TeX, Copy source: the parser's text, through the text copy. It is the source between the delimiters or inside
+   *  the fence, less a container's marks (a quote's `>`, a list's indent, a table's `\`) and the indent Markdown drops
+   *  from a line (a tab after a `>` reads as spaces), with LF line endings. */
+  private copyParsed(text: string): void {
+    this.copies.cancel()
+    const token = window.typose.beginClipboardWrite()
+    if (!token) { this.copyStatus.textContent = 'Copy unavailable · use the reader Copy command'; return }
+    void window.typose.writeClipboardText(text, token).then(copied => {
+      this.copyStatus.textContent = copied ? 'Copied source text' : 'Copy failed · the clipboard write was rejected'
+    })
+  }
+
+  /** Copy image: the PNG through the page's own clipboard, under its sanitized-write permission, as the sidebar's Copy
+   *  path writes its text (handoff.ts). The check for a trusted Copy press (the preload's clipboard token) is the page's
+   *  own; main sees no token. `charge` is held from before the PNG exists until the clipboard has read it. Only a
+   *  failure is said. */
+  private copyImage(charge: number, png: () => Promise<Blob>): void {
+    const token = window.typose.beginClipboardWrite()
+    if (!token) return this.options.notice('Copy unavailable · use the menu with a click or a key')
+    window.typose.cancelClipboardWrite(token) // main's text writer takes no image: the page's clipboard writes it
+    let written!: () => void
+    const settled = new Promise<void>(done => { written = done })
+    // The write is asked for in the press, with the PNG to come; the charge is held until the write settles.
+    let dropped = false
+    const blob = new Promise<Blob>((ready, failed) => {
+      this.transient(charge, async () => {
+        ready(await png())
+        await settled
+      }).catch(error => { dropped = error === DROPPED; failed(error) })
+    })
+    navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+      .catch(error => { if (!dropped) this.options.notice(`Copy failed · ${error instanceof Error ? error.message : String(error)}`) })
+      .finally(written)
+  }
+
+  /** Copy path: main has the core host resolve the image's own source, and checks the path as a hand-off's. */
+  private async copyPath(src: string): Promise<void> {
+    const session = this.options.budget?.session
+    const result = session === undefined ? { ok: false as const, reason: 'Copy path is unavailable here' }
+      : await window.typose.copyImagePath({ session, doc: this.opened.doc, gen: this.opened.gen, src })
+    if (!result.ok && result.reason) this.options.notice(result.reason)
+  }
+
+  /** Save image as…: the PNG to main, which asks where (save-image.ts). The press opens the save now, as its token lives
+   *  a second and a wide diagram takes seconds to draw. A failure is said; success, a cancel and a save a later press
+   *  replaced (`latestSave`) aren't. */
+  private async savePng(charge: number, png: () => Promise<Blob>, name: string): Promise<void> {
+    const slot = window.typose.beginSave()
+    if (!slot) return this.options.notice('Saving needs a click or key press on a Typose control')
+    latestSave = slot
+    const replaced = () => latestSave !== slot
+    try {
+      const result = await this.transient(charge, async () => {
+        if (replaced()) return { ok: false as const, reason: '' }
+        const bytes = new Uint8Array(await (await png()).arrayBuffer())
+        return replaced() ? { ok: false as const, reason: '' } : window.typose.saveImage(bytes, name, slot)
+      })
+      if (!result.ok && result.reason) this.options.notice(result.reason)
+    } catch (error) {
+      if (error !== DROPPED && !replaced()) this.options.notice(`Save failed · ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /** `work` held in the lens's copy queue, `bytes` of transient memory charged to the copy share until it settles: one
+   *  copy share, so a source copy, a print and this never overlap. A selection's cancel (a scroll, a key) doesn't drop it.
+   *  One whose lens was disposed (its tab switched away from or closed) before its turn ends there, rejecting with
+   *  `DROPPED`, without reserving or releasing anything. */
+  private transient<T>(bytes: number, work: () => Promise<T>): Promise<T> {
+    const owner = this.options.budget, generation = this.opened.gen
+    let dropped = false
+    return this.copies.hold(async () => {
+      dropped = this.disposed
+      if (dropped) throw DROPPED
+      if (!owner || !await owner.reserveCopy(generation, bytes)) throw new Error('the memory budget is full')
+      return work()
+    }, async () => { if (!dropped) await owner?.reserveCopy(generation, 0) })
   }
 
   private async follow(a: HTMLAnchorElement, gesture: LocalGesture): Promise<void> {

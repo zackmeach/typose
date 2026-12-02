@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { axe, finish, fixture, launch, runCommand, stubOpenDialog, test } from './app'
-import { SHOW } from './menu-fixture'
+import { OPEN_WITH, SHOW } from './menu-fixture'
 import { emptySession } from '../app/shared/session'
 
 /** The core refuses folder browsing off Windows, so a root (and quick open's files in one) exists only there. */
@@ -216,7 +216,7 @@ test('palette groups commands under LENS, VIEW and FILE; quick open separates RE
   await expect(palette.getByRole('group').nth(0).getByRole('option', { name: /Switch lens/ })).toBeVisible()
   await expect(palette.getByRole('group').nth(2).getByRole('option', { name: /Open folder/ })).toBeVisible()
   await expect(palette.getByRole('group').nth(2).getByRole('option', { name: SHOW })).toBeVisible()
-  await expect(palette.getByRole('group').nth(2).getByRole('option', { name: /Open with default app/ })).toBeVisible()
+  await expect(palette.getByRole('group').nth(2).getByRole('option', { name: OPEN_WITH })).toBeVisible()
   await live.win.keyboard.press('Escape')
   if (FOLDERS) {
     await stubOpenDialog(live.app, root, 'folder-dialog')
@@ -247,7 +247,7 @@ test('a file or folder that failed to open is not recorded as a recent', async (
   await expect(live.win.getByRole('tab', { name: 'no-such-file.md', exact: true })).toBeVisible()
   const folderDialog = (path: string) => stubOpenDialog(live.app, path, 'folder-dialog')
   await folderDialog(missingFolder)
-  await live.win.keyboard.press('ControlOrMeta+K') // the palette: macOS has the native menu, not the ☰
+  await live.win.keyboard.press('ControlOrMeta+K') // the palette: macOS has the native menu, not the in-window menu bar
   await live.win.getByRole('combobox', { name: 'Search commands' }).fill('Open folder')
   await live.win.keyboard.press('Enter')
   await expect(live.win.getByText(/Cannot add folder/)).toBeVisible()
@@ -424,7 +424,7 @@ test('Copy path copies with no notice; Settings names the window; the palette sa
   await expect(win).toHaveTitle('polish-doc.md — Typose')
   await expect(win.locator('.titlebar .title')).toHaveText('polish-doc.md — Typose')
 
-  // The palette and ☰ use the platform's name for revealing a file, and the palette shows Wrap lines' state.
+  // The palette and the File menu use the platform's name for revealing a file, and the palette shows Wrap lines' state.
   await win.keyboard.press('ControlOrMeta+K')
   await expect(palette.getByRole('option', { name: SHOW, exact: true })).toBeVisible()
   await expect(palette.getByRole('option', { name: 'Wrap lines, Off', exact: true }).locator('.workspace-badge')).toHaveText('Off')
@@ -437,7 +437,7 @@ test('Copy path copies with no notice; Settings names the window; the palette sa
   await expect(palette.getByRole('option', { name: 'Wrap lines, On', exact: true }).locator('.workspace-badge')).toHaveText('On')
   await win.keyboard.press('Escape')
   if (process.platform !== 'darwin') {
-    await win.getByRole('button', { name: 'Menu', exact: true }).click()
+    await win.getByRole('menubar').getByRole('menuitem', { name: 'File', exact: true }).click()
     await expect(win.getByRole('menuitem', { name: SHOW, exact: true })).toBeVisible()
     await win.keyboard.press('Escape')
   }

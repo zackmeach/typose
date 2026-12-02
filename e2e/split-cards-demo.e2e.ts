@@ -4,7 +4,7 @@ import { expect } from '@playwright/test'
 import { fixture, launch, debugStats, runCommand, stubOpenDialog, test, waitIndexed, waitOpen, waitRendered } from './app'
 import { closeCleanly, launchPackaged } from './packaged'
 
-/** By its shortcut, as Reload is below: macOS has the native menu, not the ☰. */
+/** By its shortcut, as Reload is below: macOS has the native menu, not the in-window menu bar. */
 async function splitRight(win: Awaited<ReturnType<typeof launch>>['win']): Promise<void> {
   await win.keyboard.press('ControlOrMeta+\\')
 }

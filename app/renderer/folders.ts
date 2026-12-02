@@ -32,8 +32,15 @@ export function nodePath(root: RootView, id: string): string | undefined {
   }
   const found = names(root.node)
   // ponytail: '\\' because folder roots are Windows-only today; take the root path's separator once they aren't.
-  return found && [root.path.replace(/[\\/]+$/, ''), ...found].join('\\')
+  // The root itself is its path as it is: a drive root keeps its `\`.
+  return found && (found.length ? [root.path.replace(/[\\/]+$/, ''), ...found].join('\\') : root.path)
 }
+
+/**
+ * Whether Show in Explorer can reveal a root itself. Not a whole drive, whose `X:\` main refuses as a path, nor a root
+ * the core doesn't hold (unavailable, or a network folder not opened at launch), whose ref the core host refuses.
+ */
+export const showable = (root: Pick<FolderRootView, 'path' | 'unavailable'>): boolean => !root.unavailable && !/^[a-z]:[\\/]?$/i.test(root.path)
 
 export function updateFolder(roots: readonly RootView[], root: string, node: string, update: (before: FolderNode) => FolderNode): readonly RootView[] {
   const change = (before: FolderNode): FolderNode => before.id === node ? update(before) : before.children ? { ...before, children: before.children.map(change) } : before

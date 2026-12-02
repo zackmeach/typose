@@ -244,11 +244,22 @@ export async function waitRendered(scope: Page | Locator, timeout = 60_000): Pro
   await expect(scope.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout })
 }
 
-/** Waits until the index reports done (the status shows the line count and encoding), and returns the count. */
+/** Waits until the index reports done and the status has nothing more to say (its `data-lines`), and returns the count. */
 export async function waitIndexed(win: Page | Locator, timeout = 120_000): Promise<number> {
   const status = win.locator('.card-status')
-  await expect(status).toHaveText(/^[\d,]+ lines? · /, { timeout })
-  return Number((await status.textContent())!.split(' ')[0].replaceAll(',', ''))
+  await expect(status).toHaveAttribute('data-lines', /^\d+$/, { timeout })
+  return Number(await status.getAttribute('data-lines'))
+}
+
+/** File info (ⓘ), where the card's line count and encoding are: opens it, waits for each line (a string is the whole
+ *  of one), and closes it, which leaves the focus on ⓘ. */
+export async function expectInfo(scope: Page | Locator, ...lines: (string | RegExp)[]): Promise<void> {
+  const page = 'keyboard' in scope ? scope : scope.page()
+  await scope.getByRole('button', { name: 'File info', exact: true }).click()
+  const info = page.getByRole('dialog', { name: /file info$/i })
+  for (const line of lines) await expect(info.getByText(line, { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(info).toHaveCount(0)
 }
 
 export type LifecycleRecord = { event: string; [k: string]: unknown }
@@ -282,7 +293,7 @@ export function fixturesGen(...args: string[]): void {
   execFileSync('cargo', ['run', '--release', '-q', '-p', 'fixtures-gen', '--', ...args], { cwd: resolve(__dirname, '../core'), stdio: 'inherit' })
 }
 
-/** Runs a command by its label through the palette, which every OS has (macOS has no ☰). */
+/** Runs a command by its label through the palette, which every OS has (macOS has no in-window menu bar). */
 export async function runCommand(win: Page, label: string): Promise<void> {
   const search = win.getByRole('combobox', { name: 'Search commands' })
   // App adds its key handler in a mount effect, after `typoseTest` exists, so a press straight after launch can be
@@ -416,4 +427,11 @@ export async function visibleRows(win: Page): Promise<{ line: number; text: stri
       .sort((a, b) => a.top - b.top)
       .map(({ el }) => ({ line: Number(el.querySelector('.gutter')!.textContent), text: el.querySelector('.text')?.textContent ?? '' }))
   })
+}
+
+/** Opens the title bar's `menu` (File, Edit, View or Help; Windows and Linux, as macOS's menus are native) and picks
+ *  its row named `row`. */
+export async function menuCommand(win: Page, menu: string, row: string): Promise<void> {
+  await win.getByRole('menubar').getByRole('menuitem', { name: menu, exact: true }).click()
+  await win.getByRole('menu', { name: menu, exact: true }).getByRole('menuitem', { name: row, exact: true }).click()
 }

@@ -152,10 +152,10 @@ Remote or URL files; PDFs and images as standalone documents; collaboration and 
 
 ```
 ┌ title bar ─────────────────────────────────────────────────────────────────────┐
-│ ▣ ☰ »                        launch-plan.md — Typose                    ─ ▢ ✕ │  ← Windows/Linux layout
+│ ▣ File Edit View Help »      launch-plan.md — Typose                    ─ ▢ ✕ │  ← Windows/Linux layout
 ├────────────────────────────────────────────────────────────────────────────────┤
 │ canvas                                                                         │
-│ FILES  «     (launch-plan.md ✕) (agent.yaml)    (tasks.csv ✕)                  │  ← tab pills on the canvas
+│ FILES        (launch-plan.md ✕) (agent.yaml)    (tasks.csv ✕)                  │  ← tab pills on the canvas
 │ ▾ pulse ⟳    ╭───────────────────────────────╮ ╭──────────────────────────────╮│
 │   plan.md    │▤ pulse/launch-plan.md [Rnd|Raw]ⓘ│ │▦ pulse/tasks.csv [Grid|Raw] ⓘ││  ← one-row card header
 │   tasks.csv  ├───────────────────────────────┤ ├──────────────────────────────┤│
@@ -168,25 +168,31 @@ The primary reference is [`02-frame-card-pane-header.png`](../../design/refs/02-
 
 ### 3.1 Title bar (40 logical px; the native metrics apply in the native-frame fallback)
 - **Windows:**
-  - Left: the app glyph, **☰ menu** and **»**, the sidebar's one toggle: always shown, its icon showing whether the sidebar is open or hidden.
+  - Left: the app glyph, a button that opens the **Start page** (§7.8); the **menu bar**, File · Edit · View · Help (§3.2); and **»**, the sidebar's one toggle: always shown, its icon showing whether the sidebar is open or hidden. The menu names never wrap or shrink: in a narrow window the title gives way, ending in an ellipsis.
   - Center: the window title, **`<focused file> — Typose`**.
   - Right: native-behaving caption buttons, with Windows 11 **Snap Layouts** on hovering maximize.
 - **macOS:**
   - Native traffic lights inset into the custom bar on the left, followed by **»**.
-  - The **native menu bar** replaces ☰.
+  - The **native menu bar** stands in for the in-window one, with the same menus (§3.2). There is no app glyph: View → Start page opens the Start page.
   - In fullscreen the bar follows system behavior: it hides and reveals on hover.
 - **Linux:**
   - Client-side bar. The button set and side follow `gtk-decoration-layout` (GNOME defaults to close only), and it provides resize edges under Wayland.
-  - Where server-side decorations are forced (e.g. KDE), Typose uses the native title bar, and ☰ » move to the top-left of the canvas.
+  - Where server-side decorations are forced (e.g. KDE), Typose uses the native title bar, and the app glyph, the menu bar and » move to the top-left of the canvas.
 - **Layout per OS:** the bar's content **reflows per OS**. There is no reserved blank space for the other platform's controls.
 - **Drag region:** the whole bar, except its controls.
 
-### 3.2 Menu (☰ on Windows/Linux; native menu bar on macOS)
+### 3.2 Menus (the menu bar on Windows/Linux; the native menu bar on macOS)
+A `|` is a separator between a menu's groups. Each row shows its shortcut at the right; a row that acts on a file is disabled while none is shown.
+
 | Menu | Items |
 |---|---|
-| **File** | Open file… · Open folder… · Reopen closed tab · Reload · Print… · Settings · Exit (Quit on macOS/Linux) |
-| **View** | Toggle sidebar · Split right · Wrap lines · Zoom in / out / reset · Full screen · Command palette |
-| **Help** | Keyboard shortcuts · Report an issue · About Typose |
+| **File** | Open file… · Open folder… · Reload · Print… \| Copy path · Show in folder · Open with… (Open with default app on Linux) \| Close tab · Reopen closed tab · Clear recently closed tabs \| Settings · Exit (Quit on Linux) |
+| **Edit** | Copy selection \| Find in file… · Next match · Previous match · Go to line / row… |
+| **View** | Command palette · Start page \| Toggle sidebar · Refresh folders \| Switch lens · Wrap lines \| Split right · Move tab right · Close card \| Zoom in · Zoom out · Reset zoom · Full screen \| Theme: light · Theme: dark · Theme: system |
+| **Help** | Keyboard shortcuts. Report an issue and About Typose are not built. |
+
+- **The menu bar** is a WAI-ARIA menubar. Left and Right move between the names, also while a menu is open, which opens the next one; pointing at another name while a menu is open opens it; Escape closes a menu and returns to its name; F10 or a lone Alt moves the focus to File, and again moves it back. There are no mnemonic letters.
+- **macOS** has the same menus natively: the app menu holds Settings… and Quit (for Exit); File keeps Close Window; Edit keeps the system's items, Undo to Select All, before Copy selection. Show in Finder and Open with… are left out: a hand-off needs a gesture in the page, which a native menu click is not.
 
 Every shortcut in §7.2 has a menu or on-screen click path **[Z8]**.
 
@@ -312,7 +318,9 @@ Every opened file is untrusted, including files written by your own agents.
 
 **Local link targets:**
 - Open inside Typose only if the target is a **regular file of a supported format**.
-- Any other local target shows a **hand-off sheet** with the full path and file type, offering **Open with default app** or Cancel.
+- Any other local target shows a **hand-off sheet** with the full path and file type, offering **Open with…** or Cancel.
+  - **Open with…** uses the system's own flow. On Windows it brings up Windows' Open-with dialog for the file. On macOS it shows the system's application chooser, which lists every app, then opens the file in the app chosen; cancelling does nothing. Linux has no such flow, so there it is **Open with default app**.
+  - It stays an allowlist of document and media types **[Z89]**. Anything else gets Show in folder only.
 - **Never handed off, offering only "Show in folder":** executables, scripts, installers and shortcuts.
   - Windows: `.exe .bat .cmd .com .ps1 .vbs .js .jse .wsf .hta .msi .msix .scr .lnk .url .appref-ms .reg .cpl`
   - macOS: `.app .command .pkg .terminal .workflow` and any file with the executable bit
@@ -336,6 +344,11 @@ Every opened file is untrusted, including files written by your own agents.
 - An **allowlist**: `b i em strong code kbd sub sup br hr details summary a[href] img[src alt] table thead tbody tr th td`.
 - `href` and `src` follow the rules above. Every other attribute is stripped, including `style`.
 - Anything not on the list renders as **literal text**.
+
+**Saving an image (§5.2's Save image as…):** the one file Typose writes where the user chooses. The page hands main a PNG and a name to suggest, over the `save-image` channel, from the app's main frame only:
+- a real click or key press on the menu item spends the hand-off's one-shot token at once, over `save-begin`, and opens one save for that frame for a minute, as a diagram can take seconds to draw. A later press opens a new save in its place: a save it replaced that hasn't reached the dialog ends there, without the dialog or a notice, and the later one is saved once the drawing before it is done; a scroll, a key or another copy in the meantime doesn't drop it. A save goes on to the dialog if its tab is switched away from or closed while it draws; one still waiting behind another copy, save or print then ends there, without the dialog or a notice;
+- main refuses anything but a PNG of at most 16 MiB, and reduces the name to a plain file name ending in `.png`, without invisible format characters;
+- main shows the system's save dialog and writes only the path chosen there, once, and only if its name ends in `.png`. A cancel writes nothing.
 
 **Mermaid and KaTeX:**
 - **Mermaid** runs at `sandbox` security level: the diagram renders inside a sandboxed iframe, with no click handlers and no HTML labels. Strict mode still renders in the app's own DOM, and a read-only viewer loses nothing in sandbox mode.
@@ -363,11 +376,15 @@ Every opened file is untrusted, including files written by your own agents.
 ### 5.1 Raw (all formats)
 - JetBrains Mono with syntax highlighting and a line-number gutter in `text.secondary`.
 - No wrapping by default; View → Wrap lines toggles it.
+- **Wrapped, the text keeps the reading width** (§5.2): it is capped at `measure` and centred in the card, its line numbers beside it, and the **Width** slider takes the card's bottom-right corner. With Wrap lines off there is no cap and no slider.
 - **Lines over 10,000 characters always wrap**, with a ↪ continuation marker.
 - **Lines over 1MB** show their first 1MB followed by a "+N MB more on this line · Copy line" control. Nothing is cut silently.
 
 ### 5.2 Markdown: Rendered
-- **Reading column:** centered, max `measure` (70ch).
+- **Reading column:** centered, max `measure`: 70ch by default, adjustable from 40ch to 200ch. A wider value than the card fills the card.
+  - A **Width** slider at the card's bottom right, to the left of the Outline pill (in the corner itself when there is none), moves the column as it slides and saves the value when the slide ends.
+  - It is one value for the app, not per file, kept until it is moved again; Settings → Appearance lists it too (§7.10).
+  - Tables, code blocks, diagrams and images follow the column. Print keeps its own layout.
 - **CommonMark + GFM:** tables, task lists (read-only checkboxes), strikethrough, autolinks and footnotes.
 - **Code blocks:** filled blocks (§3.5) with syntax highlighting. A **copy** button appears on hover *and* on keyboard focus.
 - **Frontmatter [Z16]:** rendered as a compact **property block** above the H1, a key/value grid with keys in `text.secondary` and values in `text`.
@@ -390,11 +407,23 @@ Every opened file is untrusted, including files written by your own agents.
   Callouts never use `warn`, which is reserved for Typose's own problem reporting.
 - **Math [Z16]:** KaTeX, `$inline$` and `$$block$$`, under the hardening in §4.6.
 - **Images and HTML:** §4.6 rules apply.
+- **Right-click menu**, in the lenses' one menu look, kept inside the card:
+  | On | Menu |
+  |---|---|
+  | An image from a local file | Copy image · Copy path · Save image as… |
+  | An image embedded in the document (`data:`) | Copy image · Save image as… |
+  | A Mermaid diagram | Copy as image · Copy source · Save as image… |
+  | A formula | Copy TeX |
+
+  - Images and diagrams take the keyboard focus, and Shift+F10 or the Menu key opens the same menu. Escape, Tab or a press elsewhere closes it. Formulas don't take the focus; a selection that holds or ends in one copies its Markdown source, the formula whole.
+  - An image copies and saves as the PNG on screen. A diagram is drawn at twice its size, on the background it has on screen. Past 16.8 megapixels its image items say so and are off; a drawing over 16 MiB fails with a notice. A very wide diagram takes several seconds to draw.
+  - Copy path copies the path Typose resolved for the image. Copy TeX and Copy source copy the TeX or code as the parser read it, without the formula's `$` delimiters or the diagram's fence. That is the source between them, less the marks of a quote, callout, list or table around it and the indent Markdown drops from a line (a tab after a quote's `>` reads as spaces), with LF line endings.
+  - Text and links get no menu. A remote image that wasn't loaded gets none.
 - **Oversized blocks:** a block over 64KiB (a giant code fence, table, list or paragraph) renders in bounded pieces: code by lines, lists by items, tables by rows, paragraphs at word boundaries. A block that can't be split sensibly shows its source in a bounded Raw view, with a note. Nothing renders as one giant block.
 - **Outline [Z20]:**
   - A floating **"Outline" pill** in the card's bottom-right corner, shown only when the doc has 3 or more headings. Pattern: [Obvious](https://mobbin.com/screens/cf1f91e1-dfc8-425f-a5c7-5c3305bff52a).
   - Clicking it expands a rail inside the card listing H1–H3, with the current section highlighted.
-  - The rail takes its own column only when the card is at least 936px wide: the 640px reading column, its padding, and the 232px rail. Below that, it overlays the content from the right (`surface`, `shadow`), so it never squeezes the reading column. On a wider card the column moves left only as far as the rail needs, and stays centred where it already leaves the rail its 232px.
+  - The rail takes its own column only when the card is at least as wide as the reading column and the 232px rail: 936px at the default 70ch, wider or narrower as the Width slider moves. Below that, it overlays the content from the right (`surface`, `shadow`), so it never squeezes the reading column. On a wider card the column moves left only as far as the rail needs, and stays centred where it already leaves the rail its 232px.
   - It is keyboard reachable.
 
 ### 5.3 CSV/TSV: Grid
@@ -523,7 +552,7 @@ All values are **tokens** (§6.7). These are the v1 defaults; Claude Design may 
 | `size.ui` | 13px |
 | `size.reading` | 16px / 1.6 |
 | `size.mono` | 13px / 1.55 |
-| `measure` | 70ch |
+| `measure` | 70ch by default; adjustable from 40ch to 200ch (§5.2) |
 | Reading headings | H1 30/1.2 semibold · H2 22 semibold · H3 18 semibold |
 
 ### 6.2 Color [Z14] (follows the OS by default; §7.10)
@@ -615,8 +644,9 @@ See §7.10.
 
 ### 7.3 Context menus
 - **Tab pill:** Close · Close others · Close to the right · Open to side · Reload · Copy path · Show in folder.
-- **Sidebar file:** Open · Open to side · Copy path · Show in folder.
-- **Root:** Refresh · Show in folder · Remove from workspace.
+- **Sidebar file:** Open · Open to side · Copy path · Show in folder · Open with… (§4.6).
+- **Sidebar folder:** Copy path · Show in folder.
+- **Root:** Copy path · Show in folder · Refresh · Remove from workspace.
 - **Tree node:** Copy value · Copy key · Copy path.
 - **Grid:** Copy · Copy row · Copy column · Select column.
 - "Show in folder" is "Show in Explorer" on Windows and "Show in Finder" on macOS.
@@ -672,12 +702,16 @@ See §7.10.
   - **Open file…** (with its Ctrl+O chip) and **Open folder…** buttons. Open folder has no shortcut;
   - **Recent files and folders** (up to 8), each with a format badge and a dimmed path. On first run, this section is omitted.
 - **At rest there's no dashed zone.** While something is dragged over the window, a dashed **accent** outline traces the canvas.
+- **Start page:** the title bar's app glyph (Windows and Linux) and View → Start page (every OS, and the palette) show the same in a **Start** tab of the focused card, after its files, which stay.
+  - Opening a file from it (a recent, Open file…, a drop, quick open) opens the file in its place, and the Start tab goes.
+  - Ctrl+W, its pill's ✕ or the card's ✕ closes it. It is never saved in the session.
+  - A card with no file shows the empty state already, so there it adds no tab.
 
 ### 7.9 File states
 | State | What shows |
 |---|---|
 | Empty file (0 bytes, or only whitespace) | Card body: "Empty file" in `text.secondary`. Not a problem. If another program then writes to it, its lines appear (see "File still being written"). |
-| Binary or misnamed file (NUL bytes in the first 8KB, checked only after the BOM sniff, so UTF-16 files with a BOM never count; §5.3) | "Binary file · not shown", plus the §4.6 hand-off ("Open with default app", or only "Show in folder" for executables) |
+| Binary or misnamed file (NUL bytes in the first 8KB, checked only after the BOM sniff, so UTF-16 files with a BOM never count; §5.3) | "Binary file · not shown", plus the §4.6 hand-off ("Open with…", or only "Show in folder" for executables) |
 | Missing file (restored session, or Ctrl+R) | "File not found at <path>", with **Locate…** and **Close** |
 | Permission denied | "Can't read <path> · permission denied", with **Retry** and **Close** |
 | Slow open (no first screen after 300ms, e.g. a network share) | A thin progress line under the header plus "Opening…". Input is never blocked, and the file can be closed. |
@@ -696,6 +730,7 @@ See §7.10.
     - a **live preview** at the top: a miniature card with sample md, csv and jsonl that updates as you change values (pattern: [Amie](https://mobbin.com/screens/2b71e067-9630-4408-8a90-095797b68eb8));
     - **theme: a Light slot and a Dark slot.** The OS mode picks which one applies, with an override: System / Always light / Always dark. Theme cards are drawn as "Aa" samples (pattern: [Twenty](https://mobbin.com/screens/f42390bf-a8f7-4cad-ad42-a95091b84285));
     - fonts and sizes;
+    - **reading width**: the reading column's width in ch, 40 to 200 and 70 by default, the value the Width slider sets (§5.2);
     - **density**: Compact / Default / Spacious (pattern: [Discord](https://mobbin.com/screens/b78c80ab-7423-4e66-92c8-33cdd2a6d5da));
     - frame: card / flush;
     - **accent**: a color picker that warns when contrast drops below 4.5:1.
@@ -722,6 +757,7 @@ See §7.10.
   - A job is capped (proposed: **1,000 pages**). "All" is offered only when the whole file fits.
   - Over 50 pages, this sheet is the confirmation.
   - Only the chosen range is built, in batches, before the OS dialog opens.
+  - In Rendered, the build waits its turn behind an image copy, a save or a text copy asked for before it, and one asked for while a print is built or its dialog is open waits for the print.
 - **Files still indexing:** print is disabled until indexing finishes.
 - **PDF:** saving to PDF goes through the OS print dialog.
 
@@ -794,7 +830,7 @@ See §7.10.
 - For the Transcript, the session file (`session-7f3a.jsonl`) must be shaped like a **Claude Code session**: user text, then assistant text + thinking + `tool_use` (Read `launch-plan.md`) with its nested `tool_result`, and one collapsed sidechain.
 - Unless noted, each screen comes in **dark and light**.
 
-1. **Main view (Windows):** the title bar with ☰, the sidebar, md **Rendered** | csv **Grid**, and tab pills on the canvas. Start from ref 02, applying the §11 Ignore notes.
+1. **Main view (Windows):** the title bar with the menu bar, the sidebar, md **Rendered** | csv **Grid**, and tab pills on the canvas. Start from ref 02, applying the §11 Ignore notes.
 2. **Link peek:** the `tasks.csv` peek over the md card, with the scrim and full header actions. Include a second variant with the **←** back control.
 3. **JSONL:** **Rows** (one row expanded); **Transcript** for a Claude Code session; and **Transcript** for an OpenAI chat dataset, showing two conversation dividers, a collapsed system prompt and a `tool_calls` call with its nested result.
 4. **Tree:** `agent.yaml` (comments, a tag badge, a collapsed alias) and `schema.json`, with fold counts and indent guides.
@@ -862,7 +898,7 @@ This section audits the v1 table in §2 and all of §4 against the source at com
 |---|---|---|---|
 | The ten v1 extensions open in their lenses | true | `core/typose-node/src/lib.rs:852-861`, `core/typose-node/src/structured.rs:8-15`, `core/typose-node/src/csv.rs:6-10` | Manual open, launch and drop classify all ten. |
 | Every entry point accepts all ten | partly | `core/typose-core/src/local/folder.rs:204-212`, `app/renderer/workspace-search.ts:40`, `core/typose-core/src/doc.rs:413-421` | The sidebar and quick open treat `.jsonc` and `.ndjson` as unsupported. Links reach only md, markdown, txt, csv and tsv. |
-| Files are only read, never written | true | `core/typose-core/src/store.rs:392`, `core/typose-core/src/store.rs:401` | Documents open read-only on every system. |
+| Files are only read, never written | true | `core/typose-core/src/store.rs:392`, `core/typose-core/src/store.rs:401` | Documents open read-only on every system. One exception: Rendered's Save image as… writes a new PNG where the user chooses in the save dialog (§4.6). Documents are still never modified. |
 | Full v1 on Windows, macOS and Linux | partly | `core/typose-core/src/local/folder.rs:39-43`, `core/typose-core/src/local.rs:115-118`, `app/package.json:12` | Windows has every feature; macOS and Linux lack folder roots, local links and local images. Packaging makes an unpacked `--dir` build only. |
 | Linux is built and smoke-tested | true | `.github/workflows/pr.yml:70`, `.github/workflows/pr.yml:76`, `.github/workflows/weekly-linux.yml:26` | Smoke e2e on every PR, the full suite weekly. |
 | Accessibility and 60fps gates hold on Windows and macOS | unverified | `package.json:20`, `.github/workflows/pr.yml:1-2` | No workflow runs `npm run perf`, and the full Windows e2e is a local gate. Settled by perf and full e2e results on Windows and macOS at this commit. |
@@ -961,8 +997,8 @@ This section audits the v1 table in §2 and all of §4 against the source at com
 | A link to a supported regular file opens inside Typose | partly | `core/typose-core/src/doc.rs:413-421`, `core/typose-core/src/local.rs:567-570` | Windows only. md, markdown, csv and tsv open (and txt); JSON, JSONC, JSONL, NDJSON and YAML targets are refused. |
 | Nothing else opens inside Typose from a link | true | `core/typose-core/src/doc.rs:420-421`, `core/typose-core/src/local.rs:567-570` | Every system; off Windows no link opens at all. |
 | Any other local link target shows the hand-off sheet | unmet | `app/core-host/dispatch.ts:1482`, `app/renderer/lenses/rendered.ts:421-426` | The core refuses it and only the link's tooltip changes. A pending, unmerged change adds a banner for links with no supported destination. |
-| The hand-off sheet shows the full path and type, with Open with default app or Cancel | partly | `app/renderer/ReaderCard.tsx:1622-1636`, `app/shared/handoff.ts:24-31` | Windows only, reached from unsupported sidebar entries and linked programs. Open with default app is offered only for allowlisted extensions. |
-| Programs, scripts, installers and shortcuts are never handed off | partly | `app/main/handoff.ts:80-82`, `app/shared/handoff.ts:4-14`, `app/shared/handoff.ts:24-29` | Open with default app takes only an allowlist, and the Windows list is covered. The executable bit isn't checked, so on macOS and Linux a +x file with an allowed extension is handed off. |
+| The hand-off sheet shows the full path and type, with Open with… or Cancel | partly | `app/renderer/ReaderCard.tsx:1622-1636`, `app/shared/handoff.ts:24-31` | Windows only, reached from unsupported sidebar entries and linked programs. Open with… (Windows' Open-with dialog; macOS's application chooser, then the app chosen; the default app on Linux) is offered only for allowlisted extensions. |
+| Programs, scripts, installers and shortcuts are never handed off | partly | `app/main/handoff.ts:80-82`, `app/shared/handoff.ts:4-14`, `app/shared/handoff.ts:24-29` | Open with… takes only an allowlist, and the Windows list is covered. The executable bit isn't checked, so on macOS and Linux a +x file with an allowed extension is handed off. |
 | A linked program offers only Show in folder | partly | `app/core-host/dispatch.ts:1481`, `app/renderer/ReaderCard.tsx:1625-1636` | Windows only. |
 | http, https and mailto open in the OS handler directly | true | `app/core-host/dispatch.ts:1489-1492`, `app/main/external.ts:41`, `app/main/index.ts:388` | Every system. |
 | Any other scheme shows a confirm sheet with the full URL | unmet | `app/core-host/dispatch.ts:1491`, `app/renderer/lenses/rendered.ts:417-419` | It resolves to inert and only the tooltip changes. |
@@ -987,6 +1023,6 @@ These are proposals. Nothing is struck until Zack approves it.
 
 - §4.6, the "Load remote images" bar: strike it and keep refusing remote images, because it's the only outbound request the brief plans, and without it the no-request rule and its NetLog gate need no exception.
 - §4.6, the confirm sheet for other URL schemes: strike it and keep those links inert, because a one-click sheet still lets an untrusted file launch any registered protocol handler (`ms-settings:`, `vscode:` and the like).
-- §4.6, the executable-bit rule on macOS and Linux: strike it, because Open with default app already accepts only an allowlist of document and media types, and the bit would mostly refuse documents that carry it by accident, as files from zips and FAT drives often do.
+- §4.6, the executable-bit rule on macOS and Linux: strike it, because Open with… already accepts only an allowlist of document and media types, and the bit would mostly refuse documents that carry it by accident, as files from zips and FAT drives often do.
 - §4.4, a leading `/` outside a root resolving against the file's own folder: strike it and keep the refusal, because with no root the GitHub meaning doesn't exist, and the fallback would make links that work in Typose and break on GitHub.
 - §4.4, marking unresolvable file links before they're clicked: strike that reading and keep marking on a failed click, because marking early needs a filesystem probe per link on the render path, the cost §0.3 gave for removing JSON and YAML links.

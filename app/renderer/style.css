@@ -55,6 +55,7 @@
   --font-mono-base: ui-monospace, 'Cascadia Mono', Consolas, monospace;
   --font-ui: var(--font-ui-base);
   --font-mono: var(--font-mono-base);
+  --reading-width: 70ch;
 }
 :root[data-fonts='ready'] {
   --font-ui-base: Inter, system-ui, sans-serif;
@@ -122,27 +123,44 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* WCAG 2.5.8's 24 px target, within the bar: at 200% zoom the bar is 20 CSS px, and the spacing exception covers it. */
-.menu-button {
+/* WCAG 2.5.8's 24 px target, within the bar: at 200% zoom the bar is 20 CSS px, and the spacing exception covers it.
+   The menu names never wrap or shrink: the title gives way. Over React Aria's underlay, so another name can be
+   pointed at while a menu is open. */
+.menu-bar {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: none;
+}
+.start-button,
+.menu-bar-item {
   -webkit-app-region: no-drag;
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   min-width: 24px;
   height: min(24px, env(titlebar-area-height, 40px));
   font: inherit;
+  white-space: nowrap;
   color: var(--text);
   background: none;
   border: none;
   border-radius: 6px;
   padding: 0 8px;
 }
-.menu-button[data-hovered],
-.menu-button[data-pressed] {
+.start-button {
+  padding: 0 4px;
+}
+.start-button[data-hovered],
+.start-button[data-pressed],
+.menu-bar-item:hover,
+.menu-bar-item[aria-expanded='true'] {
   background: var(--surface-raised);
 }
 /* Brief §9: the accent ring, 2px outside; inset on full-bleed rows such as menu items. */
-.menu-button[data-focus-visible] {
+.start-button[data-focus-visible],
+.menu-bar-item:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -177,6 +195,21 @@ body {
 .menu-item[data-focus-visible] {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+/* The menu bar's rows: the shortcut at the right. */
+.menu-bar-menu .menu-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 32px;
+}
+.menu-shortcut {
+  font: inherit;
+  color: var(--text2);
+}
+.menu-separator {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--border);
 }
 
 .card {
@@ -235,7 +268,7 @@ body {
 }
 /* An icon button's svg is a block: an inline one would sit on a text baseline, off-centre. */
 .sidebar-toggle svg,
-.menu-button svg,
+.start-button svg,
 .back-button svg {
   display: block;
 }
@@ -410,6 +443,36 @@ body {
   opacity: 0.4;
   cursor: default;
 }
+/* A lens's right-click menu: the Grid's, the Tree's and Rendered's look. Each lens places its own. */
+.lens-menu {
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 28%);
+}
+.lens-menu > button {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: 13px/18px var(--font-ui);
+  cursor: pointer;
+}
+.lens-menu > button:hover:not(:disabled),
+.lens-menu > button:focus-visible {
+  outline: none;
+  background: var(--surface-raised);
+}
+.lens-menu > button:disabled {
+  color: var(--text2);
+  cursor: default;
+}
 
 /* Brief §8.2: a thin progress line under the card header; §7.9: the "Changed on disk" banner. */
 .progress-line {
@@ -540,7 +603,7 @@ body {
   inset: 0;
 }
 
-/* Rendered (brief §5.2, plan §2.2). The column is 70ch. Everything wraps. Code is the one filled block (brief §3.5).
+/* Rendered (brief §5.2, plan §2.2). The column is the reading width. Everything wraps. Code is the one filled block (brief §3.5).
    Offscreen blocks stay in the tree and skip their paint. The new lens fades in over 90 ms (brief §6.6); the slice
    fades only the lens coming in. */
 .md-scroller {
@@ -569,7 +632,7 @@ body {
   }
 }
 .md-column {
-  max-width: 70ch;
+  max-width: var(--reading-width);
   margin: 0 auto;
   padding: 32px 24px 48px;
   overflow-wrap: anywhere;

@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { chmodSync, closeSync, openSync, rmSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { FIXTURES, finish, fixture, launch, osFocus, pressAsOS, test, visibleRows, waitIndexed, waitOpen } from './app'
+import { OPEN_WITH } from './menu-fixture'
 
 test('an empty file and a whitespace-only one show "Empty file"', async () => {
   for (const [name, bytes] of [
@@ -19,7 +20,7 @@ test('an empty file and a whitespace-only one show "Empty file"', async () => {
 test('a binary file shows the message, why, and the hand-off (Z79)', async () => {
   const l = await launch({ file: fixture('binary.zip', Buffer.from('PK\x03\x04\0\0\0\0binary', 'latin1')) })
   await expect(l.win.locator('.card-message p')).toHaveText(['Binary file · not shown', 'It contains NUL bytes in the first 8 KB.'])
-  await expect(l.win.locator('.card-message .open-button')).toHaveText(['Open with default app', /^Show in (Explorer|Finder|folder)$/])
+  await expect(l.win.locator('.card-message .open-button')).toHaveText([OPEN_WITH, /^Show in (Explorer|Finder|folder)$/])
   await finish(l)
 })
 

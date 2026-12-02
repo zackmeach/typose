@@ -1,10 +1,11 @@
-// Z79's hand-offs to the OS: Show in Explorer and Open with default app. The page only names what Typose holds; main
-// (or the core host, for main) turns that into a path, and checks the path before any shell call.
+// Z79's hand-offs to the OS: Show in Explorer and Open with…, and Copy path on a Rendered image. The page only names what
+// Typose holds; main (or the core host, for main) turns that into a path, and checks the path before any shell call or
+// clipboard write.
 import { posix, win32 } from 'node:path'
-import { canOpen, isExecutable } from '../shared/handoff'
+import { canOpen, isExecutable, openWithLabel } from '../shared/handoff'
 import type { HandoffResult } from '../shared/protocol'
 
-export type HandoffAction = 'show' | 'open'
+export type HandoffAction = 'show' | 'open' | 'copy'
 
 export interface HandoffDeps {
   /** Spends the token the preload armed on a trusted press of a hand-off control (`gestures`). */
@@ -18,9 +19,32 @@ export interface HandoffDeps {
   pathext: string
   isDirectory(path: string): Promise<boolean>
   show(path: string): void
-  /** shell.openPath: an error message, or '' once the OS took it. */
+  /** shell.openPath, Linux's Open with default app: an error message, or '' once the OS took it. */
   open(path: string): Promise<string>
+  /** Main's clipboard: the checked path as plain text. */
+  copy(path: string): void
+  /** child_process.execFile: settles once the program exits, and rejects only if it can't start. */
+  run(program: string, args: readonly string[], options: typeof RUN & { cwd?: string }): Promise<{ code: number; stdout: string; stderr: string }>
+  /** Windows' %SystemRoot%, whose System32 holds rundll32: `C:\Windows` when unset or empty. */
+  systemRoot: string | undefined
 }
+
+/** How Open with… starts a program: never through a shell, and on Windows with the command line exactly as written. */
+const RUN = { shell: false, windowsVerbatimArguments: true } as const
+
+/** The longest path Windows' Open-with dialog is handed: MAX_PATH less its terminating NUL. */
+const OPEN_AS_MAX = 259
+
+/**
+ * rundll32's arguments for Windows' own Open-with dialog. rundll32 hands shell32's OpenAs_RunDLL the rest of its command
+ * line, as written, and the dialog takes all of it as the file's name: so the path is passed whole, never quoted or
+ * escaped. `pathRefusal` has already made it start with its drive and hold no control character and no name ending in a
+ * dot or space, and the caller keeps it within `OPEN_AS_MAX`.
+ */
+const openAsArguments = (path: string): string[] => ['shell32.dll,OpenAs_RunDLL ' + path]
+
+/** macOS's application chooser, every app as Finder's Open With › Other… lists them. A fixed script: the file never reaches it. */
+const CHOOSE_APP = ['-e', 'POSIX path of (choose application as alias)']
 
 // oxlint-disable-next-line no-control-regex -- Control characters never reach the OS.
 const controls = /[\u0000-\u001f\u007f-\u009f]/
@@ -72,24 +96,56 @@ export async function handOff(action: HandoffAction, args: unknown[], deps: Hand
     if (typeof subject.path !== 'string' || !deps.granted.has(subject.path)) return refuse('Not a file Typose holds')
     path = subject.path
   } else {
-    const { entry, session, doc, gen, href } = subject // only the fields the core host reads cross to it
-    try { path = await deps.resolve(entry !== undefined ? { entry } : { session, doc, gen, href }) }
+    // Only the fields the core host reads cross to it; an image's `src` only for Copy path.
+    const { entry, session, doc, gen, href, src } = subject
+    try { path = await deps.resolve(entry !== undefined ? { entry } : action === 'copy' ? { session, doc, gen, src } : { session, doc, gen, href }) }
     catch (e) { return refuse(`Not a file Typose holds · ${message(e)}`) }
   }
-  // Open with default app takes only the allowlist; the program and script list stays as a second check with its own message.
-  const why = pathRefusal(path, deps.platform) ?? (action === 'show' ? null
+  // Open with… takes only the allowlist; the program and script list stays as a second check with its own message.
+  const why = pathRefusal(path, deps.platform) ?? (action !== 'open' ? null
     : isExecutable(path, deps.pathext) ? 'Typose won’t open programs or scripts · show the file in its folder instead'
       : canOpen(path) ? null : 'Typose only hands off documents and media. You can show the file in its folder instead.')
   if (why) return refuse(why)
+  const label = openWithLabel(deps.platform === 'win32' || deps.platform === 'darwin')
   try {
-    if (action === 'show') deps.show(path)
-    else if (await deps.isDirectory(path)) return refuse('Open with default app opens files, not folders')
+    if (action === 'copy') deps.copy(path)
+    else if (action === 'show') deps.show(path)
+    else if (await deps.isDirectory(path)) return refuse(`${label} opens files, not folders`)
     else {
-      const error = await deps.open(path)
+      const error = await openWith(path, label, deps)
       if (error) return refuse(error)
     }
     return { ok: true }
   } catch (e) {
     return refuse(message(e))
+  }
+}
+
+/**
+ * Open with…, once every check above has passed: Windows' own Open-with dialog for the file; on macOS the system's
+ * application chooser, then the file opened in the app chosen; elsewhere the default app. '' when handed off or
+ * cancelled in the chooser, else what went wrong.
+ */
+async function openWith(path: string, label: string, deps: HandoffDeps): Promise<string> {
+  if (deps.platform !== 'win32' && deps.platform !== 'darwin') return deps.open(path)
+  if (deps.platform === 'win32' && path.length > OPEN_AS_MAX)
+    return `${label} takes paths of up to ${OPEN_AS_MAX} characters · show the file in its folder instead`
+  const failed = (why: string) => `${label} didn’t start · ${why}`
+  try {
+    if (deps.platform === 'win32') {
+      // rundll32 starts in System32, and only from a drive-absolute folder: never one found from the working directory.
+      const system32 = win32.join(deps.systemRoot || 'C:\\Windows', 'System32')
+      if (!/^[a-z]:\\/i.test(system32)) return failed('%SystemRoot% isn’t an absolute path')
+      await deps.run(win32.join(system32, 'rundll32.exe'), openAsArguments(path), { ...RUN, cwd: system32 })
+      return ''
+    }
+    const chosen = await deps.run('/usr/bin/osascript', CHOOSE_APP, RUN)
+    if (chosen.code !== 0) return chosen.stderr.includes('(-128)') ? '' : failed(chosen.stderr.trim() || `the chooser exited with ${chosen.code}`)
+    const app = chosen.stdout.replace(/\n$/, '')
+    if (!app.startsWith('/') || controls.test(app)) return failed('the chooser named no app')
+    const opened = await deps.run('/usr/bin/open', ['-a', app, path], RUN)
+    return opened.code === 0 ? '' : failed(opened.stderr.trim() || `open exited with ${opened.code}`)
+  } catch (e) {
+    return failed(message(e))
   }
 }

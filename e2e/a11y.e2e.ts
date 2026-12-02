@@ -1,4 +1,4 @@
-import { menuLabels } from './menu-fixture'
+import { MENU_ROWS } from './menu-fixture'
 // Plan PR 7's accessibility gates (Z39, spec §6.3): the accessibility mode main forwards (§6.2), Raw and the chrome
 // in the accessibility trees (CDP, and UIA on Windows), focus, the keyboard, axe, and 200% zoom. No screen-reader
 // claim: real-reader testing stays parked.
@@ -17,6 +17,9 @@ const EXIT = process.platform === 'linux' ? 'Quit' : 'Exit' // brief §3.2
 const letters = (n: number): string => (n < 26 ? '' : letters(Math.floor(n / 26) - 1)) + String.fromCharCode(97 + (n % 26))
 const LINES = Array.from({ length: 5000 }, (_, i) => (i === 2 ? `wide ${'x'.repeat(2000)} end` : `line ${letters(i)} text`))
 const RAW = 'a11y.txt, Raw'
+const NAMES = ['File', 'Edit', 'View', 'Help']
+const FILE_ROWS = MENU_ROWS(EXIT).File.filter((row) => row !== '|')
+const named = (win: Page, menu: string) => win.getByRole('menubar').getByRole('menuitem', { name: menu, exact: true })
 
 async function opened(): Promise<Launched> {
   const l = await launch({ file: fixture('a11y.txt', LINES.join('\n')) })
@@ -70,7 +73,7 @@ test('the accessibility mode comes from main at load and on every change, and on
   await finish(l)
 })
 
-test('Raw is a named region whose text leaves out the gutter, and ☰ exposes menu roles, through CDP and UIA', async () => {
+test('Raw is a named region whose text leaves out the gutter, and the menu bar exposes menu roles, through CDP and UIA', async () => {
   const l = await opened()
   const { app, win } = l
   if (MODE) {
@@ -87,13 +90,14 @@ test('Raw is a named region whose text leaves out the gutter, and ☰ exposes me
   for (const r of shown) expect(said).toContain(r.text)
   expect(said).not.toMatch(/\d/) // the gutter's numbers aren't read
   if (!MAC) {
-    const [trigger] = cdp.find('button', 'Menu')
-    expect({ popup: cdp.prop(trigger, 'hasPopup'), expanded: cdp.prop(trigger, 'expanded') }).toEqual({ popup: 'menu', expanded: false })
-    await win.getByRole('button', { name: 'Menu', exact: true }).click()
+    const [bar] = cdp.find('menubar')
+    const names = cdp.under(bar).filter((n) => n.role?.value === 'menuitem')
+    expect(names.map((n) => [n.name?.value, cdp.prop(n, 'hasPopup'), cdp.prop(n, 'expanded')])).toEqual(NAMES.map((name) => [name, 'menu', false]))
+    await named(win, 'File').click()
     await expect(win.getByRole('menu')).toBeVisible()
     const open = await axTree(win)
-    const [menu] = open.find('menu')
-    expect(open.under(menu).filter((n) => n.role?.value === 'menuitem').map((n) => n.name?.value)).toEqual(menuLabels(EXIT))
+    const [menu] = open.find('menu', 'File')
+    expect(open.under(menu).filter((n) => n.role?.value === 'menuitem').map((n) => n.name?.value)).toEqual(FILE_ROWS)
     await win.keyboard.press('Escape')
   }
 
@@ -104,11 +108,12 @@ test('Raw is a named region whose text leaves out the gutter, and ☰ exposes me
     const uiaSaid = uiaNodes(raw!).filter((n) => n.type === 'Text').map((n) => n.name).join('\n')
     for (const r of shown) expect(uiaSaid).toContain(r.text)
     expect(uiaSaid).not.toMatch(/\d/)
-    expect(tree.find((n) => n.name === 'Menu')).toMatchObject({ type: 'Button', expand: 'Collapsed' })
-    await win.getByRole('button', { name: 'Menu', exact: true }).click()
+    const bar = tree.find((n) => n.type === 'MenuBar')
+    expect(bar?.children?.map((n) => [n.type, n.name, n.expand])).toEqual(NAMES.map((name) => ['MenuItem', name, 'Collapsed']))
+    await named(win, 'File').click()
     await expect(win.getByRole('menu')).toBeVisible()
     const menu = uiaNodes(await uiaTree(app)).find((n) => n.type === 'Menu')
-    expect(menu?.children?.filter((n) => n.type === 'MenuItem').map((n) => n.name)).toEqual(menuLabels(EXIT))
+    expect(menu?.children?.filter((n) => n.type === 'MenuItem').map((n) => n.name)).toEqual(FILE_ROWS)
     await win.keyboard.press('Escape')
   }
   expect(l.pageErrors).toEqual([])
@@ -212,25 +217,26 @@ async function focusStart(win: Page): Promise<void> {
   })
 }
 
-test('the keyboard reaches ☰ and Raw, ☰ runs its commands from the keyboard, and the focus ring shows', async () => {
+test('the keyboard reaches the menu bar and Raw, the menu bar runs its commands from the keyboard, and the focus ring shows', async () => {
   const l = await opened()
   const { win } = l
+  await waitIndexed(win) // at rest the status says nothing, so it is no stop
   await win.emulateMedia({ colorScheme: 'dark' }) // the ring is the dark accent; the default theme follows the OS
   await expect(win.locator('html')).toHaveAttribute('data-theme', 'dark')
   await focusStart(win)
   const stops: [selector: string, ringOffset: string][] = [
-    ...(!MAC ? [['.menu-button', '2px'] as [string, string]] : []),
+    ...(!MAC ? [['.start-button', '2px'], ['.menu-bar-item[tabindex="0"]', '2px']] as [string, string][] : []),
     ['.sidebar-toggle', '2px'],
     ['.file-tab[aria-selected="true"]', '2px'],
     ['.file-pill[data-selected] .file-tab-close', '2px'],
-    ['.card-header .card-status', '2px'],
+    ['.card-header .csv-info-button', '2px'],
     ['.file-actions-button', '2px'],
     ['.close-card-button', '2px'],
     ['.vl-scroller', '-2px']
   ]
   const atStop = async ([selector, offset]: [string, string]) => {
     await expect(win.locator(selector)).toBeFocused()
-    // Brief §9's accent ring: outside the chrome controls and status, inset on Raw.
+    // Brief §9's accent ring: outside the chrome controls, inset on Raw.
     expect(await win.locator(selector).evaluate((el) => {
       const style = getComputedStyle(el)
       return [style.outlineStyle, style.outlineColor, style.outlineWidth, style.outlineOffset]
@@ -249,9 +255,11 @@ test('the keyboard reaches ☰ and Raw, ☰ runs its commands from the keyboard,
   await finish(l)
 })
 
-/** ☰ from the keyboard, from ☰: Enter opens it on its first item, the arrows move, Enter runs Reload, and focus
- *  comes back to ☰. */
+/** File from the keyboard, from the Start page button: Tab reaches File, Enter opens it on its first item, the arrows
+ *  move, Enter runs Reload, and focus comes back to File. */
 async function keyboardMenu(win: Page): Promise<void> {
+  await win.keyboard.press('Tab')
+  await expect(named(win, 'File')).toBeFocused()
   await win.keyboard.press('Enter')
   await expect(win.getByRole('menuitem', { name: 'Open file…' })).toBeFocused()
   await win.keyboard.press('ArrowDown')
@@ -261,10 +269,10 @@ async function keyboardMenu(win: Page): Promise<void> {
   await win.keyboard.press('Enter')
   await expect(win.getByRole('menu')).toHaveCount(0)
   await expect(win.locator('.raw-host')).toHaveAttribute('data-gen', '2')
-  await expect(win.locator('.menu-button')).toBeFocused()
+  await expect(named(win, 'File')).toBeFocused()
 }
 
-test('axe finds no violations on the chrome: empty, with Raw, with ☰ open, with Settings open, and at 200% zoom', async () => {
+test('axe finds no violations on the chrome: empty, with Raw, with a menu open, with Settings open, and at 200% zoom', async () => {
   const report: Record<string, string[]> = {}
   const empty = await launch()
   await expect(empty.win.getByRole('button', { name: /^Open file…/ })).toBeVisible()
@@ -280,7 +288,7 @@ test('axe finds no violations on the chrome: empty, with Raw, with ☰ open, wit
   await win.keyboard.press('Escape')
   await expect(win.getByRole('search')).toHaveCount(0)
   if (!MAC) {
-    await win.getByRole('button', { name: 'Menu', exact: true }).click()
+    await named(win, 'File').click()
     await expect(win.getByRole('menu')).toBeVisible()
     report.menu = await axe(win)
     await win.keyboard.press('Escape')
@@ -325,26 +333,34 @@ test('at 200% zoom in the smallest window, the chrome and Raw stay reachable, an
   expect(await inView('.vl-scroller')).toBe(true)
   await focusStart(win)
   if (!MAC) {
-    expect(await inView('.menu-button')).toBe(true)
+    expect(await win.locator('.menu-bar-item').evaluateAll((els) => els.map((el) => {
+      const r = el.getBoundingClientRect()
+      return r.width > 0 && r.height > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight
+    }))).toEqual(NAMES.map(() => true))
     if (process.platform === 'win32') {
       // Clear of the caption buttons, and still the page's to click; the bar still drags.
       const area = await win.evaluate(() => (navigator as unknown as { windowControlsOverlay: { getTitlebarAreaRect(): DOMRect } }).windowControlsOverlay.getTitlebarAreaRect().toJSON() as DOMRect)
-      const menu = (await win.locator('.menu-button').boundingBox())!
-      expect(menu.x + menu.width).toBeLessThanOrEqual(area.x + area.width)
-      const glyph = (await win.locator('.glyph').boundingBox())!
-      expect(await hitTest(app, [{ x: menu.x + menu.width / 2, y: menu.y + menu.height / 2 }, { x: glyph.x + glyph.width / 2, y: glyph.y + glyph.height / 2 }])).toEqual([HT.CLIENT, HT.CAPTION])
+      const [start, help] = [(await win.locator('.start-button').boundingBox())!, (await named(win, 'Help').boundingBox())!]
+      expect(help.x + help.width).toBeLessThanOrEqual(area.x + area.width)
+      expect(await hitTest(app, [{ x: help.x + help.width / 2, y: help.y + help.height / 2 }, { x: start.x + start.width / 2, y: start.y + start.height / 2 }])).toEqual([HT.CLIENT, HT.CLIENT])
     }
-    await tabTo(win, '.menu-button')
+    // Every row of every menu comes into view as the keyboard reaches it.
+    await tabTo(win, '.menu-bar-item[tabindex="0"]')
     await win.keyboard.press('Enter')
-    await expect(win.getByRole('menuitem')).toHaveText(menuLabels(EXIT))
-    for (const item of await win.getByRole('menuitem').all()) {
-      await expect(item).toBeFocused()
-      // The menu scrolls the focused item into view after focus lands, so poll rather than read once.
-      await expect.poll(() => item.evaluate(el => {
-        const rect = el.getBoundingClientRect()
-        return rect.top >= 0 && rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
-      })).toBe(true)
-      await win.keyboard.press('ArrowDown')
+    for (const [name, rows] of Object.entries(MENU_ROWS(EXIT))) {
+      const items = win.getByRole('menu', { name, exact: true }).getByRole('menuitem')
+      await expect(items).toHaveText(rows.filter((row) => row !== '|').map((row) => new RegExp('^' + row.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))))
+      for (const item of await items.all()) {
+        if (await item.getAttribute('aria-disabled')) continue // the keyboard passes over a disabled row
+        await expect(item).toBeFocused()
+        // The menu scrolls the focused item into view after focus lands, so poll rather than read once.
+        await expect.poll(() => item.evaluate(el => {
+          const rect = el.getBoundingClientRect()
+          return rect.top >= 0 && rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
+        })).toBe(true)
+        await win.keyboard.press('ArrowDown')
+      }
+      await win.keyboard.press('ArrowRight')
     }
     await win.keyboard.press('Escape')
   }
