@@ -443,6 +443,36 @@ body {
   opacity: 0.4;
   cursor: default;
 }
+/* A lens's right-click menu: the Grid's, the Tree's and Rendered's look. Each lens places its own. */
+.lens-menu {
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 28%);
+}
+.lens-menu > button {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: 13px/18px var(--font-ui);
+  cursor: pointer;
+}
+.lens-menu > button:hover:not(:disabled),
+.lens-menu > button:focus-visible {
+  outline: none;
+  background: var(--surface-raised);
+}
+.lens-menu > button:disabled {
+  color: var(--text2);
+  cursor: default;
+}
 
 /* Brief §8.2: a thin progress line under the card header; §7.9: the "Changed on disk" banner. */
 .progress-line {

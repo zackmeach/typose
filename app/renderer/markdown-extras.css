@@ -10,7 +10,12 @@
 .md-callout-title { color: var(--callout-tint); font-size: 13px; font-weight: 650; margin-bottom: 6px; }
 .md-callout > p:last-child { margin-bottom: 0; }
 .md-diagram { background: transparent; padding: 0; }
-.md-diagram iframe { width: 100%; border: 0; }
+/* The frame takes no pointer: a right-click lands on the block, whose menu Rendered opens. Its text can't be selected. */
+.md-diagram iframe { width: 100%; border: 0; pointer-events: none; }
+/* Inside the edge: a block's paint containment (content-visibility) would clip a ring outside it. */
+.md-diagram:focus-visible, .tp-img > img:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Rendered's right-click menu (style.css .lens-menu), placed in the lens's host, inside the card. */
+.md-context-menu { position: absolute; z-index: 40; min-width: 180px; max-width: calc(100% - 16px); }
 .tp-math { overflow-wrap: normal; }
 .tp-math[data-display="1"] { display: block; overflow-x: auto; }
 .problem svg { vertical-align: -3px; }

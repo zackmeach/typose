@@ -1068,8 +1068,9 @@ impl Doc {
         Ok(route.path().to_string_lossy().into_owned())
     }
 
-    /// `local_path` for any extension: where a linked program or script is, for the hand-off sheet. It opens nothing.
-    /// `href` must be a link of this generation's build (`target` is the host's decoding of it): never a page's choice.
+    /// `local_path` for any extension: where a linked program or script is, for the hand-off sheet, or an image, for
+    /// Copy path. It opens nothing. `href` must be a link or an image source of this generation's build (`target` is the
+    /// host's decoding of it): never a page's choice.
     #[napi]
     pub fn link_path(&self, generation: f64, target: String, href: String) -> std::result::Result<String, Error<Code>> {
         let (raw, generation) = self.local_source(generation)?;

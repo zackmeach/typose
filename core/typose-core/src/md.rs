@@ -160,19 +160,30 @@ impl Rendered {
         self.items.iter().find(|item| item.slug.as_deref() == Some(fragment)).map(|item| item.line)
     }
 
-    /// Whether a link in this build targets exactly `href`, as the page reads its `data-href` (Z79: the executable sheet
-    /// reveals only what the document links to). No allocation: each attribute is decoded as it's compared.
+    /// Whether a link in this build targets exactly `href`, as the page reads an `a` tag's `data-href`, or an image
+    /// placeholder's `data-src` is exactly `href` (Z79: the executable sheet reveals only what the document links to; Copy
+    /// path on an image copies only what it shows). Only tags are read: text that looks like an attribute is text. Each
+    /// value is decoded as it's compared.
     pub fn links_to(&self, href: &str) -> bool {
-        const ATTR: &str = "data-href=\"";
         self.items.iter().any(|item| {
-            let mut rest = &*item.html;
-            while let Some(at) = rest.find(ATTR) {
-                rest = &rest[at + ATTR.len()..];
-                let Some(end) = rest.find('"') else { return false };
-                if attribute_is(&rest[..end], href) {
+            let (html, mut at) = (&*item.html, 0);
+            while let Some(i) = memchr::memchr(b'<', &html.as_bytes()[at..]).map(|i| at + i) {
+                at = i + 1;
+                let Some((end, name, attrs)) = crate::sanitize::tag_parts(html.as_bytes(), i) else { continue };
+                // The sanitizer's output writes every value as `name="value"`, with `"` escaped inside it.
+                let value = |want: &str| {
+                    let name = attrs.iter().find(|r| &html[(*r).clone()] == want)?;
+                    html[name.end..end].strip_prefix("=\"")?.split_once('"').map(|(value, _)| value)
+                };
+                let wanted = match name.as_str() {
+                    "a" => "data-href",
+                    "span" if value("class") == Some("tp-img") => "data-src",
+                    _ => continue,
+                };
+                if value(wanted).is_some_and(|value| attribute_is(value, href)) {
                     return true;
                 }
-                rest = &rest[end..];
+                at = end;
             }
             false
         })
@@ -820,10 +831,15 @@ impl<'a, I: Iterator<Item = (Event<'a>, Range<usize>)>> Events<'_, '_, 'a, I> {
             Event::Code(t) => Event::InlineHtml(mapped_text(&t, self.source, range, self.source_bytes, true).into()),
             Event::InlineMath(t) | Event::DisplayMath(t) => {
                 let display = matches!(self.source.get(range.clone()), Some(s) if s.starts_with("$$"));
+                // The whole formula, its delimiters too, is one source atom (`R`): a selection that ends inside the
+                // drawn formula copies all of it.
                 Event::InlineHtml(
                     format!(
-                        "<span class=\"tp-math\" data-display=\"{}\">{}</span>",
+                        "<span class=\"tp-math\" data-display=\"{}\" data-source-map=\"R:{}:{}:{}\">{}</span>",
                         if display { "1" } else { "0" },
+                        self.source_bytes[range.start],
+                        self.source_bytes[range.end],
+                        t.encode_utf16().count(),
                         escaped_text(&t)
                     )
                     .into(),
@@ -1350,6 +1366,19 @@ mod tests {
         for href in ["other.bat", "setup.ba", "setup.bat2", "", "x&amp;y\"z.bat", "x&y&quot;z.bat", "#"] {
             assert!(!r.links_to(href), "{href}");
         }
+        // An image's source, as Copy path on it names it; its alt text names nothing.
+        let r = render("![a \"pic.png\"](sh&ot.png)\n");
+        assert!(r.links_to("sh&ot.png"));
+        assert!(!r.links_to("pic.png") && !r.links_to("sh&amp;ot.png"));
+        // Text that reads like an attribute, in a paragraph or a code span, names nothing; a real link and image still do.
+        let r = render(
+            "Text data-href=\"a.cmd\" and data-src=\"b.ps1\" here, `data-src=\"c.exe\"`, `<a data-href=\"d.bat\">`.\n\n\
+             [e](e.bat) ![f](f.png)\n",
+        );
+        for href in ["a.cmd", "b.ps1", "c.exe", "d.bat"] {
+            assert!(!r.links_to(href), "{href}");
+        }
+        assert!(r.links_to("e.bat") && r.links_to("f.png"));
         assert!(attribute_is("a&amp;b&quot;&lt;&gt;&nbsp;&x;", "a&b\"<>\u{a0}&x;"));
         assert!(!attribute_is("a&amp;b", "a&amp;b"));
         assert!(!attribute_is("ab", "abc"));
@@ -1361,10 +1390,27 @@ mod tests {
         let r = render("> [!NOTE]\n> $x$ and $$y$$ [[w]] [[w|t]]");
         let html = &r.items()[0].html;
         assert!(html.contains("data-callout=\"note\""));
-        assert!(html.contains("class=\"tp-math\" data-display=\"0\">x"));
-        assert!(html.contains("class=\"tp-math\" data-display=\"1\">y"));
+        assert!(html.contains("class=\"tp-math\" data-display=\"0\" data-source-map=\"R:12:15:1\">x</span>"));
+        assert!(html.contains("class=\"tp-math\" data-display=\"1\" data-source-map=\"R:20:25:1\">y</span>"));
         assert!(html.contains("data-href=\"typose-wiki:w\""));
         check_items(&r).unwrap();
+    }
+
+    /// A formula is one source atom, its delimiters too, in the file's own bytes (UTF-16 after its BOM here), with no
+    /// node but its own; `data-display` is `1` exactly for `$$` delimiters. Its text is the parser's TeX, which drops a
+    /// quote's `> `.
+    #[test]
+    fn a_formula_is_one_source_atom() {
+        let utf16 =
+            |s: &str| [&[0xFF, 0xFE][..], &s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>()].concat();
+        let r = render_file("md-math-u16", &utf16("a $x^2$ b\n\n$$\\int$$\n")).unwrap();
+        let html = r.items().iter().map(|i| i.html.to_string()).collect::<String>();
+        assert!(html.contains("data-display=\"0\" data-source-map=\"R:6:16:3\">x^2</span>"), "{html}");
+        assert!(html.contains("data-display=\"1\" data-source-map=\"R:24:40:4\">\\int</span>"), "{html}");
+        check_items(&r).unwrap();
+        let r = render("> $a\n> b$\n");
+        let html = &r.items()[0].html;
+        assert!(html.contains("data-display=\"0\" data-source-map=\"R:2:9:3\">a\nb</span>"), "{html}");
     }
 
     /// RUSTSEC-2026-0414: before pulldown-cmark 0.13.5, each `[[a|]]` roughly doubled the events for the rest of the

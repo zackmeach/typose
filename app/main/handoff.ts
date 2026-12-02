@@ -1,10 +1,11 @@
-// Z79's hand-offs to the OS: Show in Explorer and Open with…. The page only names what Typose holds; main
-// (or the core host, for main) turns that into a path, and checks the path before any shell call.
+// Z79's hand-offs to the OS: Show in Explorer and Open with…, and Copy path on a Rendered image. The page only names what
+// Typose holds; main (or the core host, for main) turns that into a path, and checks the path before any shell call or
+// clipboard write.
 import { posix, win32 } from 'node:path'
 import { canOpen, isExecutable, openWithLabel } from '../shared/handoff'
 import type { HandoffResult } from '../shared/protocol'
 
-export type HandoffAction = 'show' | 'open'
+export type HandoffAction = 'show' | 'open' | 'copy'
 
 export interface HandoffDeps {
   /** Spends the token the preload armed on a trusted press of a hand-off control (`gestures`). */
@@ -20,6 +21,8 @@ export interface HandoffDeps {
   show(path: string): void
   /** shell.openPath, Linux's Open with default app: an error message, or '' once the OS took it. */
   open(path: string): Promise<string>
+  /** Main's clipboard: the checked path as plain text. */
+  copy(path: string): void
   /** child_process.execFile: settles once the program exits, and rejects only if it can't start. */
   run(program: string, args: readonly string[], options: typeof RUN & { cwd?: string }): Promise<{ code: number; stdout: string; stderr: string }>
   /** Windows' %SystemRoot%, whose System32 holds rundll32: `C:\Windows` when unset or empty. */
@@ -93,18 +96,20 @@ export async function handOff(action: HandoffAction, args: unknown[], deps: Hand
     if (typeof subject.path !== 'string' || !deps.granted.has(subject.path)) return refuse('Not a file Typose holds')
     path = subject.path
   } else {
-    const { entry, session, doc, gen, href } = subject // only the fields the core host reads cross to it
-    try { path = await deps.resolve(entry !== undefined ? { entry } : { session, doc, gen, href }) }
+    // Only the fields the core host reads cross to it; an image's `src` only for Copy path.
+    const { entry, session, doc, gen, href, src } = subject
+    try { path = await deps.resolve(entry !== undefined ? { entry } : action === 'copy' ? { session, doc, gen, src } : { session, doc, gen, href }) }
     catch (e) { return refuse(`Not a file Typose holds · ${message(e)}`) }
   }
   // Open with… takes only the allowlist; the program and script list stays as a second check with its own message.
-  const why = pathRefusal(path, deps.platform) ?? (action === 'show' ? null
+  const why = pathRefusal(path, deps.platform) ?? (action !== 'open' ? null
     : isExecutable(path, deps.pathext) ? 'Typose won’t open programs or scripts · show the file in its folder instead'
       : canOpen(path) ? null : 'Typose only hands off documents and media. You can show the file in its folder instead.')
   if (why) return refuse(why)
   const label = openWithLabel(deps.platform === 'win32' || deps.platform === 'darwin')
   try {
-    if (action === 'show') deps.show(path)
+    if (action === 'copy') deps.copy(path)
+    else if (action === 'show') deps.show(path)
     else if (await deps.isDirectory(path)) return refuse(`${label} opens files, not folders`)
     else {
       const error = await openWith(path, label, deps)

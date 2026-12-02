@@ -2,12 +2,13 @@ import { BrowserWindow, Menu, MessageChannelMain, app, clipboard, crashReporter,
 import type { IpcMainInvokeEvent, MenuItemConstructorOptions, WebContents } from 'electron'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, stat, writeFile } from 'node:fs/promises'
 import { extname, join, sep } from 'node:path'
 import coreHostPath from '../core-host/index?modulePath'
 import { MAX_PRINT_PAGES, type Command, type PrintDocumentResult } from '../shared/protocol'
 import { fromMainApp, openExternal } from './external'
 import { writeClipboardText } from './clipboard'
+import { saveImage, saveSlots } from './save-image'
 import { dropPaths, handoff, launchPaths } from './launch'
 import { gestures, handOff, type HandoffAction } from './handoff'
 import { startLifecycle } from './lifecycle'
@@ -287,8 +288,9 @@ void app.whenReady().then(() => {
   serveApp()
   const win = createWindow()
   // Electron grants every permission unless a handler says otherwise. Typose refuses them all, in every window and
-  // frame, but the one its page uses: Copy path's navigator.clipboard.writeText, from the app page (C4's check). Main's
-  // own clipboard, dialogs, shell and full screen take no permission.
+  // frame, but the one its page uses: Copy path's navigator.clipboard.writeText and Rendered's Copy image's
+  // navigator.clipboard.write, from the app page (C4's check). Main's own clipboard, dialogs, shell and full screen take no
+  // permission.
   const allowed = (contents: WebContents | null, permission: string, mainFrame: boolean) => permission === 'clipboard-sanitized-write' &&
     mainFrame && !!contents && !contents.isDestroyed() && fromMainApp(win, { sender: contents, senderFrame: contents.mainFrame })
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => callback(allowed(contents, permission, details.isMainFrame)))
@@ -430,7 +432,7 @@ void app.whenReady().then(() => {
   }
   const gesture = gestures()
   ipcMain.on('handoff-gesture', (event, token: unknown) => { if (fromMainApp(win, event)) gesture.arm(token) })
-  for (const [channel, action] of [['show-in-folder', 'show'], ['open-with-default', 'open']] as const)
+  for (const [channel, action] of [['show-in-folder', 'show'], ['open-with-default', 'open'], ['copy-image-path', 'copy']] as const)
     ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => fromMainApp(win, event)
       ? handOff(action, args, {
         takeGesture: token => gesture.take(token),
@@ -438,6 +440,7 @@ void app.whenReady().then(() => {
         isDirectory: async path => (await stat(path)).isDirectory(),
         show: path => viaShell({ action: 'show', path }, () => shell.showItemInFolder(path), undefined),
         open: path => viaShell({ action: 'open', path }, () => shell.openPath(path), Promise.resolve('')),
+        copy: path => clipboard.writeText(path),
         // A program that can't start rejects (its error's code is a string); one that ran settles with its exit code.
         run: (program, args, options) => viaShell({ action: 'open', program, args }, () => new Promise((ok, fail) => execFile(program, args, options,
           (e, stdout, stderr) => typeof e?.code === 'string' ? fail(e) : ok({ code: e ? e.code ?? 1 : 0, stdout, stderr }))),
@@ -447,6 +450,30 @@ void app.whenReady().then(() => {
       : { ok: false, reason: 'refused' })
   ipcMain.handle('write-clipboard', (event: IpcMainInvokeEvent, ...args: unknown[]) =>
     writeClipboardText(win, event, args, (text) => clipboard.writeText(text)))
+  // Save image as… (brief §5.2): the press opens one save at once (`save-begin`, spending the hand-off token), and the
+  // bytes follow when drawn (`save-image`, checked in save-image.ts, the frame and arity first, as `handle` would). The
+  // test-hooks build never shows the real dialog: under TYPOSE_TEST_SAVE=record it records each suggested name
+  // (`globalThis.typoseSaveNames`) and answers with `globalThis.typoseSavePath`, cancelled unless that's a string;
+  // otherwise it refuses.
+  const saves = saveSlots(token => gesture.take(token))
+  ipcMain.on('save-begin', (event, ...args: unknown[]) => { if (fromMainApp(win, event) && args.length === 2) saves.open(event.senderFrame, args[0], args[1]) })
+  const recordSave = __TEST_HOOKS__ && process.env.TYPOSE_TEST_SAVE === 'record'
+  const saveNames: string[] = []
+  if (recordSave) (globalThis as { typoseSaveNames?: string[] }).typoseSaveNames = saveNames
+  ipcMain.handle('save-image', (event: IpcMainInvokeEvent, ...args: unknown[]) => saveImage(win, event, args, {
+    takeSlot: (frame, slot) => saves.take(frame, slot),
+    choose: async name => {
+      if (__TEST_HOOKS__) {
+        if (!recordSave) throw new Error('Saving is off in the test-hooks build unless TYPOSE_TEST_SAVE=record')
+        saveNames.push(name)
+        const path = (globalThis as { typoseSavePath?: unknown }).typoseSavePath
+        return typeof path === 'string' ? path : undefined
+      }
+      const chosen = await dialog.showSaveDialog(win, { defaultPath: name, filters: [{ name: 'PNG image', extensions: ['png'] }], properties: ['showOverwriteConfirmation'] })
+      return chosen.canceled ? undefined : chosen.filePath || undefined
+    },
+    write: (path, bytes) => writeFile(path, bytes)
+  }))
   const keepSpooling = spoolKeeper()
   ipcMain.handle('print-document', async (event: IpcMainInvokeEvent, ...args: unknown[]) => {
     if (!fromMainApp(win, event) || args.length !== 4) return { kind: 'refused', reason: 'Invalid print request' } satisfies PrintDocumentResult

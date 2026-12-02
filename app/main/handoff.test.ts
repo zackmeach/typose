@@ -24,6 +24,7 @@ function deps(over: Partial<Pick<HandoffDeps, 'resolve' | 'isDirectory' | 'platf
     isDirectory: vi.fn(over.isDirectory ?? (async (_path: string) => false)),
     show: vi.fn((_path: string) => {}),
     open: vi.fn(over.open ?? (async (_path: string) => '')),
+    copy: vi.fn((_path: string) => {}),
     // As macOS's chooser answers when Preview is chosen; Windows' Open with… ignores the answer.
     run: vi.fn(over.run ?? (async (_program: string, _args: readonly string[], _options: typeof RUN) => ({ code: 0, stdout: CHOSEN + '\n', stderr: '' }))),
     systemRoot: 'systemRoot' in over ? over.systemRoot : 'C:\\Windows'
@@ -31,7 +32,7 @@ function deps(over: Partial<Pick<HandoffDeps, 'resolve' | 'isDirectory' | 'platf
 }
 const DOC = { session: 1, doc: 2, gen: 3 }
 /** A hand-off as the preload sends it after a trusted press: the subject and the armed token. */
-const ask = (action: 'show' | 'open', subject: unknown, d: HandoffDeps) => handOff(action, [subject, TOKEN], d)
+const ask = (action: 'show' | 'open' | 'copy', subject: unknown, d: HandoffDeps) => handOff(action, [subject, TOKEN], d)
 
 describe('Z79: a hand-off needs a fresh user gesture', () => {
   it('refuses a call without the armed token, before asking anyone for a path', async () => {
@@ -118,6 +119,35 @@ describe('Z79: the page names only what Typose holds', () => {
     expect(refused.show).not.toHaveBeenCalled()
     expect(unc.show).not.toHaveBeenCalled()
     expect(dotted.run).not.toHaveBeenCalled()
+  })
+})
+
+describe('Copy path on a Rendered image: the path the core resolves for the image it shows, checked like any hand-off', () => {
+  it('asks the core host for the image source only, and writes its checked path once', async () => {
+    const d = deps({ resolve: vi.fn(async () => 'C:\\pics\\cover.png') })
+    expect(await ask('copy', { ...DOC, src: 'cover.png', href: 'setup.bat', entry: undefined }, d)).toEqual({ ok: true })
+    expect(d.resolve.mock.calls).toEqual([[{ ...DOC, src: 'cover.png' }]])
+    expect(d.copy.mock.calls).toEqual([['C:\\pics\\cover.png']])
+    expect(d.show).not.toHaveBeenCalled()
+    expect(d.open).not.toHaveBeenCalled()
+    // Show and Open never send an image's source to the core host.
+    await ask('show', { ...DOC, src: 'cover.png' }, d)
+    expect(d.resolve).toHaveBeenLastCalledWith({ ...DOC, href: undefined })
+  })
+
+  it('needs the gesture, and puts nothing on the clipboard that pathRefusal refuses or the core host refuses', async () => {
+    const d = deps()
+    expect(await handOff('copy', [{ ...DOC, src: 'cover.png' }, 'forged'], d)).toEqual({ ok: false, reason: GESTURE })
+    for (const path of ['\\\\server\\share\\cover.png', 'C:\\pics\\cover.png:stream', 'C:\\pics\\cover.png.'])
+      expect(await ask('copy', { ...DOC, src: 'cover.png' }, deps({ resolve: vi.fn(async () => path) })), path).toMatchObject({ ok: false })
+    const refused = deps({ resolve: vi.fn(async () => { throw new Error('the document doesn\'t link to this target') }) })
+    expect(await ask('copy', { ...DOC, src: 'other.png' }, refused)).toEqual({ ok: false, reason: 'Not a file Typose holds · the document doesn\'t link to this target' })
+    expect(d.copy).not.toHaveBeenCalled()
+    expect(refused.copy).not.toHaveBeenCalled()
+    // A program's path is only text on the clipboard: Copy path takes it, as the card's Copy path does.
+    const program = deps({ resolve: vi.fn(async () => 'C:\\kit\\setup.bat') })
+    expect(await ask('copy', { ...DOC, src: 'setup.bat' }, program)).toEqual({ ok: true })
+    expect(program.copy.mock.calls).toEqual([['C:\\kit\\setup.bat']])
   })
 })
 

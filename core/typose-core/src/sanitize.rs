@@ -85,7 +85,7 @@ const WS: [u8; 5] = [b'\t', b'\n', 0x0C, b'\r', b' '];
 /// If a start or end tag begins at `s[i]` (a `<`), its end (just past `>`), its lowercase name and where each attribute
 /// name is, following the WHATWG tokenizer's tag and attribute states. None for anything else: a comment, a
 /// declaration, a lone `<`, or a tag the input ends inside.
-fn tag_parts(s: &[u8], i: usize) -> Option<(usize, String, Vec<Range<usize>>)> {
+pub(crate) fn tag_parts(s: &[u8], i: usize) -> Option<(usize, String, Vec<Range<usize>>)> {
     let mut j = i + 1 + usize::from(s.get(i + 1) == Some(&b'/'));
     if !s.get(j)?.is_ascii_alphabetic() {
         return None;

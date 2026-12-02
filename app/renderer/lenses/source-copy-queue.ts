@@ -22,4 +22,11 @@ export class SourceCopyQueue {
     this.tail = job.then(() => {}, () => {})
     return job
   }
+  /** `operation` after every job queued before it, as `run`'s, then `release`. It cancels none of them, and neither
+   *  `cancel()` nor a later `run` drops it: a transient holder of the copy share keeps its place, never beside another. */
+  hold<T>(operation: () => Promise<T>, release: () => Promise<void>): Promise<T> {
+    const job = this.tail.then(async () => { try { return await operation() } finally { await release() } })
+    this.tail = job.then(() => {}, () => {})
+    return job
+  }
 }
