@@ -3,16 +3,24 @@
 // folder the test makes, through the test-hooks build's recorded dialog (TYPOSE_TEST_SAVE=record), never a real one.
 import { type ElectronApplication, type Page, expect } from '@playwright/test'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type TestHooks, axe, finish, fixture, launch, recordClipboard, test, waitIndexed, waitRendered } from './app'
+import { type TestHooks, axe, cleanups, finish, fixture, launch, recordClipboard, test, waitIndexed, waitRendered } from './app'
 import { imagePng } from './image-fixtures'
 
 const SAVE = { TYPOSE_TEST_SAVE: 'record' }
 const TEX = String.raw`x^2 + \frac{a}{b}`
 const MERMAID = 'flowchart LR\n  A[Source] --> B[Reader]\n'
 const PIXEL = imagePng(24, 12)
+
+/** A temp folder for a test's saves, removed when the test ends, pass or fail, after its launch is closed. */
+function tempFolder(): string {
+  const folder = mkdtempSync(join(tmpdir(), 'typose-save-'))
+  const rm = async () => { cleanups.delete(rm); rmSync(folder, { recursive: true, force: true }) }
+  cleanups.add(rm)
+  return folder
+}
 
 /** Image copies, recorded in the page: each item's types, and its PNG's signature, SHA-256 and decoded size. */
 async function imageCopies(win: Page): Promise<() => Promise<{ types: string[]; head: number[]; sha256: string; width: number; height: number }[]>> {
@@ -51,7 +59,7 @@ async function savedPng(path: string, timeout?: number): Promise<Buffer> {
 test('Rendered menus on an embedded image, a diagram and a formula copy, save and say nothing elsewhere', async () => {
   const file = fixture('rendered-menu.md', ['# Menus', '', `![Pixel](data:image/png;base64,${PIXEL.toString('base64')})`, '',
     '![Remote](https://example.invalid/remote.png)', '', '```mermaid', MERMAID + '```', '', `Inline $${TEX}$ in a line.`, '', 'Plain text.', ''].join('\n'))
-  const folder = mkdtempSync(join(tmpdir(), 'typose-save-'))
+  const folder = tempFolder()
   const l = await launch({ file, hooks: true, env: SAVE })
   const { app, win } = l
   await waitRendered(win)
@@ -161,7 +169,7 @@ test('Rendered menu on a local image copies its path and saves its PNG', async (
   test.skip(process.platform !== 'win32', 'local images are Windows-only')
   const picture = fixture('rendered-menu-cover.png', PIXEL)
   const file = fixture('rendered-menu-local.md', '# Local\n\n![Cover](rendered-menu-cover.png)\n')
-  const folder = mkdtempSync(join(tmpdir(), 'typose-save-'))
+  const folder = tempFolder()
   const l = await launch({ file, hooks: true, env: SAVE })
   const { app, win } = l
   await waitRendered(win)
@@ -262,7 +270,7 @@ test('Copy TeX and Copy source give the parser\'s text in a callout, a table cel
 async function slowChain(name: string, others: string[] = [], env: Record<string, string> = {}) {
   const chain = 'flowchart LR\n  ' + Array.from({ length: 45 }, (_, i) => `c${i}`).join(' --> ') + '\n'
   const file = fixture(name, `# Chain\n\n![Pixel](data:image/png;base64,${PIXEL.toString('base64')})\n\n\`\`\`mermaid\n${chain}\`\`\`\n`)
-  const folder = mkdtempSync(join(tmpdir(), 'typose-save-'))
+  const folder = tempFolder()
   const l = await launch({ file: [...others, file], hooks: true, env: { ...SAVE, ...env } })
   const { app, win } = l
   if (others.length) await win.getByRole('tab', { name: new RegExp(name.replace(/\./g, '\\.')) }).click()
@@ -351,6 +359,26 @@ test('a save or an image copy waiting behind a slow drawing keeps its place thro
   const names = await answerSave(app, null)
   expect(await names()).toEqual(Array(4).fill('diagram.png'))
   expect(readdirSync(folder).sort()).toEqual(['behind.png', 'copied.png', 'switched.png', 'wheel.png'])
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('a save waiting behind a slow drawing goes on through a switch to the Raw lens and back: the dialog is asked once and the file is written', async () => {
+  const { l, app, win, saved, saveDiagram } = await slowChain('rendered-menu-chain-lens.md')
+  const card = win.getByRole('region', { name: 'Reader card 1' })
+  await markDrawn(win)
+  await saved('lens.png', async () => {
+    await saveDiagram()
+    await win.waitForTimeout(300)
+    await card.getByRole('tab', { name: 'Raw', exact: true }).click()
+    await expect(card.locator('.vl-scroller')).toBeVisible()
+    expect(await drawn(win)).toBe(false) // the switch came while the save still drew
+    await card.getByRole('tab', { name: 'Rendered', exact: true }).click()
+    await waitRendered(win)
+  })
+  const names = await answerSave(app, null)
+  expect(await names()).toEqual(['diagram.png'])
+  await expect(win.locator('.reader-card .banner[role="status"]')).toHaveCount(0)
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })

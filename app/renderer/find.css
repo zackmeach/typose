@@ -21,6 +21,7 @@
 .print-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .print-actions button { min-height: 30px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 4px; color: var(--text); background: var(--surface-raised); font: inherit; }
 .print-actions :focus-visible, .print-sheet :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.print-sheet:focus-visible { outline: none; } /* focused by script while busy, so Escape is heard; not a tab stop */
 .find-case { display: flex; align-items: center; gap: 2px; }
 .find-status { color: var(--text2); flex: 1 0 90px; overflow-wrap: anywhere; }
 .raw-find-excerpt { position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 4; padding: 8px 10px; max-height: 35%; overflow: auto; border: 1px solid var(--accent); border-radius: 5px; background: var(--surface); color: var(--text); font: 13px/1.55 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -135,6 +135,9 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
   const [printConfirmed, setPrintConfirmed] = useState(false)
   const [printBusy, setPrintBusy] = useState(false)
   const printAbort = useRef<AbortController | null>(null)
+  const printSheet = useRef<HTMLDivElement>(null)
+  // Busy disables the form where the focus was, and Escape is heard on the card: the focus goes to the sheet, where Enter does nothing.
+  useEffect(() => { if (printBusy) printSheet.current?.focus() }, [printBusy])
   /** Z79's sheet for a file Typose won't show: a program or script (from a link or the sidebar), or another type. */
   const [sheet, setSheet] = useState<{ name: string; path?: string; subject: HandoffSubject; link?: true } | null>(null)
   const findNow = useRef({ open: findOpen, query: findQuery, controller: findController })
@@ -1744,7 +1747,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         {printPlan ? (() => {
           const range = selectedPrintRange(printPlan)
           const pages = range?.pages ?? 0
-          return <FocusScope contain restoreFocus><div className="print-sheet" role="dialog" aria-modal="true" aria-labelledby={`print-title-${id}`}><form onSubmit={event => { void submitPrint(event) }}>
+          return <FocusScope contain restoreFocus><div className="print-sheet" ref={printSheet} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={`print-title-${id}`}><form onSubmit={event => { void submitPrint(event) }}>
             <h2 id={`print-title-${id}`}>Print {path ? fileName(path) : 'document'}</h2>
             <p>{printPlan.total.toLocaleString()} {printPlan.unit}s · estimated {printPlan.totalPages.toLocaleString()} pages</p>
             <fieldset disabled={printBusy || !printPlan.indexed}>
