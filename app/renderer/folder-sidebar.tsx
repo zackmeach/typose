@@ -1,7 +1,8 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { Button, Menu, MenuItem, MenuTrigger, Popover } from 'react-aria-components'
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { Button, Menu, MenuItem, MenuTrigger, Popover, Separator } from 'react-aria-components'
 import { FileIcon } from './file-icon'
-import { type HandoffKind, SHOW_IN_FOLDER } from './handoff'
+import { type HandoffKind, OPEN_WITH, SHOW_IN_FOLDER } from './handoff'
+import { showable } from './folders'
 import { Icon } from './icons'
 import './folder-sidebar.css'
 
@@ -41,7 +42,7 @@ export interface FolderSidebarProps {
   onMore(root: string, node: string): void
   onRemove(root: string): void
   onLocate(root: string): void
-  /** Z79's right-click menu on a file row: Copy path, Show in Explorer, Open with default app. */
+  /** Z79's right-click menu on a row: Copy path and Show in Explorer, and on a file row Open with…. */
   onHandoff(root: string, node: string, kind: HandoffKind): void
 }
 
@@ -53,7 +54,7 @@ export function FolderSidebar(props: FolderSidebarProps) {
   const [focused, setFocused] = useState<string | null>(null)
   const drag = useRef<{ x: number; width: number } | null>(null)
   const menuRow = useRef<HTMLElement | null>(null)
-  const [menu, setMenu] = useState<{ root: string; node: FolderNodeView } | null>(null)
+  const [menu, setMenu] = useState<{ root: string; node: FolderNodeView; top: boolean; show: boolean } | null>(null)
   const closeMenu = () => { setMenu(null); menuRow.current?.focus() }
   const visibleIds: string[] = []
   const collect = (root: string, node: FolderNodeView) => {
@@ -66,6 +67,22 @@ export function FolderSidebar(props: FolderSidebarProps) {
     const row = [...tree.current!.querySelectorAll<HTMLElement>('[role="treeitem"]')].find(item => item.dataset.node === root + ':' + id)
     row?.focus()
   }
+  const add = useRef<HTMLButtonElement>(null)
+  // Removing a root takes its row, and any menu on it, away: the focus goes to the next root, else the one before, else
+  // + Add folder…. A removal the owner refuses leaves the row, and the focus, where they were.
+  const removed = useRef<{ root: string; next?: FolderRootView } | null>(null)
+  const remove = (root: string) => {
+    const at = props.roots.findIndex(item => item.id === root)
+    removed.current = { root, next: props.roots[at + 1] ?? props.roots[at - 1] }
+    props.onRemove(root)
+  }
+  useEffect(() => {
+    const done = removed.current
+    removed.current = null
+    if (!done || props.roots.some(item => item.id === done.root)) return
+    if (done.next) focusRow(done.next.id, done.next.node.id)
+    else add.current?.focus()
+  })
   const key = (event: KeyboardEvent<HTMLDivElement>, root: string, node: FolderNodeView, parent?: string) => {
     if (event.target !== event.currentTarget) return
     const rows = [...tree.current!.querySelectorAll<HTMLElement>('[role="treeitem"]')]
@@ -98,12 +115,11 @@ export function FolderSidebar(props: FolderSidebarProps) {
       onFocus={event => { if (event.target === event.currentTarget) setFocused(root.id + ':' + node.id) }}
       onKeyDown={event => key(event, root.id, node, parent)}
       onContextMenu={event => {
-        // A right-click, Shift+F10 or the Menu key: the innermost row takes it; a folder row has no menu.
-        if (node.kind === 'directory') return
+        // A right-click, Shift+F10 or the Menu key: the innermost row takes it.
         event.preventDefault()
         event.stopPropagation()
         menuRow.current = event.currentTarget
-        setMenu({ root: root.id, node })
+        setMenu({ root: root.id, node, top: level === 1, show: level > 1 || showable(root) })
       }}>
       <div className="folder-row" data-active={props.activeNode === root.id + ':' + node.id || undefined}
         data-unsupported={node.kind === 'unsupported' || undefined} style={{ paddingLeft: 8 + (level - 1) * 16 }}
@@ -124,7 +140,7 @@ export function FolderSidebar(props: FolderSidebarProps) {
             <Popover className="menu-popover" placement="bottom end">
               <Menu className="menu" onAction={action => {
                 if (action === 'refresh') props.onRefresh(root.id, node.id)
-                else props.onRemove(root.id)
+                else remove(root.id)
               }}>
                 <MenuItem id="refresh" className="menu-item">Refresh</MenuItem>
                 <MenuItem id="remove" className="menu-item">Remove from workspace</MenuItem>
@@ -135,7 +151,7 @@ export function FolderSidebar(props: FolderSidebarProps) {
       </div>
       {node.error ? <div className="folder-error" role="status">
         {node.error}
-        {level === 1 ? <><Button className="folder-inline" onPress={() => props.onLocate(root.id)}>{root.network ? 'Reconnect' : 'Locate…'}</Button><Button className="folder-inline" onPress={() => props.onRemove(root.id)}>Remove</Button></> : null}
+        {level === 1 ? <><Button className="folder-inline" onPress={() => props.onLocate(root.id)}>{root.network ? 'Reconnect' : 'Locate…'}</Button><Button className="folder-inline" onPress={() => remove(root.id)}>Remove</Button></> : null}
       </div> : null}
       {node.expanded ? <div role="group">
         {node.children?.map(child => nodeView(root, child, level + 1, node.id))}
@@ -156,15 +172,26 @@ export function FolderSidebar(props: FolderSidebarProps) {
       <div className="folder-tree" role="tree" aria-label="Files" ref={tree}>
         {props.roots.map(root => nodeView(root, root.node, 1))}
       </div>
-      <Button className="folder-add" onPress={props.onAdd}>+ Add folder…</Button>
+      <Button ref={add} className="folder-add" onPress={props.onAdd}>+ Add folder…</Button>
       <Button className="folder-settings" onPress={props.onSettings}><Icon name="settings-gear" />Settings</Button>
-      {menu ? <Popover className="menu-popover" aria-label="File actions" triggerRef={menuRow} isOpen placement="bottom start"
+      {menu ? <Popover className="menu-popover" aria-label={menu.node.kind === 'directory' ? 'Folder actions' : 'File actions'} triggerRef={menuRow} isOpen placement="bottom start"
         onOpenChange={open => { if (!open) closeMenu() }}>
         <Menu className="menu" aria-label={'Actions for ' + menu.node.name} autoFocus="first"
-          onAction={kind => props.onHandoff(menu.root, menu.node.id, kind as HandoffKind)} onClose={closeMenu}>
+          onAction={key => {
+            if (key === 'refresh') props.onRefresh(menu.root, menu.node.id)
+            else if (key === 'remove') remove(menu.root)
+            else props.onHandoff(menu.root, menu.node.id, key as HandoffKind)
+          }} onClose={closeMenu}>
           <MenuItem id="copy" className="menu-item">Copy path</MenuItem>
-          <MenuItem id="show" className="menu-item" data-handoff="true">{SHOW_IN_FOLDER}</MenuItem>
-          <MenuItem id="open" className="menu-item" data-handoff="true">Open with default app</MenuItem>
+          {/* Not for a root Show can only refuse: a whole drive, or one the core doesn't hold. */}
+          {menu.show ? <MenuItem id="show" className="menu-item" data-handoff="true">{SHOW_IN_FOLDER}</MenuItem> : null}
+          {/* A folder is opened by showing it: the system's Open-with flow is for files. */}
+          {menu.node.kind === 'directory' ? null : <MenuItem id="open" className="menu-item" data-handoff="true">{OPEN_WITH}</MenuItem>}
+          {menu.top ? <>
+            <Separator className="menu-separator" />
+            <MenuItem id="refresh" className="menu-item">Refresh</MenuItem>
+            <MenuItem id="remove" className="menu-item">Remove from workspace</MenuItem>
+          </> : null}
         </Menu>
       </Popover> : null}
       <div className="folder-resizer" role="separator" aria-label="Sidebar width" aria-orientation="vertical"

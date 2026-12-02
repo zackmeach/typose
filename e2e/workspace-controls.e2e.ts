@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { axe, finish, fixture, launch, runCommand, stubOpenDialog, test } from './app'
-import { SHOW } from './menu-fixture'
+import { OPEN_WITH, SHOW } from './menu-fixture'
 import { emptySession } from '../app/shared/session'
 
 /** The core refuses folder browsing off Windows, so a root (and quick open's files in one) exists only there. */
@@ -216,7 +216,7 @@ test('palette groups commands under LENS, VIEW and FILE; quick open separates RE
   await expect(palette.getByRole('group').nth(0).getByRole('option', { name: /Switch lens/ })).toBeVisible()
   await expect(palette.getByRole('group').nth(2).getByRole('option', { name: /Open folder/ })).toBeVisible()
   await expect(palette.getByRole('group').nth(2).getByRole('option', { name: SHOW })).toBeVisible()
-  await expect(palette.getByRole('group').nth(2).getByRole('option', { name: /Open with default app/ })).toBeVisible()
+  await expect(palette.getByRole('group').nth(2).getByRole('option', { name: OPEN_WITH })).toBeVisible()
   await live.win.keyboard.press('Escape')
   if (FOLDERS) {
     await stubOpenDialog(live.app, root, 'folder-dialog')

@@ -1,6 +1,6 @@
 import { type Dispatch, type SetStateAction, useCallback } from 'react'
 import type { HandoffSubject } from '../shared/protocol'
-export { SHOW_IN_FOLDER } from './menu'
+export { OPEN_WITH, SHOW_IN_FOLDER } from './menu'
 
 export type HandoffKind = 'copy' | 'show' | 'open'
 
