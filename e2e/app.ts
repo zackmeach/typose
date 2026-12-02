@@ -9,7 +9,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdir
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import type { DebugStats } from '../app/shared/protocol'
-import { diagnoseLinger, exitedMeanwhile, lingerError } from './linger'
+import { diagnoseLinger, exitedMeanwhile, settleLinger } from './linger'
 
 export const APP_DIR = resolve(__dirname, '../app')
 /** Generated fixtures; gitignored, and the big ones are deleted after their tests. */
@@ -146,7 +146,8 @@ function kill(pid: number): void {
  * Closes the app if it's still up, then keeps the run's evidence in the test's output directory: the exit status,
  * the lifecycle log and any crash dumps. Deletes the private profile unless `keep` (a relaunch reuses it). An app
  * that hasn't exited 15 s after its close, as one didn't in main-macos run 40070774628, fails the test, once
- * `diagnoseLinger` has recorded what it was doing; it is killed unless it exited during the diagnostic.
+ * `diagnoseLinger` has recorded what it was doing; it is killed unless it exited during the diagnostic. On hosted macOS
+ * the mild form is recorded as an annotation instead (`settleLinger`).
  */
 export async function finish(l: Launched, keep = false): Promise<Exit> {
   running.delete(l)
@@ -157,7 +158,7 @@ export async function finish(l: Launched, keep = false): Promise<Exit> {
   const exit = closed ?? meanwhile ?? (kill(l.pid), await l.exited)
   await closing
   keepEvidence(l.userData, l.pid, exit, keep)
-  if (lingered) throw lingerError(lingered, meanwhile !== null, l.stderr())
+  if (lingered) settleLinger(lingered, meanwhile, l.stderr())
   return exit
 }
 

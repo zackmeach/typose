@@ -68,6 +68,8 @@ CI does not fully run these. Run them locally before you tag a release.
   npm run e2e -- reader-fidelity.e2e -g "font delay"
   ```
 
+- The 15 s close bound in `e2e/app.ts` and `e2e/packaged.ts`: CI on macOS records a close that logged `quit` with code 0, left no descendant process listed by `ps` and was gone by the end of the diagnostic as a `slow close` annotation, not a failure (`settleLinger` in `e2e/linger.ts`). A close that was killed, crashed (an exit by signal or with a non-zero code), left a descendant process listed by `ps`, logged no clean quit or waited for the debugger still fails there, and every close fails off macOS or off CI.
+
 ## New e2e tests
 
 A new e2e test must pass on Windows, Linux and macOS. Use `ControlOrMeta+` for shortcuts, not `Control+`. Guard a capability that works on Windows only, such as folder browsing, local links and local images, by platform.

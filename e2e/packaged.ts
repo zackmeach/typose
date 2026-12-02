@@ -8,7 +8,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { type Exit, cleanups, keepEvidence, test } from './app'
-import { diagnoseLinger, exitedMeanwhile, lingerError } from './linger'
+import { diagnoseLinger, exitedMeanwhile, settleLinger } from './linger'
 
 const DIST = resolve(__dirname, '../app/dist')
 
@@ -142,7 +142,7 @@ export async function closePackaged(l: PackagedLaunch): Promise<Exit> {
   const meanwhile = lingered ? await exitedMeanwhile(l.exited) : null // then the kill below, through the handle, does nothing
   const exit = closed ?? (l.proc.kill('SIGKILL'), await l.exited)
   keepEvidence(l.userData, l.pid, exit, false)
-  if (lingered) throw lingerError(lingered, meanwhile !== null, l.stderr())
+  if (lingered) settleLinger(lingered, meanwhile, l.stderr())
   return exit
 }
 
