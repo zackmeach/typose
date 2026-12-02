@@ -1,4 +1,4 @@
-import { type Page, expect } from '@playwright/test'
+import { type Locator, type Page, expect } from '@playwright/test'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { FIXTURES, assertNetLog, axe, debugStats, expectInfo, finish, fixture, launch, test, waitIndexed, waitOpen } from './app'
@@ -155,6 +155,38 @@ for (const [name, content, notice] of [
     await expect(card.getByRole('status').filter({ hasText: notice })).toBeVisible()
     await expect(card.getByRole('status').filter({ hasText: 'Print job sent' })).toHaveCount(0)
     expect(await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1)
+    expect(l.pageErrors).toEqual([])
+    await finish(l)
+  })
+}
+
+// A busy sheet disables its form, which drops the focus to the page; Escape is heard on the card, so the focus moves to Cancel.
+for (const [how, start] of [
+  ['a click on Continue', (sheet: Locator) => sheet.getByRole('button', { name: 'Continue to print…' }).click()],
+  ['Enter on a radio', async (sheet: Locator) => { await sheet.getByRole('radio', { name: 'Pages around current view' }).focus(); await sheet.page().keyboard.press('Enter') }]
+] as const) {
+  test(`a busy print sheet has its focus on Cancel after ${how}, and Escape cancels the print`, async () => {
+    const path = fixture(`print-busy-${how.split(' ')[0]}.md`, '# Busy\n\nA paragraph.\n')
+    const l = await launch({ file: path, hooks: true, env: { TYPOSE_TEST_PRINT: '1' } })
+    await expect(l.win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 60_000 })
+    await waitIndexed(l.win)
+    await holdAsks(l.win)
+    const card = l.win.getByRole('region', { name: 'Reader card 1' })
+    await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('command', 'print'))
+    const sheet = card.getByRole('dialog', { name: /^Print / })
+    await expect(sheet).toBeVisible()
+    const before = await asked(l.win)
+    await start(sheet)
+    await expect.poll(() => asked(l.win)).toBeGreaterThan(before)
+    await expect(sheet.getByRole('status').filter({ hasText: 'Preparing print document… Press Escape to cancel.' })).toBeVisible()
+    await expect(sheet.getByRole('button', { name: 'Cancel' })).toBeFocused()
+    expect(await axe(l.win)).toEqual([])
+    await l.win.keyboard.press('Escape')
+    await expect(sheet).toHaveCount(0)
+    await letThrough(l.win)
+    // The print was cancelled, not sent: no notice of a job or a failure follows the answer.
+    await l.win.waitForTimeout(500)
+    await expect(card.locator('.banner')).toHaveCount(0)
     expect(l.pageErrors).toEqual([])
     await finish(l)
   })

@@ -135,6 +135,13 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
   const [printConfirmed, setPrintConfirmed] = useState(false)
   const [printBusy, setPrintBusy] = useState(false)
   const printAbort = useRef<AbortController | null>(null)
+  const printCancel = useRef<HTMLButtonElement>(null), printSubmit = useRef<HTMLButtonElement>(null), printWasBusy = useRef(false)
+  // Busy disables the form where the focus was, and Escape is heard on the card: it goes to Cancel, and back to Continue if the sheet stays.
+  useEffect(() => {
+    if (printBusy) printCancel.current?.focus()
+    else if (printWasBusy.current) printSubmit.current?.focus()
+    printWasBusy.current = printBusy
+  }, [printBusy])
   /** Z79's sheet for a file Typose won't show: a program or script (from a link or the sidebar), or another type. */
   const [sheet, setSheet] = useState<{ name: string; path?: string; subject: HandoffSubject; link?: true } | null>(null)
   const findNow = useRef({ open: findOpen, query: findQuery, controller: findController })
@@ -1761,8 +1768,8 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
             {pages > 50 ? <label className="print-confirm"><input type="checkbox" checked={printConfirmed} onChange={event => setPrintConfirmed(event.target.checked)} /> Confirm print job of {pages} pages</label> : null}
             {printBusy ? <p role="status">Preparing print document… Press Escape to cancel.</p> : null}
             <div className="print-actions">
-              <button type="button" autoFocus onClick={closePrint}>{printBusy ? 'Cancel' : 'Close'}</button>
-              <button type="submit" disabled={printBusy || !printPlan.indexed || !range || pages > 50 && !printConfirmed}>Continue to print…</button>
+              <button type="button" ref={printCancel} autoFocus onClick={closePrint}>{printBusy ? 'Cancel' : 'Close'}</button>
+              <button type="submit" ref={printSubmit} disabled={printBusy || !printPlan.indexed || !range || pages > 50 && !printConfirmed}>Continue to print…</button>
             </div>
           </form></div></FocusScope>
         })() : null}

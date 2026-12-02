@@ -107,6 +107,13 @@ it('a print that fails to build ends its turn with its error, and the next job r
   await expect(print).rejects.toThrow('Print is unavailable · the memory budget is full')
   expect(await next).toBe('next')
 })
+it('a print whose release rejects still ends its turn, and the next job runs', async () => {
+  const queue = new SourceCopyQueue(() => {})
+  const print = await queue.holdUntilReleased(async () => ({ release: async () => { throw new Error('release failed') } }))
+  const next = queue.hold(async () => 'next', async () => {})
+  await expect(print.release()).rejects.toThrow('release failed')
+  expect(await next).toBe('next')
+})
 it('cancels an old clipboard token immediately while confirmation is pending', async () => {
   const confirmation = deferred(), started = deferred(), cancelled: string[] = []
   const queue = new SourceCopyQueue(token => cancelled.push(token)); let copied = false
