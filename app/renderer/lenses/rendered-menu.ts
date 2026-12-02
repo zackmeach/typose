@@ -17,8 +17,7 @@ export interface MenuItem {
 /**
  * Opens a menu in `host` at the client point (x, y), moved in from any edge it would cross, with its first item
  * focused. Choosing an item closes the menu and runs it; Escape or Tab closes it; both return focus to `trigger`. A press
- * anywhere else, or the focus moving to an element outside it, closes it where it is. `closed` is told once, however it
- * closes. Returns its close.
+ * anywhere else closes it where it is. `closed` is told once, however it closes. Returns its close.
  */
 export function openMenu(host: HTMLElement, label: string, items: MenuItem[], x: number, y: number, trigger: HTMLElement, closed: () => void): (restore: boolean) => void {
   const menu = Object.assign(document.createElement('div'), { className: 'lens-menu md-context-menu' })
@@ -51,8 +50,6 @@ export function openMenu(host: HTMLElement, label: string, items: MenuItem[], x:
     event.stopPropagation()
   })
   window.addEventListener('pointerdown', event => { if (!(event.target instanceof Node) || !menu.contains(event.target)) close(false) }, { capture: true, signal: done.signal })
-  // The focus moving to somewhere outside it (F10 or a lone Alt to the menu bar) closes it there too.
-  menu.addEventListener('focusout', event => { if (event.relatedTarget instanceof Node && !menu.contains(event.relatedTarget)) close(false) })
   host.append(menu)
   const box = host.getBoundingClientRect()
   menu.style.left = `${Math.max(0, Math.min(x - box.left, host.clientWidth - menu.offsetWidth))}px`
