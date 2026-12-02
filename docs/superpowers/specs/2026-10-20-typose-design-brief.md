@@ -346,7 +346,7 @@ Every opened file is untrusted, including files written by your own agents.
 - Anything not on the list renders as **literal text**.
 
 **Saving an image (§5.2's Save image as…):** the one file Typose writes where the user chooses. The page hands main a PNG and a name to suggest, over the `save-image` channel, from the app's main frame only:
-- a real click or key press on the menu item spends the hand-off's one-shot token at once, over `save-begin`, and opens one save for that frame for a minute, as a diagram can take seconds to draw. A later press opens a new save in its place: a save it replaced that hasn't reached the dialog ends there, without the dialog or a notice, and the later one is saved once the drawing before it is done; a scroll, a key or another copy in the meantime doesn't drop it. A save goes on to the dialog if its tab is switched away from or closed while it draws;
+- a real click or key press on the menu item spends the hand-off's one-shot token at once, over `save-begin`, and opens one save for that frame for a minute, as a diagram can take seconds to draw. A later press opens a new save in its place: a save it replaced that hasn't reached the dialog ends there, without the dialog or a notice, and the later one is saved once the drawing before it is done; a scroll, a key or another copy in the meantime doesn't drop it. A save goes on to the dialog if its tab is switched away from or closed while it draws; one still waiting behind another copy, save or print then ends there, without the dialog or a notice;
 - main refuses anything but a PNG of at most 16 MiB, and reduces the name to a plain file name ending in `.png`, without invisible format characters;
 - main shows the system's save dialog and writes only the path chosen there, once, and only if its name ends in `.png`. A cancel writes nothing.
 
@@ -757,6 +757,7 @@ See §7.10.
   - A job is capped (proposed: **1,000 pages**). "All" is offered only when the whole file fits.
   - Over 50 pages, this sheet is the confirmation.
   - Only the chosen range is built, in batches, before the OS dialog opens.
+  - In Rendered, the build waits its turn behind an image copy, a save or a text copy asked for before it, and one asked for while a print is built or its dialog is open waits for the print.
 - **Files still indexing:** print is disabled until indexing finishes.
 - **PDF:** saving to PDF goes through the OS print dialog.
 
