@@ -165,7 +165,7 @@ for (const [how, start] of [
   ['a click on Continue', (sheet: Locator) => sheet.getByRole('button', { name: 'Continue to print…' }).click()],
   ['Enter on a radio', async (sheet: Locator) => { await sheet.getByRole('radio', { name: 'Pages around current view' }).focus(); await sheet.page().keyboard.press('Enter') }]
 ] as const) {
-  test(`a busy print sheet has its focus on Cancel after ${how}, and Escape cancels the print`, async () => {
+  test(`a busy print sheet has its focus on the sheet after ${how}, a repeated Enter leaves it open, and Escape cancels the print`, async () => {
     const path = fixture(`print-busy-${how.split(' ')[0]}.md`, '# Busy\n\nA paragraph.\n')
     const l = await launch({ file: path, hooks: true, env: { TYPOSE_TEST_PRINT: '1' } })
     await expect(l.win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 60_000 })
@@ -179,8 +179,14 @@ for (const [how, start] of [
     await start(sheet)
     await expect.poll(() => asked(l.win)).toBeGreaterThan(before)
     await expect(sheet.getByRole('status').filter({ hasText: 'Preparing print document… Press Escape to cancel.' })).toBeVisible()
-    await expect(sheet.getByRole('button', { name: 'Cancel' })).toBeFocused()
+    await expect(sheet).toBeFocused()
     expect(await axe(l.win)).toEqual([])
+    // A held or second Enter does not press Cancel: the sheet stays open and the print waits.
+    await l.win.keyboard.down('Enter')
+    await l.win.keyboard.down('Enter')
+    await l.win.keyboard.up('Enter')
+    await expect(sheet.getByRole('status').filter({ hasText: 'Preparing print document' })).toBeVisible()
+    await expect(sheet).toBeFocused()
     await l.win.keyboard.press('Escape')
     await expect(sheet).toHaveCount(0)
     await letThrough(l.win)

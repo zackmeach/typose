@@ -366,11 +366,13 @@ test('a save or an image copy waiting behind a slow drawing keeps its place thro
 test('a save waiting behind a slow drawing goes on through a switch to the Raw lens and back: the dialog is asked once and the file is written', async () => {
   const { l, app, win, saved, saveDiagram } = await slowChain('rendered-menu-chain-lens.md')
   const card = win.getByRole('region', { name: 'Reader card 1' })
+  await markDrawn(win)
   await saved('lens.png', async () => {
     await saveDiagram()
     await win.waitForTimeout(300)
     await card.getByRole('tab', { name: 'Raw', exact: true }).click()
     await expect(card.locator('.vl-scroller')).toBeVisible()
+    expect(await drawn(win)).toBe(false) // the switch came while the save still drew
     await card.getByRole('tab', { name: 'Rendered', exact: true }).click()
     await waitRendered(win)
   })
