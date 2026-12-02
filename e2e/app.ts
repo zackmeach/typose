@@ -158,7 +158,7 @@ export async function finish(l: Launched, keep = false): Promise<Exit> {
   const exit = closed ?? meanwhile ?? (kill(l.pid), await l.exited)
   await closing
   keepEvidence(l.userData, l.pid, exit, keep)
-  if (lingered) settleLinger(lingered, meanwhile !== null, l.stderr())
+  if (lingered) settleLinger(lingered, meanwhile, l.stderr())
   return exit
 }
 

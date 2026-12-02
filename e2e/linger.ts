@@ -139,9 +139,10 @@ export function lingerError(r: Linger, exited: boolean, stderr: string): Error {
  * Ends a close that outlived its bound: throws `lingerError`, except that the mild form on hosted macOS (`slowCloseNote`)
  * is recorded as a test annotation, beside the diagnostic file, and the close then counts as clean.
  */
-export function settleLinger(r: Linger, exited: boolean, stderr: string): void {
+export function settleLinger(r: Linger, exit: { code: number | null; signal: string | null } | null, stderr: string): void {
   const late = !r.waiting && stderr.includes(WAITING)
-  const note = slowCloseNote({ ...r, late, exited })
-  if (note === null) throw lingerError(r, exited, stderr)
+  const note = slowCloseNote({ ...r, late, exit })
+  if (note === null) throw lingerError(r, exit !== null, stderr)
   test.info().annotations.push({ type: 'slow close', description: note })
+  console.log(`::warning title=slow close::${note}`) // the job log and the run's annotations pick this line up
 }

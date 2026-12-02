@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { slowCloseNote } from './linger-verdict.mjs'
 
-const mild = { pid: 7, quit: { code: 0, ago: 14_800 }, waiting: false, late: false, tree: [{ pid: 7 }], exited: true, summary: 'details in linger-7.txt' }
+const mild = { pid: 7, quit: { code: 0, ago: 14_800 }, waiting: false, late: false, tree: [{ pid: 7 }], exit: { code: 0, signal: null }, summary: 'details in linger-7.txt' }
 
 test('the mild form on CI and macOS is recorded, with the summary', () => {
   assert.match(slowCloseNote(mild, 'darwin', true), /^pid 7 .*recorded, not failed.*details in linger-7\.txt/)
@@ -18,8 +18,13 @@ test('the mild form off CI, or on win32 or linux, still fails', () => {
 
 test('each hard condition fails on CI and macOS', () => {
   for (const hard of [
-    { exited: false },
+    { exit: null },
+    { exit: { code: null, signal: 'SIGSEGV' } },
+    { exit: { code: 1, signal: null } },
+    { exit: { code: 0, signal: 'SIGTERM' } },
     { tree: [{ pid: 7 }, { pid: 8 }] },
+    { tree: [{ pid: 8 }, { pid: 9 }] },
+    { quit: { code: '0', ago: 14_800 } },
     { tree: null },
     { waiting: true },
     { late: true },
@@ -29,4 +34,8 @@ test('each hard condition fails on CI and macOS', () => {
   ]) {
     assert.equal(slowCloseNote({ ...mild, ...hard }, 'darwin', true), null, JSON.stringify(hard))
   }
+})
+
+test('the defaults, the only path settleLinger uses, follow this system', () => {
+  assert.equal(slowCloseNote(mild) !== null, Boolean(process.env.CI) && process.platform === 'darwin')
 })
