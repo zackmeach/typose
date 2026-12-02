@@ -382,7 +382,7 @@ export interface TyposeApi {
   onDrop(cb: (drop: DroppedPaths) => void): () => void
   /** A user-activated external link. Main independently checks the app's main frame, size and allowed scheme. */
   openExternal(url: string): Promise<boolean>
-  /** Z79's hand-offs. Main resolves and checks the subject; Open with default app refuses programs, scripts and folders. */
+  /** Z79's hand-offs. Main resolves and checks the subject; Open with… refuses programs, scripts and folders. */
   showInFolder(subject: HandoffSubject): Promise<HandoffResult>
   openWithDefault(subject: HandoffSubject): Promise<HandoffResult>
   /** Copy path on a Rendered image: main has the core host resolve `src` (the image's `data-src`), checks the path as a

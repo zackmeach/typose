@@ -6,7 +6,7 @@ import type { RecentLocation } from '../shared/session'
 import type { QuickFile, QuickIndex } from './workspace-search'
 import { fuzzyScore } from './workspace-search'
 import { fileName } from './card'
-import { SHOW_IN_FOLDER } from './handoff'
+import { OPEN_WITH, SHOW_IN_FOLDER } from './handoff'
 export type QuickChoice = { recent: RecentLocation } | { file: QuickFile }
 interface Result { id: string; label: string; path: string; score: number; badge?: string; command?: Command; choice?: QuickChoice }
 interface Section { title: string; rows: Result[] }
@@ -29,7 +29,7 @@ export function WorkspaceOverlay({ mode, indexes, recents, close, browse, choose
   const sections = ranked(mode === 'palette' ? COMMAND_GROUPS.map(group => ({ title: group.title, rows: group.ids.flatMap(id => {
     const command = COMMANDS.find(item => item.id === id)
     if (!command || !enabled(id)) return []
-    const label = id === 'show-in-folder' ? SHOW_IN_FOLDER : command.label
+    const label = id === 'show-in-folder' ? SHOW_IN_FOLDER : id === 'open-default' ? OPEN_WITH : command.label
     return [{ id, label, path: commandShortcut(command.shortcut, navigator.platform.startsWith('Mac')), badge: states[id], command: id, score: fuzzyScore(query, label) }]
   }) })) : [
     { title: 'RECENT', rows: recentRows },

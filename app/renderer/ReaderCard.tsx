@@ -3,7 +3,7 @@ import { FocusScope } from 'react-aria'
 import { Button, Dialog, DialogTrigger, Heading, Menu, MenuItem, MenuTrigger, Modal, ModalOverlay, Popover, Tab, TabList, TabPanel, Tabs } from 'react-aria-components'
 import { MAX_PRINT_PAGES, type CapturedLocation, type CsvInfo, type CsvOptions, type HandoffSubject, type Hello, type Limits, type MdBuild, type Methods, type Opened, type SurfaceRef, type ViewRef } from '../shared/protocol'
 import { canOpen, extension, isExecutable } from '../shared/handoff'
-import { type HandoffKind, SHOW_IN_FOLDER, handOff, useHandOffNotice } from './handoff'
+import { type HandoffKind, OPEN_WITH, SHOW_IN_FOLDER, handOff, useHandOffNotice } from './handoff'
 import { type Action, type Card, FOLLOW_RETRY, GREW_REFRESH, type LensName, SNAPSHOT_LENSES, fileName, infoLine, jsonlCounts, parentName, view } from './card'
 import { followed, follower } from './follow'
 import { FileIcon } from './file-icon'
@@ -1418,7 +1418,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
           <Menu className="menu" aria-label="File actions" onAction={key => cardHandOff(key as HandoffKind)}>
             <MenuItem id="copy" className="menu-item">Copy path</MenuItem>
             <MenuItem id="show" className="menu-item" data-handoff="true">{SHOW_IN_FOLDER}</MenuItem>
-            <MenuItem id="open" className="menu-item" data-handoff="true">Open with default app</MenuItem>
+            <MenuItem id="open" className="menu-item" data-handoff="true">{OPEN_WITH}</MenuItem>
           </Menu>
         </Popover>
       </MenuTrigger> : null}
@@ -1470,7 +1470,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         {'actions' in shown.body
           ? shown.body.actions.map((a) => (
               <Button key={a} className="open-button" onPress={actions[a]} data-handoff={a === 'Open with default app' || a === 'Show in folder' ? 'true' : undefined}>
-                {a === 'Show in folder' ? SHOW_IN_FOLDER : a}
+                {a === 'Show in folder' ? SHOW_IN_FOLDER : a === 'Open with default app' ? OPEN_WITH : a}
               </Button>
             ))
           : null}
@@ -1774,12 +1774,12 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
                 <p>Scripts and programs are never launched from {sheet.link ? 'a link' : 'Typose'}. You can show the file in its folder instead.</p>
               </> : <>
                 <Heading slot="title" level={2}>Typose doesn't show {extension(sheet.name).slice(1).toUpperCase() || 'these'} files</Heading>
-                <p>{canOpen(sheet.name) ? 'You can open it with its default app, or show it in its folder.' : 'You can show it in its folder.'}</p>
+                <p>{canOpen(sheet.name) ? 'You can open it in another app, or show it in its folder.' : 'You can show it in its folder.'}</p>
               </>}
               {sheet.path ? <code>{sheet.path}</code> : null}
               <div className="handoff-actions">
                 <Button className="open-button" onPress={() => setSheet(null)}>Cancel</Button>
-                {isExecutable(sheet.name) || !canOpen(sheet.name) ? null : <Button className="open-button" data-handoff="true" onPress={() => sheetHandOff('open')}>Open with default app</Button>}
+                {isExecutable(sheet.name) || !canOpen(sheet.name) ? null : <Button className="open-button" data-handoff="true" onPress={() => sheetHandOff('open')}>{OPEN_WITH}</Button>}
                 <Button className="open-button" data-handoff="true" autoFocus onPress={() => sheetHandOff('show')}>{SHOW_IN_FOLDER}</Button>
               </div>
             </Dialog>

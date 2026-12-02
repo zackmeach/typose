@@ -6,18 +6,28 @@ const TOKEN = '0a1b2c3d-0000-4000-8000-00000000000e'
 const GESTURE = 'Hand-offs need a click or key press on a Typose control'
 const PROGRAM = 'Typose won’t open programs or scripts · show the file in its folder instead'
 const MEDIA_ONLY = 'Typose only hands off documents and media. You can show the file in its folder instead.'
+/** No shell, and on Windows the command line exactly as written. */
+const RUN = { shell: false, windowsVerbatimArguments: true }
+/** Windows' Open with… for `path`: the system's rundll32, started in System32, with the path whole after OpenAs_RunDLL. */
+const openAs = (path: string, system32 = 'C:\\Windows\\System32') =>
+  [system32 + '\\rundll32.exe', ['shell32.dll,OpenAs_RunDLL ' + path], { ...RUN, cwd: system32 }]
+const CHOOSER = ['/usr/bin/osascript', ['-e', 'POSIX path of (choose application as alias)'], RUN]
+const CHOSEN = '/Applications/Preview.app/'
 
-function deps(over: Partial<Pick<HandoffDeps, 'resolve' | 'isDirectory'>> & { open?: HandoffDeps['open'] } = {}) {
+function deps(over: Partial<Pick<HandoffDeps, 'resolve' | 'isDirectory' | 'platform' | 'systemRoot'>> & { open?: HandoffDeps['open']; run?: HandoffDeps['run'] } = {}) {
   return {
     takeGesture: vi.fn((token: unknown) => token === TOKEN),
     granted: new Set([FILE]),
     resolve: vi.fn(over.resolve ?? (async (_subject: unknown) => FILE)),
-    platform: 'win32' as NodeJS.Platform,
+    platform: over.platform ?? 'win32' as NodeJS.Platform,
     pathext: '.COM;.EXE;.BAT;.CMD;.FOO',
     isDirectory: vi.fn(over.isDirectory ?? (async (_path: string) => false)),
     show: vi.fn((_path: string) => {}),
     open: vi.fn(over.open ?? (async (_path: string) => '')),
-    copy: vi.fn((_path: string) => {})
+    copy: vi.fn((_path: string) => {}),
+    // As macOS's chooser answers when Preview is chosen; Windows' Open with… ignores the answer.
+    run: vi.fn(over.run ?? (async (_program: string, _args: readonly string[], _options: typeof RUN) => ({ code: 0, stdout: CHOSEN + '\n', stderr: '' }))),
+    systemRoot: 'systemRoot' in over ? over.systemRoot : 'C:\\Windows'
   }
 }
 const DOC = { session: 1, doc: 2, gen: 3 }
@@ -96,7 +106,7 @@ describe('Z79: the page names only what Typose holds', () => {
     expect(d.resolve).toHaveBeenLastCalledWith({ entry })
     await ask('show', { ...DOC, href: 'setup.bat' }, d)
     expect(d.resolve).toHaveBeenLastCalledWith({ ...DOC, href: 'setup.bat' })
-    expect(d.open.mock.calls).toEqual([[FILE]])
+    expect(d.run.mock.calls).toEqual([openAs(FILE)])
   })
 
   it('refuses what the core host refuses, and a network path it holds', async () => {
@@ -108,7 +118,7 @@ describe('Z79: the page names only what Typose holds', () => {
     expect(await ask('open', DOC, dotted)).toMatchObject({ ok: false })
     expect(refused.show).not.toHaveBeenCalled()
     expect(unc.show).not.toHaveBeenCalled()
-    expect(dotted.open).not.toHaveBeenCalled()
+    expect(dotted.run).not.toHaveBeenCalled()
   })
 })
 
@@ -141,13 +151,13 @@ describe('Copy path on a Rendered image: the path the core resolves for the imag
   })
 })
 
-describe('Z79: Open with default app hands off only documents and media', () => {
+describe('Z79: Open with… hands off only documents and media', () => {
   for (const path of ['C:\\kit\\setup.bat', 'C:\\kit\\SETUP.BAT', 'C:\\kit\\run.ps1', 'C:\\kit\\Tool.lnk', 'C:\\kit\\a.exe', 'C:\\kit\\x.settingcontent-ms',
     'C:\\kit\\help.chm', 'C:\\kit\\.bat', 'C:\\kit\\custom.foo'])
     it('refuses the program or script ' + path, async () => {
       const d = deps({ resolve: vi.fn(async () => path) })
       expect(await ask('open', DOC, d)).toEqual({ ok: false, reason: PROGRAM })
-      expect(d.open).not.toHaveBeenCalled()
+      expect(d.run).not.toHaveBeenCalled()
       expect(await ask('show', DOC, d)).toEqual({ ok: true }) // Show in Explorer is allowed for any checked path
       expect(d.show.mock.calls).toEqual([[path]])
     })
@@ -157,7 +167,7 @@ describe('Z79: Open with default app hands off only documents and media', () => 
     it('refuses anything not on the allowlist: ' + path, async () => {
       const d = deps({ resolve: vi.fn(async () => path) })
       expect(await ask('open', DOC, d)).toEqual({ ok: false, reason: MEDIA_ONLY })
-      expect(d.open).not.toHaveBeenCalled()
+      expect(d.run).not.toHaveBeenCalled()
       expect(await ask('show', DOC, d)).toEqual({ ok: true })
     })
 
@@ -165,17 +175,142 @@ describe('Z79: Open with default app hands off only documents and media', () => 
     for (const path of ['C:\\kit\\a.pdf', 'C:\\kit\\b.PNG', 'C:\\kit\\c.Jpeg', 'C:\\kit\\d.docx', 'C:\\kit\\e.zip', 'C:\\kit\\f.md', 'C:\\kit\\g.tar.gz']) {
       const d = deps({ resolve: vi.fn(async () => path) })
       expect(await ask('open', DOC, d), path).toEqual({ ok: true })
-      expect(d.open.mock.calls).toEqual([[path]])
+      expect(d.run.mock.calls).toEqual([openAs(path)])
     }
   })
 
   it('refuses a folder, and reports what the OS refused', async () => {
     const folder = deps({ isDirectory: vi.fn(async () => true) })
-    expect(await ask('open', DOC, folder)).toEqual({ ok: false, reason: 'Open with default app opens files, not folders' })
-    expect(folder.open).not.toHaveBeenCalled()
-    const failing = deps({ open: vi.fn(async () => 'No application is associated') })
+    expect(await ask('open', DOC, folder)).toEqual({ ok: false, reason: 'Open with… opens files, not folders' })
+    expect(folder.run).not.toHaveBeenCalled()
+    const failing = deps({ platform: 'linux', resolve: vi.fn(async () => '/home/me/notes.txt'), open: vi.fn(async () => 'No application is associated') })
     expect(await ask('open', DOC, failing)).toEqual({ ok: false, reason: 'No application is associated' })
     const missing = deps({ isDirectory: vi.fn(async () => { throw new Error('ENOENT') }) })
     expect(await ask('open', DOC, missing)).toEqual({ ok: false, reason: 'ENOENT' })
+  })
+})
+
+describe('Open with…: every check comes first, in the same order, on every system', () => {
+  for (const platform of ['win32', 'darwin', 'linux'] as const)
+    it('on ' + platform, async () => {
+      const at = (name: string) => (platform === 'win32' ? 'C:\\kit\\' : '/kit/') + name
+      const folder = async () => true
+      // Each subject fails its check and every one after it, so the words name the first: a network path to a program,
+      // a folder named like a program, one not on the allowlist, one on it. No case reaches the system, and no path is
+      // looked at on disk before the checks on its name.
+      const cases: [string, Parameters<typeof deps>[0], unknown[], string][] = [
+        ['the gesture', {}, [{ path: at('setup.bat') }, 'forged'], GESTURE],
+        ['a held subject', {}, [{ path: at('setup.bat') }, TOKEN], 'Not a file Typose holds'],
+        ['the core host', { resolve: async () => { throw new Error('no document 9') } }, [DOC, TOKEN], 'Not a file Typose holds · no document 9'],
+        ['a plain local path', { resolve: async () => (platform === 'win32' ? '\\\\server\\share\\' : '//server/share/') + 'setup.bat', isDirectory: folder },
+          [DOC, TOKEN], 'Typose doesn’t hand off network or device paths'],
+        ['programs and scripts', { resolve: async () => at('setup.bat'), isDirectory: folder }, [DOC, TOKEN], PROGRAM],
+        ['the allowlist', { resolve: async () => at('page.html'), isDirectory: folder }, [DOC, TOKEN], MEDIA_ONLY]
+      ]
+      for (const [check, over, args, reason] of cases) {
+        const d = deps({ platform, ...over })
+        expect(await handOff('open', args, d), check).toEqual({ ok: false, reason })
+        expect(d.isDirectory, check).not.toHaveBeenCalled()
+        expect([...d.run.mock.calls, ...d.open.mock.calls], check).toEqual([])
+      }
+      const label = platform === 'linux' ? 'Open with default app' : 'Open with…'
+      const directory = deps({ platform, resolve: async () => at('photos.zip'), isDirectory: folder })
+      expect(await ask('open', DOC, directory)).toEqual({ ok: false, reason: `${label} opens files, not folders` })
+      expect([...directory.run.mock.calls, ...directory.open.mock.calls]).toEqual([])
+      const file = deps({ platform, resolve: async () => at('photos.zip') })
+      expect(await ask('open', DOC, file)).toEqual({ ok: true })
+      expect(file.isDirectory.mock.calls).toEqual([[at('photos.zip')]])
+      expect(platform === 'linux' ? file.open.mock.calls : file.run.mock.calls).toEqual(platform === 'win32' ? [openAs(at('photos.zip'))]
+        : platform === 'darwin' ? [CHOOSER, ['/usr/bin/open', ['-a', CHOSEN, at('photos.zip')], RUN]] : [[at('photos.zip')]])
+    })
+})
+
+describe('Open with… on Windows: the system’s own Open-with dialog', () => {
+  const long = (length: number) => 'C:\\kit\\' + 'a'.repeat(length - 'C:\\kit\\.pdf'.length) + '.pdf'
+  // rundll32 hands OpenAs_RunDLL the rest of its command line as written: the path goes whole.
+  for (const path of ['C:\\Users\\Ann Lee\\My Notes\\q3  plan.pdf', 'C:\\kit\\notes & more.pdf', 'C:\\kit\\a&calc.pdf', 'C:\\kit\\100% %PATH% %%.pdf',
+    'C:\\kit\\a^b ^& c.pdf', 'C:\\kit\\-x.pdf', 'C:\\-\\--help.pdf', 'C:\\kit\\a,b.pdf', 'C:\\kit\\résumé 日本.pdf', long(259)])
+    it('passes ' + JSON.stringify(path.slice(0, 48)) + ' so that it can only name the file', async () => {
+      const d = deps({ resolve: vi.fn(async () => path) })
+      expect(await ask('open', DOC, d)).toEqual({ ok: true })
+      expect(d.run.mock.calls).toEqual([openAs(path)])
+    })
+
+  // A leading `/` or `-` can't start it (the path starts with its drive), nor can a name end in a dot or space, which
+  // Windows would drop; and a path longer than MAX_PATH is refused with its own words.
+  for (const [path, reason] of [['/kit/x.pdf', 'Typose hands off only local paths'], ['-x.pdf', 'Typose hands off only local paths'],
+    ['C:\\kit/x.pdf', 'Typose hands off only plain file paths'], ['C:\\kit\\x.pdf.', 'Typose hands off only plain file paths'],
+    ['C:\\kit\\x.pdf ', 'Typose hands off only plain file paths'], ['C:\\kit \\x.pdf', 'Typose hands off only plain file paths'],
+    ['C:\\kit.\\x.pdf', 'Typose hands off only plain file paths'], ['C:\\kit\\x\t.pdf', 'Typose can’t hand off this path'],
+    ['C:\\kit\\x\n.pdf', 'Typose can’t hand off this path'], [long(260), 'Open with… takes paths of up to 259 characters · show the file in its folder instead']])
+    it('refuses ' + JSON.stringify(path.slice(0, 48)) + ' before any call', async () => {
+      const d = deps({ resolve: vi.fn(async () => path) })
+      expect(await ask('open', DOC, d)).toEqual({ ok: false, reason })
+      expect(d.run).not.toHaveBeenCalled()
+    })
+
+  it('says so when rundll32 can’t start, and takes no exit code as a failure', async () => {
+    const missing = deps({ run: vi.fn(async () => { throw new Error('spawn C:\\Windows\\System32\\rundll32.exe ENOENT') }) })
+    expect(await ask('open', DOC, missing)).toEqual({ ok: false, reason: 'Open with… didn’t start · spawn C:\\Windows\\System32\\rundll32.exe ENOENT' })
+    const exited = deps({ run: vi.fn(async () => ({ code: 1, stdout: '', stderr: '' })) })
+    expect(await ask('open', DOC, exited)).toEqual({ ok: true })
+  })
+
+  it('takes rundll32 from %SystemRoot%\\System32, C:\\Windows when it is unset or empty, and starts it there', async () => {
+    for (const [systemRoot, system32] of [[undefined, 'C:\\Windows\\System32'], ['', 'C:\\Windows\\System32'], ['D:\\WinNT', 'D:\\WinNT\\System32'],
+      ['d:/winnt/', 'd:\\winnt\\System32']] as const) {
+      const d = deps({ systemRoot })
+      expect(await ask('open', DOC, d), String(systemRoot)).toEqual({ ok: true })
+      expect(d.run.mock.calls).toEqual([openAs(FILE, system32)])
+    }
+  })
+
+  it('starts nothing when %SystemRoot% isn’t an absolute path', async () => {
+    for (const systemRoot of ['Windows', '.\\Windows', '\\Windows', 'C:Windows', '\\\\server\\share\\Windows', ' ']) {
+      const d = deps({ systemRoot })
+      expect(await ask('open', DOC, d), systemRoot).toEqual({ ok: false, reason: 'Open with… didn’t start · %SystemRoot% isn’t an absolute path' })
+      expect(d.run).not.toHaveBeenCalled()
+    }
+  })
+})
+
+describe('Open with… on macOS: the application chooser, then open -a', () => {
+  // Each starts with `/`, so neither osascript nor open reads it as an option; it is never in the chooser's script.
+  for (const path of ['/Users/me/My Notes/q3 & plan.pdf', '/Users/me/-rf.pdf', '/Users/me/--args.pdf', '/Users/me/$(touch x) `y`.pdf', '/Users/me/a\'b"c.pdf',
+    '/Users/me/100% ^ ; | x.pdf', '/Users/me/notes.pdf ', '/Users/me/notes.pdf.'])
+    it('opens ' + JSON.stringify(path) + ' in the app chosen, as one argument', async () => {
+      const d = deps({ platform: 'darwin', resolve: vi.fn(async () => path) })
+      expect(await ask('open', DOC, d)).toEqual({ ok: true })
+      expect(d.run.mock.calls).toEqual([CHOOSER, ['/usr/bin/open', ['-a', CHOSEN, path], RUN]])
+    })
+
+  it('does nothing, and says nothing, when the chooser is cancelled', async () => {
+    const d = deps({ platform: 'darwin', resolve: vi.fn(async () => '/Users/me/notes.pdf'),
+      run: vi.fn(async () => ({ code: 1, stdout: '', stderr: '0:47: execution error: User canceled. (-128)\n' })) })
+    expect(await ask('open', DOC, d)).toEqual({ ok: true })
+    expect(d.run.mock.calls).toEqual([CHOOSER])
+  })
+
+  it('says so when the chooser or open fails, or can’t start', async () => {
+    const at = vi.fn(async () => '/Users/me/notes.pdf')
+    const chooser = deps({ platform: 'darwin', resolve: at, run: vi.fn(async () => ({ code: 1, stdout: '', stderr: 'execution error: Not authorized. (-1743)\n' })) })
+    expect(await ask('open', DOC, chooser)).toEqual({ ok: false, reason: 'Open with… didn’t start · execution error: Not authorized. (-1743)' })
+    const nothing = deps({ platform: 'darwin', resolve: at, run: vi.fn(async () => ({ code: 0, stdout: '\n', stderr: '' })) })
+    expect(await ask('open', DOC, nothing)).toEqual({ ok: false, reason: 'Open with… didn’t start · the chooser named no app' })
+    expect(nothing.run).toHaveBeenCalledTimes(1)
+    const open = deps({ platform: 'darwin', resolve: at, run: vi.fn(async (program: string) =>
+      program === '/usr/bin/open' ? { code: 1, stdout: '', stderr: 'The application cannot be opened.\n' } : { code: 0, stdout: CHOSEN + '\n', stderr: '' }) })
+    expect(await ask('open', DOC, open)).toEqual({ ok: false, reason: 'Open with… didn’t start · The application cannot be opened.' })
+    const missing = deps({ platform: 'darwin', resolve: at, run: vi.fn(async () => { throw new Error('spawn /usr/bin/osascript ENOENT') }) })
+    expect(await ask('open', DOC, missing)).toEqual({ ok: false, reason: 'Open with… didn’t start · spawn /usr/bin/osascript ENOENT' })
+  })
+})
+
+describe('Open with default app on Linux: shell.openPath, unchanged', () => {
+  it('opens the default app, and starts no program', async () => {
+    const d = deps({ platform: 'linux', resolve: vi.fn(async () => '/home/me/notes & more.pdf') })
+    expect(await ask('open', DOC, d)).toEqual({ ok: true })
+    expect(d.open.mock.calls).toEqual([['/home/me/notes & more.pdf']])
+    expect(d.run).not.toHaveBeenCalled()
   })
 })
