@@ -1,19 +1,21 @@
 import { BrowserWindow, Menu, MessageChannelMain, app, clipboard, crashReporter, dialog, ipcMain, protocol, screen, session, shell, systemPreferences, utilityProcess } from 'electron'
-import type { IpcMainInvokeEvent, WebContents } from 'electron'
+import type { IpcMainInvokeEvent, MenuItemConstructorOptions, WebContents } from 'electron'
+import { execFile } from 'node:child_process'
 import { once } from 'node:events'
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, stat, writeFile } from 'node:fs/promises'
 import { extname, join, sep } from 'node:path'
 import coreHostPath from '../core-host/index?modulePath'
 import { MAX_PRINT_PAGES, type Command, type PrintDocumentResult } from '../shared/protocol'
 import { fromMainApp, openExternal } from './external'
 import { writeClipboardText } from './clipboard'
+import { saveImage, saveSlots } from './save-image'
 import { dropPaths, handoff, launchPaths } from './launch'
 import { gestures, handOff, type HandoffAction } from './handoff'
 import { startLifecycle } from './lifecycle'
 import { envWhole, isMark, marksHook } from './marks'
 import { SessionStore } from './session-store'
 import { ConfigStore, type TomlCodec } from './config-store'
-import { COMMANDS } from '../shared/commands'
+import { COMMANDS, MENUS } from '../shared/commands'
 import { addonTarget } from '../shared/addon-target'
 import { MAX_PRINT_PDF_BYTES, physicalPageCount, validatePrintDocument } from './print-validation'
 import { printWithDialog, spoolKeeper } from './print-dialog'
@@ -239,21 +241,31 @@ function createWindow(): BrowserWindow {
 }
 
 /**
- * macOS's native menu (spec §9): ☰'s commands, with Cmd+W closing a tab (or the empty window, brief §7.2),
- * and the app, Edit and Window menus of every Mac app (Edit's Copy and Select All are how Cmd+C and Cmd+A reach the
- * page). Command labels and accelerators come from the same table as the palette and shortcut reference.
+ * macOS's native menus (spec §9), from the menu bar's grouping: the app menu with Settings…, File, Edit, View, Window
+ * and Help, with Cmd+W closing a tab (or the empty window, brief §7.2). Edit keeps every Mac app's role items (its Copy
+ * and Select All are how Cmd+C and Cmd+A reach the page), so Copy selection has no accelerator of its own. Exit is the
+ * app menu's Quit, and the two hand-offs stay out: a native click carries no web gesture for their token (#43). Labels
+ * and accelerators come from the same table as the palette and shortcut reference.
  */
 function macMenu(win: BrowserWindow): Menu {
   const run = (command: Command) => () => win.isDestroyed() || win.webContents.send('command', command)
+  const item = (id: Command): MenuItemConstructorOptions => {
+    const command = COMMANDS.find(command => command.id === id)!
+    return { label: command.label, ...(command.shortcut && id !== 'copy' ? { accelerator: command.shortcut.replace('Ctrl+', 'Cmd+') } : {}), click: run(id) }
+  }
+  const items = (title: string, leave: readonly Command[] = []): MenuItemConstructorOptions[] => MENUS.find(menu => menu.title === title)!.sections
+    .map(section => section.filter(id => !leave.includes(id))).filter(section => section.length)
+    .flatMap((section, index) => [...(index ? [{ type: 'separator' as const }] : []), ...section.map(item)])
   return Menu.buildFromTemplate([
-    { role: 'appMenu' },
-    { label: 'File', submenu: [
-      ...COMMANDS.filter(command => command.id !== 'exit' && command.id !== 'browse' && command.id !== 'show-in-folder' && command.id !== 'open-default').map(command => ({ label: command.label,
-        ...(command.shortcut && command.id !== 'copy' ? { accelerator: command.shortcut.replace('Ctrl+', 'Cmd+') } : {}), click: run(command.id) })),
-      { role: 'close', accelerator: 'Shift+Cmd+W' }
-    ] },
-    { role: 'editMenu' },
-    { role: 'windowMenu' }
+    { label: app.name, submenu: [{ role: 'about' }, { type: 'separator' }, { ...item('settings'), label: 'Settings…' }, { type: 'separator' }, { role: 'services' },
+      { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] },
+    { label: 'File', submenu: [...items('File', ['settings', 'exit', 'show-in-folder', 'open-default']), { type: 'separator' }, { role: 'close', accelerator: 'Shift+Cmd+W' }] },
+    { label: 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'pasteAndMatchStyle' },
+      { role: 'delete' }, { role: 'selectAll' }, { type: 'separator' }, { label: 'Speech', submenu: [{ role: 'startSpeaking' }, { role: 'stopSpeaking' }] },
+      { type: 'separator' }, ...items('Edit')] },
+    { label: 'View', submenu: items('View') },
+    { role: 'windowMenu' },
+    { role: 'help', submenu: items('Help') }
   ])
 }
 
@@ -276,8 +288,9 @@ void app.whenReady().then(() => {
   serveApp()
   const win = createWindow()
   // Electron grants every permission unless a handler says otherwise. Typose refuses them all, in every window and
-  // frame, but the one its page uses: Copy path's navigator.clipboard.writeText, from the app page (C4's check). Main's
-  // own clipboard, dialogs, shell and full screen take no permission.
+  // frame, but the one its page uses: Copy path's navigator.clipboard.writeText and Rendered's Copy image's
+  // navigator.clipboard.write, from the app page (C4's check). Main's own clipboard, dialogs, shell and full screen take no
+  // permission.
   const allowed = (contents: WebContents | null, permission: string, mainFrame: boolean) => permission === 'clipboard-sanitized-write' &&
     mainFrame && !!contents && !contents.isDestroyed() && fromMainApp(win, { sender: contents, senderFrame: contents.mainFrame })
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => callback(allowed(contents, permission, details.isMainFrame)))
@@ -340,7 +353,7 @@ void app.whenReady().then(() => {
     win.webContents.send('capture-session', request)
   })
   // Electron's default menu goes (PR 4's residual): its accelerators, Force Reload's Ctrl+Shift+R among them, were live
-  // even with its bar hidden. ☰ is the menu on Windows and Linux; macOS gets a minimal native one (spec §9).
+  // even with its bar hidden. The page's menu bar is the menu on Windows and Linux; macOS gets native ones (spec §9).
   Menu.setApplicationMenu(process.platform === 'darwin' ? macMenu(win) : null)
   // Spec §6.2's accessibility mode: Electron's accessibility support, at each load and on every change. Electron has it
   // on macOS and Windows only, where Z28 gates accessibility. Linux can't tell whether a screen reader is on, so its
@@ -406,30 +419,61 @@ void app.whenReady().then(() => {
   })
   ipcMain.handle('open-external', (event: IpcMainInvokeEvent, ...args: unknown[]) => openExternal(win, event, args, (url) => shell.openExternal(url)))
   // Z79. The test-hooks build never reaches the real shell: under TYPOSE_TEST_SHELL=record it records the call for e2e
-  // (`globalThis.typoseShellCalls`), and otherwise refuses.
-  const shellCalls: { action: HandoffAction; path: string }[] = []
+  // (`globalThis.typoseShellCalls`), and otherwise refuses. A recorded program answers as macOS's chooser would, with
+  // Preview chosen; Windows' Open with… ignores the answer.
+  const shellCalls: ({ action: HandoffAction; path: string } | { action: 'open'; program: string; args: readonly string[] })[] = []
   const recordShell = __TEST_HOOKS__ && process.env.TYPOSE_TEST_SHELL === 'record'
   if (recordShell) (globalThis as { typoseShellCalls?: typeof shellCalls }).typoseShellCalls = shellCalls
-  const viaShell = <T>(action: HandoffAction, path: string, real: () => T, recorded: T): T => {
+  const viaShell = <T>(call: (typeof shellCalls)[number], real: () => T, recorded: T): T => {
     if (!__TEST_HOOKS__) return real()
     if (!recordShell) throw new Error('Hand-offs are off in the test-hooks build unless TYPOSE_TEST_SHELL=record')
-    shellCalls.push({ action, path })
+    shellCalls.push(call)
     return recorded
   }
   const gesture = gestures()
   ipcMain.on('handoff-gesture', (event, token: unknown) => { if (fromMainApp(win, event)) gesture.arm(token) })
-  for (const [channel, action] of [['show-in-folder', 'show'], ['open-with-default', 'open']] as const)
+  for (const [channel, action] of [['show-in-folder', 'show'], ['open-with-default', 'open'], ['copy-image-path', 'copy']] as const)
     ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => fromMainApp(win, event)
       ? handOff(action, args, {
         takeGesture: token => gesture.take(token),
         granted, resolve: subject => askCore(subject), platform: process.platform, pathext: process.env.PATHEXT ?? '',
         isDirectory: async path => (await stat(path)).isDirectory(),
-        show: path => viaShell('show', path, () => shell.showItemInFolder(path), undefined),
-        open: path => viaShell('open', path, () => shell.openPath(path), Promise.resolve(''))
+        show: path => viaShell({ action: 'show', path }, () => shell.showItemInFolder(path), undefined),
+        open: path => viaShell({ action: 'open', path }, () => shell.openPath(path), Promise.resolve('')),
+        copy: path => clipboard.writeText(path),
+        // A program that can't start rejects (its error's code is a string); one that ran settles with its exit code.
+        run: (program, args, options) => viaShell({ action: 'open', program, args }, () => new Promise((ok, fail) => execFile(program, args, options,
+          (e, stdout, stderr) => typeof e?.code === 'string' ? fail(e) : ok({ code: e ? e.code ?? 1 : 0, stdout, stderr }))),
+          Promise.resolve({ code: 0, stdout: '/Applications/Preview.app/\n', stderr: '' })),
+        systemRoot: process.env.SystemRoot
       })
       : { ok: false, reason: 'refused' })
   ipcMain.handle('write-clipboard', (event: IpcMainInvokeEvent, ...args: unknown[]) =>
     writeClipboardText(win, event, args, (text) => clipboard.writeText(text)))
+  // Save image as… (brief §5.2): the press opens one save at once (`save-begin`, spending the hand-off token), and the
+  // bytes follow when drawn (`save-image`, checked in save-image.ts, the frame and arity first, as `handle` would). The
+  // test-hooks build never shows the real dialog: under TYPOSE_TEST_SAVE=record it records each suggested name
+  // (`globalThis.typoseSaveNames`) and answers with `globalThis.typoseSavePath`, cancelled unless that's a string;
+  // otherwise it refuses.
+  const saves = saveSlots(token => gesture.take(token))
+  ipcMain.on('save-begin', (event, ...args: unknown[]) => { if (fromMainApp(win, event) && args.length === 2) saves.open(event.senderFrame, args[0], args[1]) })
+  const recordSave = __TEST_HOOKS__ && process.env.TYPOSE_TEST_SAVE === 'record'
+  const saveNames: string[] = []
+  if (recordSave) (globalThis as { typoseSaveNames?: string[] }).typoseSaveNames = saveNames
+  ipcMain.handle('save-image', (event: IpcMainInvokeEvent, ...args: unknown[]) => saveImage(win, event, args, {
+    takeSlot: (frame, slot) => saves.take(frame, slot),
+    choose: async name => {
+      if (__TEST_HOOKS__) {
+        if (!recordSave) throw new Error('Saving is off in the test-hooks build unless TYPOSE_TEST_SAVE=record')
+        saveNames.push(name)
+        const path = (globalThis as { typoseSavePath?: unknown }).typoseSavePath
+        return typeof path === 'string' ? path : undefined
+      }
+      const chosen = await dialog.showSaveDialog(win, { defaultPath: name, filters: [{ name: 'PNG image', extensions: ['png'] }], properties: ['showOverwriteConfirmation'] })
+      return chosen.canceled ? undefined : chosen.filePath || undefined
+    },
+    write: (path, bytes) => writeFile(path, bytes)
+  }))
   const keepSpooling = spoolKeeper()
   ipcMain.handle('print-document', async (event: IpcMainInvokeEvent, ...args: unknown[]) => {
     if (!fromMainApp(win, event) || args.length !== 4) return { kind: 'refused', reason: 'Invalid print request' } satisfies PrintDocumentResult

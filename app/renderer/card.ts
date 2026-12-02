@@ -87,6 +87,8 @@ export type DisplayCard = Exclude<Card, { kind: 'open' }> | (Omit<Extract<Card, 
 export interface CardView {
   /** The header's status text. */
   status: string
+  /** The line count once the index is done and the status has nothing to say. The e2e tests wait on it. */
+  lines?: number
   /** The thin line under the header: indexing's share done (0–1), indeterminate while opening, or none. */
   progress: number | 'indeterminate' | null
   /** A banner under the header, and its button's label. The button reloads, as Ctrl+R does. */
@@ -115,6 +117,10 @@ export function jsonlCounts({ parsed = 0, failed = 0, blank = 0, done }: Pick<St
   return `${lines(Math.max(known, parsed + failed + blank), n)} · ${n(parsed)} parsed · ${n(failed)} failed · ${n(blank)} blank${done ? '' : '…'}`
 }
 
+/** File info's line for every format, under the path (brief §7.6): the size now, the encoding and the line count. */
+export const infoLine = (card: { size?: number; lines: number; opened: Pick<Opened, 'size' | 'encoding'> }): string =>
+  `${(card.size ?? card.opened.size).toLocaleString('en')} bytes · ${card.opened.encoding} · ${lines(card.lines, (n) => n.toLocaleString('en'))}`
+
 /** What the card shows in each state (brief §7.9, §8.2; the memory refusal is plan §7 proposal 1). */
 export function view(card: DisplayCard): CardView {
   const plain = { status: '', progress: null, banner: null, lenses: null }
@@ -134,13 +140,15 @@ export function view(card: DisplayCard): CardView {
       // Z95: once indexed, the status stays settled while a run continues the index after an append.
       const settled = card.indexed || !!card.indexedOnce
       const count = lines(card.lines, (n) => n.toLocaleString('en'))
-      let status = `${count} · ${opened.encoding}`
+      // Brief §7.6: at rest the status says nothing. The count and the encoding are in File info.
+      let status = ''
       if (!settled) status = frozen ? `Indexing stopped at ${count}` : `Indexing ${lines(card.lines, (n) => compact.format(n))}…`
       // Plan §2.2: Raw shows "Rendering…" until the build is ready. A freeze already has its own status.
       if (card.rendering && !frozen) status = 'Rendering…'
-      if (opened.format === 'csv' && card.csv) status = `${Math.max(0, card.csv.sourceRecords - (card.csv.header ? 1 : 0)).toLocaleString('en')} rows${card.csv.done ? '' : '…'} · ${card.csv.encoding}`
-      // Raw's indexing and freeze statuses stay; once Raw has every line, a JSONL card counts them by kind.
-      if (opened.format === 'jsonl' && settled && !frozen && card.structured?.parsed !== undefined) status = jsonlCounts(card.structured, card.lines)
+      if (opened.format === 'csv' && card.csv) status = card.csv.done ? '' : `${Math.max(0, card.csv.sourceRecords - (card.csv.header ? 1 : 0)).toLocaleString('en')} rows…`
+      // Raw's indexing and freeze statuses stay; once Raw has every line, a JSONL card counts them by kind until its
+      // own index is done.
+      if (opened.format === 'jsonl' && settled && !frozen && card.structured?.parsed !== undefined && !card.structured.done) status = jsonlCounts(card.structured, card.lines)
       const showing = card.lens ?? 'raw'
       const markdown = opened.format === 'markdown' && !opened.blank
       const parseProblem = card.structured?.problems.find(problem => problem.kind === 'parse')
@@ -148,6 +156,7 @@ export function view(card: DisplayCard): CardView {
       const size = card.size ?? opened.size
       return {
         status,
+        lines: settled && !status ? card.lines : undefined,
         progress: settled || frozen ? null : size > 0 ? card.bytes / size : 0,
         banner: card.refused
           ? { text: "Can't reload: Typose's memory budget is full", action: 'Retry (Ctrl+R)' }

@@ -66,6 +66,7 @@ struct FolderScope {
 #[cfg(all(windows, feature = "test-hooks"))]
 impl Drop for Root {
     fn drop(&mut self) {
+        self.folder = None; // its charge goes back before the count
         crate::hooks::HANDLES.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     }
 }

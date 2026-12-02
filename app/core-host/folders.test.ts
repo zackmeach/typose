@@ -120,7 +120,7 @@ windows('real host resolves and opens root-relative links only through the sourc
 windows('Z79: real host turns only held documents, listed entries and program links into hand-off paths', async () => {
   setBudget(totalmem())
   const path = scratch()
-  writeFileSync(join(path, 'source.md'), '# Source\n[Setup](setup.bat)\n')
+  writeFileSync(join(path, 'source.md'), '# Source\n[Setup](setup.bat)\n\n![Cover](cover%2Epng)\n')
   writeFileSync(join(path, 'cover.png'), 'not a png')
   writeFileSync(join(path, 'setup.bat'), '@echo off\n')
   writeFileSync(join(path, 'other.bat'), '@echo off\n')
@@ -149,6 +149,11 @@ windows('Z79: real host turns only held documents, listed entries and program li
   // An existing program the document doesn't link to: the native build has no such link.
   expect(await call('resolve', { doc, gen: 1, href: 'other.bat' })).toMatchObject({ error: { code: 'Refused' } })
   expect(() => dispatch.handoffPath({ session: 7, doc, gen: 1, href: 'other.bat' })).toThrow('the document doesn\'t link to this target')
+  // Copy path on an image: its source as the page reads `data-src`, decoded as the image was; only one the build shows.
+  expect(dispatch.handoffPath({ session: 7, doc, gen: 1, src: 'cover%2Epng' })).toBe(join(path, 'cover.png'))
+  expect(() => dispatch.handoffPath({ session: 7, doc, gen: 1, src: 'cover.png' })).toThrow('the document doesn\'t link to this target')
+  for (const src of ['other.png', 'C:\\Windows\\win.ini', '\\\\server\\share\\x.png', 'https://example.com/x.png', 7])
+    expect(() => dispatch.handoffPath({ session: 7, doc, gen: 1, src }), String(src)).toThrow()
   for (const subject of [{ session: 7, doc, gen: 1, href: 'cover.png' }, { session: 7, doc, gen: 1, href: '/../outside.bat' }, { session: 6, doc, gen: 1 },
     { session: 7, doc, gen: 1, href: './setup.bat' }, { session: 7, doc, gen: 1, href: 7 },
     { session: 7, doc, gen: 2 }, { session: 7, doc: doc + 1, gen: 1 }, { path: join(path, 'source.md') }, null])

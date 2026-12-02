@@ -12,8 +12,8 @@ export function FileIcon({ path, markdown = false }: { path: string; markdown?: 
   return <Icon name={name} className="file-icon" />
 }
 
-export function AppIcon() {
-  return <svg className="glyph" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+export function AppIcon({ className = 'glyph' }: { className?: string }) {
+  return <svg className={className} width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
     strokeWidth="1.3" strokeLinecap="round" aria-hidden="true" focusable="false">
     <rect x="1.5" y="1.5" width="13" height="13" rx="3.5" /><path d="M5 5h6M8 5v6" />
   </svg>

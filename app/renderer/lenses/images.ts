@@ -19,6 +19,8 @@ interface ImageSlot {
   reserved: number
   image?: HTMLImageElement
   url?: string
+  /** The PNG behind `url`, which that URL already keeps alive: Rendered's menu copies and saves it. */
+  blob?: Blob
 }
 
 /** Encoded host backing, wire, received chunks, Blob storage and decoder input; two bitmap/cache copies. */
@@ -33,6 +35,8 @@ export class RenderedImages {
   private readonly observer: IntersectionObserver
   private paused = false
   private stopped = false
+  /** Rendered's images take the keyboard, for their menu; a Transcript page's don't. */
+  focusable = false
 
   constructor(
     scroller: HTMLElement,
@@ -64,6 +68,13 @@ export class RenderedImages {
     if (!src) return this.refuse(slot, 'Unsupported image target')
     if (/^https?:/i.test(src.trim())) return this.refuse(slot, 'Remote image not loaded')
     this.observer.observe(node)
+  }
+
+  /** A shown image: its element, its PNG, and its source when it's a local file's (an embedded image has none). */
+  shown(node: Element): { image: HTMLImageElement; blob: Blob; src?: string; alt: string } | undefined {
+    const slot = this.slots.get(node as HTMLElement)
+    if (slot?.status !== 'shown' || !slot.image || !slot.blob) return
+    return { image: slot.image, blob: slot.blob, ...(slot.span ? {} : { src: slot.src }), alt: slot.alt }
   }
 
   pause(): void {
@@ -165,9 +176,14 @@ export class RenderedImages {
       const img = document.createElement('img')
       slot.image = img
       img.alt = slot.alt
+      if (this.focusable) {
+        img.tabIndex = 0
+        if (!slot.alt) img.setAttribute('aria-label', 'Image') // focusable, so not decorative: it needs a name
+      }
       img.width = image.width
       img.height = image.height
       img.decoding = 'async'
+      slot.blob = blob
       slot.url = URL.createObjectURL(blob)
       img.src = slot.url
       await img.decode()
@@ -182,6 +198,7 @@ export class RenderedImages {
         slot.image?.removeAttribute('src')
         URL.revokeObjectURL(slot.url)
         slot.url = undefined
+        slot.blob = undefined
       }
       const reason = e instanceof CoreCallError && e.code === 'Memory' ? 'Memory budget is full' : e instanceof Error ? e.message.replace(/^refused: /, '') : 'Image could not be loaded'
       this.refuse(slot, reason)

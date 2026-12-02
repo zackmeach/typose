@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Button } from 'react-aria-components'
 import { COMMANDS, commandShortcut } from '../shared/commands'
-import type { SettingKey } from '../shared/settings'
+import { READING_WIDTH, type SettingKey } from '../shared/settings'
 import { contrast, fontAvailable, type SettingsController } from './settings-controller'
 import { Icon } from './icons'
 export type SettingsSection = 'Appearance' | 'Files' | 'Lenses' | 'Shortcuts'
@@ -28,6 +28,7 @@ export function SettingsPanel({ controller, initial = 'Appearance', openFile, on
         {(['ui_font', 'mono_font'] as const).map(key => <label key={key}>{key === 'ui_font' ? 'Interface font' : 'Monospace font'}<input aria-label={key === 'ui_font' ? 'Interface font' : 'Monospace font'} key={values[key]} defaultValue={values[key]} onBlur={event => { if (event.target.value !== values[key]) controller.change(key, event.target.value) }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} /></label>)}
         {fontMissing.length ? <p role="status">Font unavailable: {fontMissing.join(', ')}. Using the bundled fallback.</p> : null}
         {(['ui_size', 'mono_size'] as const).map(key => <SizeField key={key} label={key === 'ui_size' ? 'Interface size' : 'Monospace size'} value={values[key]} commit={size => controller.change(key, size)} />)}
+        <SizeField label="Reading width" value={values.reading_width} min={READING_WIDTH.min} max={READING_WIDTH.max} commit={width => controller.change('reading_width', width)} />
         {select('Density', 'density', ['compact', 'default', 'spacious'])}{select('Frame', 'frame', ['card', 'flush'])}
         <label>Accent<input aria-label="Accent" type="color" value={accent} onChange={event => controller.change('accent', event.target.value)} /></label><button onClick={() => controller.change('accent', '')}>Reset accent</button>
         {contrast(accent, background) < 4.5 ? <p role="status">Accent contrast is below 4.5:1 against the card background.</p> : null}
@@ -42,14 +43,14 @@ export function SettingsPanel({ controller, initial = 'Appearance', openFile, on
     </div>
   </div>
 }
-/** Typing "1" on the way to "14" is not a setting: the draft is committed on blur or Enter, clamped to 10–28. */
-function SizeField({ label, value, commit }: { label: string; value: number; commit(size: number): void }) {
+/** Typing "1" on the way to "14" is not a setting: the draft is committed on blur or Enter, clamped to `min`–`max`. */
+function SizeField({ label, value, commit, min = 10, max = 28 }: { label: string; value: number; commit(size: number): void; min?: number; max?: number }) {
   const [draft, setDraft] = useState(String(value))
   useEffect(() => { setDraft(String(value)) }, [value])
   const done = () => {
-    const size = Math.min(28, Math.max(10, Math.round(Number(draft))))
+    const size = Math.min(max, Math.max(min, Math.round(Number(draft))))
     if (draft.trim() !== '' && Number.isFinite(size) && size !== value) commit(size)
     else setDraft(String(value))
   }
-  return <label>{label}<input aria-label={label} type="number" min="10" max="28" value={draft} onChange={event => setDraft(event.target.value)} onBlur={done} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} /></label>
+  return <label>{label}<input aria-label={label} type="number" min={min} max={max} value={draft} onChange={event => setDraft(event.target.value)} onBlur={done} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} /></label>
 }

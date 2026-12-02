@@ -108,6 +108,10 @@ function removeCalloutMarker(paragraph: HTMLElement, units: number): void {
   }
 }
 
+/** The parser's text of a formula's TeX or a diagram's code, kept as its drawing replaces it: Rendered's Copy TeX and
+ *  Copy source copy it. It is the text the build was charged for, which the drawing let go. */
+export const parsedText = new WeakMap<Element, string>()
+
 /**
  * Enhances only native-generated inert markers; raw HTML never supplies these own tags/attributes. `reserve` grows the
  * lens's extras share; a negative amount returns what a settled job no longer holds.
@@ -133,12 +137,19 @@ export function markdownExtras(root: HTMLElement, current: () => boolean, reserv
   for (const math of root.querySelectorAll<HTMLElement>('.tp-math')) {
     if (!current()) break
     const source = math.textContent ?? ''
+    parsedText.set(math, source)
     pending.push(async () => {
       // Transit only: renderMath reserves what the rendered formula keeps.
       const transit = JOB_TRANSIT_BYTES + source.length * 512
       if (!current() || source.length > 8192 || !await reserve(transit)) { math.title = 'Math source kept · rendering budget exceeded'; return }
       try { await renderMath(math, source, math.dataset.display === '1', bytes => current() ? reserve(bytes) : Promise.resolve(false)) }
-      finally { await reserve(-transit) }
+      finally {
+        // The whole formula is one source atom (md.rs `R`); its map counts the drawing's units, so a selection that
+        // ends inside the drawing copies the formula whole.
+        const atom = /^(R:\d+:\d+):\d+$/.exec(math.dataset.sourceMap ?? '')
+        if (atom) math.dataset.sourceMap = `${atom[1]}:${math.textContent?.length ?? 0}`
+        await reserve(-transit)
+      }
     })
   }
   for (const code of root.querySelectorAll<HTMLElement>('pre > code')) {
@@ -146,6 +157,7 @@ export function markdownExtras(root: HTMLElement, current: () => boolean, reserv
       const host = code.parentElement!
       host.classList.add('md-diagram')
       const source = code.textContent ?? ''
+      parsedText.set(host, source)
       pending.push(async () => {
         if (!current() || source.length > 32768 || !await reserve((16 << 20) + source.length * 512)) { host.title = 'Diagram source kept · rendering budget exceeded'; return }
         await renderDiagram(host, source)

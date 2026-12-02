@@ -11,6 +11,7 @@ import { SourceCopyQueue } from './source-copy-queue'
 import { sourceByteAt } from './source-map'
 import { PRINT_LINES_PER_PAGE, type PrintPayload, type PrintPlan } from '../print'
 import { utf8ByteLength } from './grid-interactions'
+import { onReadingWidth, readingWidth, widthSlider } from '../reading-width'
 
 export { ROW_HEIGHT, viewportCap }
 
@@ -77,6 +78,8 @@ export class RawLens {
   private readonly wrapSetting: MutationObserver
   private readonly wrapWidth: ResizeObserver
   private wrapTimer: ReturnType<typeof setTimeout> | undefined
+  private readonly slider = widthSlider()
+  private readonly offWidth: () => void
   /** The long lines, ascending, and each one's rows past one in the lines before it: rows are found by bisection. */
   private longLines: number[] = []
   private before: number[] = []
@@ -192,6 +195,11 @@ export class RawLens {
       this.wrapTimer = setTimeout(() => this.rewrap(), 100)
     })
     this.wrapWidth.observe(host)
+    // The reading width caps wrapped text: a change wraps again as a resize does, at once, so the text follows the slider.
+    this.offWidth = onReadingWidth(() => this.rewrap())
+    const corner = Object.assign(document.createElement('div'), { className: 'lens-corner' })
+    corner.append(this.slider.element)
+    this.list.element.prepend(corner)
     this.rewrap()
     markPainted('rawUsable') // the first bounded piece is on screen and scrollable (Z37)
     // Z37's first screen: the first frame that shows the first page has painted (rAF, then a task). Once per open.
@@ -417,6 +425,8 @@ export class RawLens {
     this.wrapSetting.disconnect()
     this.wrapWidth.disconnect()
     clearTimeout(this.wrapTimer)
+    this.offWidth()
+    this.slider.dispose()
     this.copies.cancel()
     document.removeEventListener('selectionchange', this.selectionChanged)
     this.find.destroy()
@@ -469,7 +479,8 @@ export class RawLens {
   }
 
   /** Wrap lines' width in columns: the scroller's width past a row's gutter, its text's end padding and a ↪, in the
-   *  mono font's advance, measured on a hidden row. */
+   *  mono font's advance, measured on a hidden row, and at most the reading width. What the cap leaves is split each
+   *  side of the rows (`--wrap-inset`), so the text and its gutter are centred in the card. */
   private wrapColumns(): number {
     const probe = Object.assign(document.createElement('div'), { className: 'vl-row' })
     probe.style.visibility = 'hidden'
@@ -482,7 +493,10 @@ export class RawLens {
     const advance = range.getBoundingClientRect().width / 100
     const room = this.list.element.clientWidth - gutter.getBoundingClientRect().width - (text.getBoundingClientRect().width - 100 * advance) - advance
     probe.remove()
-    return advance > 0 ? Math.max(2, Math.min(WRAP, Math.floor(room / advance))) : 0
+    if (!(advance > 0)) return 0
+    const cols = Math.max(2, Math.min(WRAP, readingWidth(), Math.floor(room / advance)))
+    this.list.element.style.setProperty('--wrap-inset', `${Math.max(0, Math.floor((room - cols * advance) / 2))}px`)
+    return cols
   }
 
   /** With Wrap lines on, which of `line`'s rows shows source byte `byte`, when its first piece is here and holds it;

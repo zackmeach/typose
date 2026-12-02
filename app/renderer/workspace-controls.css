@@ -1,3 +1,5 @@
+/* A Start tab, over the card's file panel while it's selected. */
+.start-card-panel { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; background: var(--surface); border-radius: inherit; }
 .workspace-empty { width: min(440px, calc(100% - 48px)); text-align: left; }
 .workspace-empty h1 { font: 500 18px/1.4 var(--font-ui); margin: 0 0 20px; }
 .workspace-empty h2 { color: var(--text2); font: 500 12px/1.4 var(--font-ui); margin: 28px 0 8px; }

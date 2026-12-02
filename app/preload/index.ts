@@ -127,6 +127,16 @@ const typose: TyposeApi = {
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   showInFolder: (subject) => ipcRenderer.invoke('show-in-folder', subject, takeHandoff()),
   openWithDefault: (subject) => ipcRenderer.invoke('open-with-default', subject, takeHandoff()),
+  copyImagePath: (subject) => ipcRenderer.invoke('copy-image-path', subject, takeHandoff()),
+  // The press spends its hand-off token now, opening one save in main; the bytes follow when drawn, with the slot id.
+  beginSave: () => {
+    const token = takeHandoff()
+    if (!token) return null
+    const slot = crypto.randomUUID()
+    ipcRenderer.send('save-begin', token, slot)
+    return slot
+  },
+  saveImage: (png, name, slot) => ipcRenderer.invoke('save-image', png, name, slot),
   beginClipboardWrite: () => {
     if (!clipboardGesture) return null
     clipboardGesture = false

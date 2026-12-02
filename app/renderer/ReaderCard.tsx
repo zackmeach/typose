@@ -3,8 +3,8 @@ import { FocusScope } from 'react-aria'
 import { Button, Dialog, DialogTrigger, Heading, Menu, MenuItem, MenuTrigger, Modal, ModalOverlay, Popover, Tab, TabList, TabPanel, Tabs } from 'react-aria-components'
 import { MAX_PRINT_PAGES, type CapturedLocation, type CsvInfo, type CsvOptions, type HandoffSubject, type Hello, type Limits, type MdBuild, type Methods, type Opened, type SurfaceRef, type ViewRef } from '../shared/protocol'
 import { canOpen, extension, isExecutable } from '../shared/handoff'
-import { type HandoffKind, SHOW_IN_FOLDER, handOff, useHandOffNotice } from './handoff'
-import { type Action, type Card, FOLLOW_RETRY, GREW_REFRESH, type LensName, SNAPSHOT_LENSES, fileName, jsonlCounts, parentName, view } from './card'
+import { type HandoffKind, OPEN_WITH, SHOW_IN_FOLDER, handOff, useHandOffNotice } from './handoff'
+import { type Action, type Card, FOLLOW_RETRY, GREW_REFRESH, type LensName, SNAPSHOT_LENSES, fileName, infoLine, jsonlCounts, parentName, view } from './card'
 import { followed, follower } from './follow'
 import { FileIcon } from './file-icon'
 import { type CoreClient, CoreCallError } from './core'
@@ -77,18 +77,21 @@ interface RetainedRendered {
   view: RenderedLens
 }
 
-export function ReaderCard({ id, label, workspace, window: shared, fonts, focused, onFocus, onCloseCard, onlyCard, windowNotice, preview, emptyContent }: {
+export function ReaderCard({ id, label, workspace, window: shared, fonts, focused, onFocus, onCloseCard, onlyCard, windowNotice, preview, emptyContent, start }: {
   id: string; label: number; workspace: WorkspaceStore; window: ReaderWindow; fonts: Promise<void>; focused: boolean
   onFocus(): void; onCloseCard(): void; windowNotice: string
   /** No other card: ✕ has nothing to close while this one has nothing open (App's `closeCard`). */
   onlyCard?: boolean
   preview?: { busy: boolean; onTab(): void; onSide(): void; onClose(): void }
   emptyContent?: ReactNode
+  /** The Start tab beside the files: `emptyContent` over them while it's selected. */
+  start?: { active: boolean; onSelect(): void; onClose(): void; onFile(): void }
 }) {
   const core = shared.core
   const [fontLayoutReady, setFontLayoutReady] = useState(false)
   useEffect(() => { let alive = true; void fonts.then(() => { if (alive) setFontLayoutReady(true) }); return () => { alive = false } }, [fonts])
   const snapshot = useSyncExternalStore(workspace.subscribe, workspace.getSnapshot)
+  const startShown = snapshot.tabs.length ? start : undefined // a card with no file shows Start already
   const [card, setCardState] = useState<Card>({ kind: 'connecting' })
   const [limits, setLimits] = useState<Limits | null>(null)
   const [workspaceNotice, setWorkspaceNotice] = useState('')
@@ -1120,7 +1123,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     if (!id || !tab) return
     if (c.kind === 'failed') {
       if (tab.card.kind === 'open' && activationFailed.current.has(id)) return selectTab(id)
-      if (tab.card.kind !== 'open') return c.localOnly ? pick() : open(c.path, tab.anchor, id)
+      if (tab.card.kind !== 'open') { await (c.localOnly ? pick() : open(c.path, tab.anchor, id)); return }
     }
     const source = c.kind === 'open' ? c : c.kind === 'failed' && tab.card.kind === 'open' ? tab.card : undefined
     if (!source || !l || reloading.current.has(id)) return
@@ -1239,9 +1242,9 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     }
   }
 
-  async function pick(locate = false): Promise<void> {
+  async function pick(locate = false): Promise<boolean> {
     const chosen = await window.typose.openDialog()
-    if (!chosen) return
+    if (!chosen) return false
     // A path chosen before the window's startup charge settles waits for it, as a launch path does: `open` refused it
     // with "Finish the current operation" (macOS run 43099969055, an e2e dialog stubbed to answer at once).
     await shared.paid()
@@ -1249,6 +1252,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     const c = latest.current.card
     // Recovery replaces the unusable slot but obtains new manual authority from the real dialog.
     await open(chosen, undefined, tab && (c.kind === 'gone' || c.kind === 'failed') && (locate || c.localOnly) ? tab : undefined)
+    return true
   }
 
   /** A path a launch, a second instance or a drop named (App's `open`): the explicit gesture a folder root needs. */
@@ -1380,11 +1384,13 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         </MenuTrigger>
         </>
       ) : null}
-      {card.kind === 'open' && card.opened.format === 'csv' ? <DialogTrigger>
-        <Button className="csv-info-button" aria-label="File info"><Icon name="info" />{card.csv?.problems?.length ? <span className="structured-problem" aria-label="File has problems"> <Icon name="circle-filled" size={8} /></span> : null}</Button>
+      {card.kind === 'open' ? <DialogTrigger>
+        <Button className="csv-info-button" aria-label="File info"><Icon name="info" />{card.csv?.problems?.length || card.structured?.problems.length ? <span className="structured-problem" aria-label="File has problems"> <Icon name="circle-filled" size={8} /></span> : null}</Button>
         <Popover className="csv-info-popover" placement="bottom end">
-          <Dialog aria-label="CSV file info">
-            <p>{card.csv ? `${Math.max(0, card.csv.sourceRecords - (card.csv.header ? 1 : 0))} rows${card.csv.done ? '' : '…'} · ${card.csv.expectedColumns} columns · ${card.csv.encoding}` : 'Preparing CSV…'}</p>
+          <Dialog aria-label={card.opened.format === 'csv' ? 'CSV file info' : 'File info'}>
+            <p>{card.path}</p><p>{infoLine(card)}</p>
+            {card.opened.format === 'csv' ? <>
+            <p>{card.csv ? `${Math.max(0, card.csv.sourceRecords - (card.csv.header ? 1 : 0))} rows${card.csv.done ? '' : '…'} · ${card.csv.expectedColumns} columns` : 'Preparing CSV…'}</p>
             <label><input type="checkbox" checked={card.csv?.header ?? false} disabled={!card.csv} aria-disabled={csvChanging || undefined} onChange={event => void configureCsv({ ...(card.csvOptions ?? CSV_OPTIONS), header: event.target.checked })} /> First row is header</label>
             <label>Delimiter <select aria-label="Delimiter" value={card.csvOptions?.delimiter ?? 'auto'} aria-disabled={csvChanging || undefined} onChange={event => void configureCsv({ ...(card.csvOptions ?? CSV_OPTIONS), delimiter: event.target.value as CsvOptions['delimiter'] })}>
               <option value="auto">Auto{detectedDelimiter ? ` (${detectedDelimiter})` : ''}</option><option value=",">Comma</option><option value={'\t'}>Tab</option><option value=";">Semicolon</option><option value="|">Pipe</option>
@@ -1395,21 +1401,16 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
               else if (card.opened.view) void core.call('sourceLineAt', { view: card.opened.view, offset: problem.first.start }).then(result => { jumpTo.current = result.line; onLens('raw') }).catch(error => shared.notice(String(error)))
             }}>First at {problem.sourceRecord !== undefined ? `source record ${problem.sourceRecord + 1}` : `byte ${problem.first.start}`} · View in Raw</button></details>)}</div>
             <p>Read-only grid · decoded cell values.</p>
+            </> : null}
+            {card.structured?.parsedAs ? <p>Parsed as {card.structured.parsedAs === 'jsonc' ? 'JSONC' : 'JSON'}</p> : null}
+            {card.opened.format === 'jsonl' ? <p>{card.structured?.parsed === undefined ? '…' : jsonlCounts(card.structured, card.lines)} · {card.structured?.transcript?.adapter ?? 'Generic JSONL'}</p> : null}
+            {card.structuredOff ? <p>{card.structuredOff}</p> : null}
+            {card.transcriptOff ? <p>{card.transcriptOff}</p> : null}
+            {card.structured ? <div className="structured-problem-list">{card.structured.problems.map((problem, index) => <details key={index}><summary>{problem.kind}: {problem.count.toLocaleString()}</summary><button type="button" onClick={() => { jumpTo.current = Math.max(0, (problem.line ?? 1) - 1); onLens('raw') }}>{problem.message} · {problem.line ? `line ${problem.line}` : `byte ${problem.first.start}`}</button></details>)}</div> : null}
           </Dialog>
         </Popover>
       </DialogTrigger> : null}
-      {card.kind === 'open' && ['json', 'jsonl', 'yaml'].includes(card.opened.format) ? <DialogTrigger>
-        <Button className="csv-info-button" aria-label="File info"><Icon name="info" />{card.structured?.problems.length ? <span className="structured-problem" aria-label="File has problems"> <Icon name="circle-filled" size={8} /></span> : null}</Button>
-        <Popover className="csv-info-popover" placement="bottom end"><Dialog aria-label="File info">
-          <p>{card.path}</p><p>{card.opened.size.toLocaleString()} bytes · {card.opened.encoding} · {card.lines.toLocaleString()} lines</p>
-          {card.structured?.parsedAs ? <p>Parsed as {card.structured.parsedAs === 'jsonc' ? 'JSONC' : 'JSON'}</p> : null}
-          {card.opened.format === 'jsonl' ? <p>{card.structured?.parsed === undefined ? '…' : jsonlCounts(card.structured, card.lines)} · {card.structured?.transcript?.adapter ?? 'Generic JSONL'}</p> : null}
-          {card.structuredOff ? <p>{card.structuredOff}</p> : null}
-          {card.transcriptOff ? <p>{card.transcriptOff}</p> : null}
-          <div className="structured-problem-list">{card.structured?.problems.map((problem, index) => <details key={index}><summary>{problem.kind}: {problem.count.toLocaleString()}</summary><button type="button" onClick={() => { jumpTo.current = Math.max(0, (problem.line ?? 1) - 1); onLens('raw') }}>{problem.message} · {problem.line ? `line ${problem.line}` : `byte ${problem.first.start}`}</button></details>)}</div>
-        </Dialog></Popover>
-      </DialogTrigger> : null}
-      <span className="card-status" title={shown.status} tabIndex={shown.status ? 0 : undefined}>{shown.status}</span>
+      <span className="card-status" title={shown.status} tabIndex={shown.status ? 0 : undefined} data-lines={shown.lines}>{shown.status}</span>
       <span className="card-status-tooltip" aria-hidden="true">{shown.status}</span>
       {card.kind === 'open' || card.kind === 'failed' && !card.localOnly ? <MenuTrigger>
         <Button className="file-actions-button" aria-label="File actions"><span aria-hidden="true" title="File actions"><Icon name="ellipsis" /></span></Button>
@@ -1417,7 +1418,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
           <Menu className="menu" aria-label="File actions" onAction={key => cardHandOff(key as HandoffKind)}>
             <MenuItem id="copy" className="menu-item">Copy path</MenuItem>
             <MenuItem id="show" className="menu-item" data-handoff="true">{SHOW_IN_FOLDER}</MenuItem>
-            <MenuItem id="open" className="menu-item" data-handoff="true">Open with default app</MenuItem>
+            <MenuItem id="open" className="menu-item" data-handoff="true">{OPEN_WITH}</MenuItem>
           </Menu>
         </Popover>
       </MenuTrigger> : null}
@@ -1469,7 +1470,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         {'actions' in shown.body
           ? shown.body.actions.map((a) => (
               <Button key={a} className="open-button" onPress={actions[a]} data-handoff={a === 'Open with default app' || a === 'Show in folder' ? 'true' : undefined}>
-                {a === 'Show in folder' ? SHOW_IN_FOLDER : a}
+                {a === 'Show in folder' ? SHOW_IN_FOLDER : a === 'Open with default app' ? OPEN_WITH : a}
               </Button>
             ))
           : null}
@@ -1706,6 +1707,8 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     return shared.register(id, handle)
   }, [])
 
+  // The card's and the window's notice: on the panel that shows, so a selected Start tab states it too, and only once.
+  const notice = (workspaceNotice || focused && windowNotice) ? <div className="banner" role="status">{workspaceNotice || windowNotice}</div> : null
   return <section className={preview ? 'reader-card preview-reader' : 'reader-card'} role="region" aria-label={preview ? 'Preview reader' : 'Reader card ' + label} data-card={id} data-focused={focused || undefined} onPointerDownCapture={onFocus} onFocusCapture={onFocus}
     onKeyDown={event => {
       if (event.defaultPrevented || event.key !== 'Escape' || event.nativeEvent.isComposing) return
@@ -1713,10 +1716,17 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       if (goToOpen) { setGoToOpen(false); lens.current?.focus(); event.preventDefault(); event.stopPropagation(); return }
       if (findAction('close')) { event.preventDefault(); event.stopPropagation() }
     }}>
-      {preview ? null : <FileTabs panelId={'file-card-' + id} tabs={snapshot.tabs} selected={snapshot.selected} onSelect={(id) => void selectTab(id)} onClose={(id) => close(id)} />}
+      {preview ? null : <FileTabs panelId={'file-card-' + id} tabs={snapshot.tabs} selected={snapshot.selected} start={startShown} onSelect={(id) => { startShown?.onFile(); void selectTab(id) }} onClose={(id) => close(id)} />}
       <div className="card">
-        <div className="file-card-panel" id={'file-card-' + id} role={snapshot.selected ? 'tabpanel' : undefined} aria-labelledby={snapshot.selected ? `file-label-${snapshot.selected}` : undefined}>
-        {(workspaceNotice || focused && windowNotice) ? <div className="banner" role="status">{workspaceNotice || windowNotice}</div> : null}
+        {startShown?.active ? <div className="start-card-panel" role="tabpanel" aria-labelledby={'start-tab-file-card-' + id}>
+          {notice}
+          <div className="card-header"><span className="card-identity"><span className="card-name" role="heading" aria-level={1}>Start</span></span>
+            <Button className="close-card-button" aria-label="Close card" onPress={onCloseCard}><Icon name="close" /></Button></div>
+          <div className="card-body"><div className="card-message">{emptyContent}</div></div>
+        </div> : null}
+        <div className="file-card-panel" style={startShown?.active ? { visibility: 'hidden' } : undefined} inert={startShown?.active || undefined} aria-hidden={startShown?.active || undefined}
+          id={'file-card-' + id} role={snapshot.selected ? 'tabpanel' : undefined} aria-labelledby={snapshot.selected ? `file-label-${snapshot.selected}` : undefined}>
+        {startShown?.active ? null : notice}
         {findOpen ? <FindBar controller={findController} query={findQuery} matchCase={findCase} onQuery={setFindQuery} onCase={setFindCase} onClose={() => findAction('close')}
           grew={!!findQuery && foundAt !== undefined && card.kind === 'open' && (card.size ?? card.opened.size) > foundAt} onRerun={() => {
             // A snapshot lens searches what it built: it is built again, and its new mount runs the query over that.
@@ -1764,12 +1774,12 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
                 <p>Scripts and programs are never launched from {sheet.link ? 'a link' : 'Typose'}. You can show the file in its folder instead.</p>
               </> : <>
                 <Heading slot="title" level={2}>Typose doesn't show {extension(sheet.name).slice(1).toUpperCase() || 'these'} files</Heading>
-                <p>{canOpen(sheet.name) ? 'You can open it with its default app, or show it in its folder.' : 'You can show it in its folder.'}</p>
+                <p>{canOpen(sheet.name) ? 'You can open it in another app, or show it in its folder.' : 'You can show it in its folder.'}</p>
               </>}
               {sheet.path ? <code>{sheet.path}</code> : null}
               <div className="handoff-actions">
                 <Button className="open-button" onPress={() => setSheet(null)}>Cancel</Button>
-                {isExecutable(sheet.name) || !canOpen(sheet.name) ? null : <Button className="open-button" data-handoff="true" onPress={() => sheetHandOff('open')}>Open with default app</Button>}
+                {isExecutable(sheet.name) || !canOpen(sheet.name) ? null : <Button className="open-button" data-handoff="true" onPress={() => sheetHandOff('open')}>{OPEN_WITH}</Button>}
                 <Button className="open-button" data-handoff="true" autoFocus onPress={() => sheetHandOff('show')}>{SHOW_IN_FOLDER}</Button>
               </div>
             </Dialog>

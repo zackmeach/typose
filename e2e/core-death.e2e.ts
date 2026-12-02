@@ -99,13 +99,13 @@ test('mid-index on 10 GiB: what the dead session sent, held until after Reopen, 
   const indexed = Date.now()
   await waitIndexed(win, 60_000)
   console.log(`Reopen's index of 10 GiB took ${Date.now() - indexed} ms`)
-  const view = { status: await win.locator('.card-status').textContent(), rows: await visibleRows(win) }
+  const view = { lines: await win.locator('.card-status').getAttribute('data-lines'), rows: await visibleRows(win) }
   expect(view.rows[0].line).toBe(1501)
   // Session 1's held messages arrive now, after Reopen, and are dropped: the view is unchanged.
   await deliverHeld(win)
   expect((await hooks(win)).dropped).toEqual(expect.arrayContaining(['event', 'response']))
   await win.waitForTimeout(200)
-  expect({ status: await win.locator('.card-status').textContent(), rows: await visibleRows(win) }).toEqual(view)
+  expect({ lines: await win.locator('.card-status').getAttribute('data-lines'), rows: await visibleRows(win) }).toEqual(view)
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })
@@ -137,7 +137,7 @@ test('a second death during a Reopen keeps its line: once 60 s have passed, the 
 })
 
 test('Browse… while the core is stopped acknowledges the queued file and opens a new tab after restart', async () => {
-  test.skip(process.platform === 'darwin', 'macOS has the native menu bar instead of ☰')
+  test.skip(process.platform === 'darwin', 'macOS has the native menu bar instead of the in-window one')
   test.setTimeout(3 * 60_000)
   const l = await launch({ hooks: true, file: fixture('core-death-first.txt', lines(50)) })
   const { app, win } = l

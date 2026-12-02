@@ -92,6 +92,12 @@ export async function renderDiagram(el: HTMLElement, source: string): Promise<vo
     // or will-frame-navigate for it. Diagram links go dead; a read-only viewer loses nothing.
     frame.setAttribute('sandbox', '')
     frame.setAttribute('title', 'Mermaid diagram')
+    // The block, not the frame, takes the keyboard and the pointer (markdown-extras.css), so Rendered hears the
+    // right-click and Shift+F10 its menu answers; the frame's own document hears nothing.
+    frame.setAttribute('tabindex', '-1')
+    el.tabIndex = 0
+    el.setAttribute('role', 'img')
+    el.setAttribute('aria-label', 'Mermaid diagram')
     el.replaceChildren(frame)
   } catch (err) {
     showSource(el, source, err instanceof Error ? err.message : String(err))
