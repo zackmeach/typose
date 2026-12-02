@@ -41,6 +41,12 @@ const item = (win: Page, name: string) => win.getByRole('menuitem', { name, exac
 const items = (win: Page) => menu(win).getByRole('menuitem').allTextContents()
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+// The saved file's bytes, once it is a whole PNG (it ends with its IEND chunk): writeFile creates the file before it writes.
+const IEND = Buffer.from([0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82])
+async function savedPng(path: string, timeout?: number): Promise<Buffer> {
+  await expect.poll(() => existsSync(path) && readFileSync(path).subarray(-8).equals(IEND), { timeout }).toBe(true)
+  return readFileSync(path)
+}
 
 test('Rendered menus on an embedded image, a diagram and a formula copy, save and say nothing elsewhere', async () => {
   const file = fixture('rendered-menu.md', ['# Menus', '', `![Pixel](data:image/png;base64,${PIXEL.toString('base64')})`, '',
@@ -72,8 +78,7 @@ test('Rendered menus on an embedded image, a diagram and a formula copy, save an
   const names = await answerSave(app, saved)
   await image.click({ button: 'right' })
   await item(win, 'Save image as…').click()
-  await expect.poll(() => existsSync(saved)).toBe(true)
-  expect(sha256(readFileSync(saved))).toBe((await pasted())[0].sha256)
+  expect(sha256(await savedPng(saved))).toBe((await pasted())[0].sha256)
   expect(await names()).toEqual(['Pixel.png'])
   await answerSave(app, null)
   await image.click({ button: 'right' })
@@ -127,8 +132,7 @@ test('Rendered menus on an embedded image, a diagram and a formula copy, save an
   await win.keyboard.press('End')
   await expect(item(win, 'Save as image…')).toBeFocused()
   await win.keyboard.press('Enter')
-  await expect.poll(() => existsSync(drawing)).toBe(true)
-  const png = readFileSync(drawing)
+  const png = await savedPng(drawing)
   expect([[...png.subarray(0, 8)], png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([PNG, size.width, size.height])
   expect((await names()).at(-1)).toBe('diagram.png')
   await expect(diagram).toBeFocused()
@@ -179,8 +183,7 @@ test('Rendered menu on a local image copies its path and saves its PNG', async (
   await win.keyboard.press('ArrowUp')
   await expect(item(win, 'Save image as…')).toBeFocused()
   await win.keyboard.press('Enter')
-  await expect.poll(() => existsSync(saved)).toBe(true)
-  const bytes = readFileSync(saved)
+  const bytes = await savedPng(saved)
   expect([[...bytes.subarray(0, 8)], bytes.readUInt32BE(16), bytes.readUInt32BE(20), sha256(bytes)]).toEqual([PNG, 24, 12, (await pasted())[0].sha256])
   expect(await names()).toEqual(['rendered-menu-cover.png'])
   expect(l.pageErrors).toEqual([])
@@ -280,8 +283,7 @@ async function slowChain(name: string, others: string[] = []) {
     const path = join(folder, name)
     await answerSave(app, path)
     await press()
-    await expect.poll(() => existsSync(path), { timeout: 60_000 }).toBe(true)
-    const png = readFileSync(path)
+    const png = await savedPng(path, 60_000)
     expect([[...png.subarray(0, 8)], png.readUInt32BE(16)]).toEqual([PNG, expected])
   }
   const saveDiagram = async () => { await diagram.click({ button: 'right' }); await item(win, 'Save as image…').click() }
