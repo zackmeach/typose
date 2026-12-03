@@ -346,9 +346,10 @@ test('Transcript follows a growing Claude Code session: scrolled up it stays put
   const turn = (n: number) => transcript.locator(`.transcript-turn[data-line="${n}"]`)
   await expect(transcript.getByText('Turn 11', { exact: true })).toBeAttached({ timeout: 30_000 })
   await settled(win)
-  // Scrolled up, turn 4 at the top: a turn appended comes in below, and turn 4 stays where it was.
+  // Scrolled up, the view's top edge 10 px inside turn 3: a turn appended comes in below, and turn 4 stays where it was.
+  // (A redraw that measured turn 3 before its text was laid out would put turn 4 a text block's height too high.)
   const top = async () => turn(4).evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest('.structured-view')!.getBoundingClientRect().top))
-  await scroller.evaluate((el) => { el.scrollTop = (el.querySelector('.transcript-turn[data-line="4"]') as HTMLElement).offsetTop })
+  await scroller.evaluate((el) => { el.scrollTop = (el.querySelector('.transcript-turn[data-line="4"]') as HTMLElement).offsetTop - 10 })
   const before = await top()
   appendFileSync(file, record('assistant', 'a12', 'm11', [{ type: 'text', text: 'Reading the notes' }, { type: 'tool_use', id: 't1', name: 'Read', input: { path: 'notes.md' } }]))
   const call = transcript.locator('.transcript-tool[data-tool-id="t1"]')
