@@ -36,7 +36,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, classN
 }
 interface Options {
   budget: LensBudget | null; atLine?: number; notice(message: string): void; onFrozen(reason: string): void; onShowRaw(line: number): void; onRows(line?: number): void
-  onOpenLocal?(target: string, path: string, gesture: LocalGesture): Promise<boolean>
+  onOpenLocal?(target: string, path: string, gesture: LocalGesture, tool?: true): Promise<boolean>
 }
 
 /** A bounded source-backed view. No source object is reconstructed with JSON.parse. */
@@ -99,9 +99,11 @@ export class StructuredLens {
     for (const type of ['pointerdown', 'keydown']) this.element.addEventListener(type, () => { this.moved = true })
     this.element.addEventListener('scroll', () => { this.moved = true; if (this.mode === 'rows') this.schedule() }, { passive: true })
     if (mode === 'transcript') this.transcript = new TranscriptView(this.content, core, source, opened, this.abort.signal, {
-      tree: (node, record, path) => this.treeNode(node, 0, path ?? '$', record, 1), limit: count => this.overLimit(count),
+      // Each a tree of its own, as Tree's root is: its rows are treeitems, which need one.
+      tree: async (node, record, path, link) => { const tree = await this.treeNode(node, 0, path ?? '$', record, 1, link); tree.setAttribute('role', 'tree'); return tree },
+      limit: count => this.overLimit(count),
       unmounted: count => { this.mounted = Math.max(0, this.mounted - count) }, select: (element, span) => this.select(element, span),
-      rows: line => options.onRows(line), frozen: error => this.error(error), openLocal: options.onOpenLocal,
+      rows: line => options.onRows(line), frozen: error => this.error(error), openLocal: options.onOpenLocal, notice: options.notice,
       // The document's Rendered share, which JSONL has no other use for: it's set, not a high-water mark like Grid's.
       reserve: bytes => options.budget?.reserveRendered(opened.gen, bytes) ?? Promise.resolve(false),
       images: grow => new RenderedImages(this.element, core, opened, options.budget ?? undefined, options.onFrozen, grow)
@@ -347,7 +349,9 @@ export class StructuredLens {
   private overLimit(count: number): HTMLElement | undefined {
     return this.mounted + count > 2000 ? el('p', 'Tree display limit reached (2,000 nodes) · View in Raw or copy the source value', 'structured-problem') : undefined
   }
-  private async treeNode(node: StructuredNode, depth: number, path: string, record?: number, automatic = 0): Promise<HTMLElement> {
+  /** `link`: for each of this node's own children, a link to show in place of its value, if it has one. */
+  private async treeNode(node: StructuredNode, depth: number, path: string, record?: number, automatic = 0,
+    link?: (child: StructuredNode) => HTMLElement | undefined, value?: HTMLElement): Promise<HTMLElement> {
     this.mounted++
     const wrapper = el('div', undefined, 'tree-entry'), row = el('div', undefined, `tree-row ${node.duplicate ? 'structured-problem' : ''}`)
     wrapper.dataset.start = String(node.keySpan?.start ?? node.span.start); wrapper.dataset.end = String(node.span.end); wrapper.dataset.children = String(node.children ?? 0)
@@ -365,7 +369,7 @@ export class StructuredLens {
     if (node.key !== undefined) row.append(fold, el('span', node.key + (node.keyMore ? node.keySpan ? ' … (key preview; Copy key for full source)' : ' … (key preview)' : '') + ': ', 'tree-key text'))
     else row.append(fold)
     const summary = node.kind === 'object' ? `{ ${node.children ?? '…'} items }` : node.kind === 'array' ? `[ ${node.children ?? '…'} items ]` : node.text
-    row.append(el('span', summary + (node.more ? ' … (preview; copy value for full source)' : ''), `text tree-${node.kind}`))
+    row.append(value ?? el('span', summary + (node.more ? ' … (preview; copy value for full source)' : ''), `text tree-${node.kind}`))
     if (node.duplicate) row.append(el('span', ' ! Duplicate key', 'structured-problem'))
     if (depth >= 100 && node.container !== undefined) row.append(el('span', ' · Depth limit reached · View in Raw'))
     row.addEventListener('click', () => this.select(row, node.span, node, path))
@@ -377,7 +381,7 @@ export class StructuredLens {
       if (this.stopped) return
       const limit = this.overLimit(result.nodes.length)
       if (limit) { children.append(limit); return }
-      for (const child of result.nodes) children.append(await this.treeNode(child, depth + 1, `${path}${child.key === undefined ? `[${child.ordinal}]` : `[${JSON.stringify(child.key)}]`}`, record, 0))
+      for (const child of result.nodes) children.append(await this.treeNode(child, depth + 1, `${path}${child.key === undefined ? `[${child.ordinal}]` : `[${JSON.stringify(child.key)}]`}`, record, 0, undefined, link?.(child)))
       if (result.next !== undefined) {
         if (wholeLevel) { await load(result.next, true); return }
         const more = el('button', 'Show more children', 'tree-more'); more.type = 'button'

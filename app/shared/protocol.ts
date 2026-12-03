@@ -212,6 +212,9 @@ export interface Methods {
   /** Omit cursor to refresh. Bounded to 128 entries; caller cannot supply a filesystem path. */
   listFolder: { params: { folder: FolderRef; cursor?: string; hidden?: boolean }; result: FolderPage }
   openChild: { params: { surface?: SurfaceRef; entry: FolderRef; count: number; bytes: number }; result: Opened }
+  /** A tool call's absolute path, as written: it opens through the open folder it lies in, the longest such, scoped to
+   *  that folder as its entry would be (POSIX capability spec §4). The core makes every check of the path. */
+  openToolPath: { params: { surface?: SurfaceRef; path: string; count: number; bytes: number }; result: Opened }
   /** Detach browsing authority; already-open documents and saved locations retain their exact scope. */
   removeRoot: { params: { root: string; session: number }; result: boolean }
   /** Decode a local image from this generation's held Markdown, or an embedded one from its source span in the

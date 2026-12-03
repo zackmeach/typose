@@ -64,6 +64,8 @@ export interface Addon {
   limits(): Limits
   openDoc(path: string): Doc
   captureFolder?(path: string, id: string): NativeFolderRoot
+  /** A tool call's absolute path, through the longest of `roots` it lies in. The core makes every check of the path. */
+  openToolPath?(path: string, roots: NativeFolderRoot[]): Doc
   setEncodingFallback?(utf8: boolean): void
   /** UNC, or a drive letter the network redirector serves, named or reached through a link; nothing on a share is opened. */
   networkPath?(path: string): boolean
@@ -1232,6 +1234,25 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
         const local = localInfo(doc)
         if (!local) throw new Refusal('Internal', 'a folder child returned manual authority')
         return candidate(req, pending, doc, count, local, () => roots.get(ref.root) === root, undefined, undefined, root.native)
+      } catch (e) { doc?.close(); giveBack(pending); throw e }
+    },
+    openToolPath: (p, req): Promise<Opened> => {
+      const [count, bytes] = [int(p, 'count'), int(p, 'bytes')]
+      if (!boundedLink(p.path) || p.path.length === 0 || unpairedSurrogate.test(p.path))
+        throw new Refusal('InvalidParams', 'path must be a non-empty string of at most 32 KiB, without control characters', 'path')
+      if (!addon.openToolPath) throw new Refusal('Unsupported', 'tool-call paths are unavailable in this core')
+      const surface = requestSurface(p)
+      reclaimInactive()
+      const pending = take(req, bytes, surface)
+      let doc: Doc | undefined
+      try {
+        // The roots open now are the ones that count; the core picks among them and makes every check of the path.
+        doc = addon.openToolPath(p.path, [...roots.values()].map((root) => root.native))
+        const local = localInfo(doc)
+        const id = doc.folder?.root
+        const root = id === undefined ? undefined : roots.get(id)
+        if (!local || !root) throw new Refusal('Internal', 'a tool-call path opened outside an open folder')
+        return candidate(req, pending, doc, count, local, () => roots.get(id!) === root, undefined, undefined, root.native)
       } catch (e) { doc?.close(); giveBack(pending); throw e }
     },
     removeRoot: (p): boolean => {

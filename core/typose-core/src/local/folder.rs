@@ -158,6 +158,21 @@ impl Folder {
             false
         }
     }
+
+    /// A tool call's absolute path (POSIX capability spec §4): a literal path, never an href. It opens through the
+    /// open root it lies in, the longest such of `roots`, scoped to that root as a folder entry is. The roots are the
+    /// ones open at the click, and nothing is opened or probed before it.
+    pub fn open_path(roots: &[&Folder], path: &str) -> Result<crate::raw::Raw, DocError> {
+        #[cfg(windows)]
+        {
+            crate::raw::Raw::open_saved(&win::path_route(roots, path).map_err(error)?)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (roots, path);
+            Err(DocError::Refused("local file links are not supported on this platform".into()))
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -209,6 +224,35 @@ mod win {
         ]
         .iter()
         .any(|x| ext.eq_ignore_ascii_case(x))
+    }
+
+    /// `Folder::open_path`'s route. The path is checked as written: a `..` is refused, not resolved, as the tool's
+    /// system climbed it from a link's target, where a lexical resolve would not. Then W5's normalisation, and W6's
+    /// ASCII case-insensitive prefix picks the root. Its strings only pick it: the route's open walks from its handle
+    /// (W13, W14).
+    pub(super) fn path_route(roots: &[&Folder], path: &str) -> Result<LocalRoute, LocalError> {
+        let _work = Reservation::new(WORK_BYTES)?;
+        let drive = absolute_drive(path)?;
+        if path.split(['\\', '/']).any(|name| name == "..") {
+            return Err(LocalError::Refused("ambiguous or unsupported local path component"));
+        }
+        let normalized = normalize(&format!("{}:\\source", drive as char), drive, path)?;
+        if !supported(path.rsplit(['\\', '/']).next().unwrap_or_default()) {
+            return Err(LocalError::Refused("choose a supported text file"));
+        }
+        let mut chosen: Option<Arc<Root>> = None;
+        for folder in roots {
+            let inner = folder.inner.lock().unwrap();
+            let Some(tree) = inner.as_ref() else { continue };
+            let base = &tree.root.folder.as_ref().unwrap().base;
+            let longer = chosen.as_ref().is_none_or(|c| base.len() > c.folder.as_ref().unwrap().base.len());
+            if tree.root.drive == drive && longer && relative_to(base, &normalized).is_ok() {
+                chosen = Some(tree.root.clone());
+            }
+        }
+        let root = chosen.ok_or(LocalError::Refused("Not inside an open folder · add its folder to open it"))?;
+        let charge = Reservation::new(ROUTE_FIXED + normalized.len() as u64)?;
+        Ok(LocalRoute::make(root, normalized, charge).written(supported, "choose a supported text file"))
     }
 
     impl Tree {

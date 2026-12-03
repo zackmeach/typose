@@ -518,6 +518,7 @@ Every opened file is untrusted, including files written by your own agents.
 
 *All schemas*
 - **Width:** the same centered reading column as Rendered md.
+- **Paths in tool calls:** in a call's expanded input Tree, a direct string field whose whole value is an absolute path in this system's form (no `..`, no leading `~`, no network or device form), naming a file type the folder sidebar lists, shows as a link. It is judged by its text alone: nothing is opened or checked until the click. The click opens the file as a Markdown link's does, only when it lies inside a folder open in the sidebar, scoped to that folder as its entry would be; inside none it says "Not inside an open folder · add its folder to open it", and on systems without local file links "local file links are not supported on this platform".
 
 ### 5.5 JSON & YAML: Tree
 - **Node anatomy:** fold chevron · key in `text` · `:` · the value.

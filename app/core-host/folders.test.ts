@@ -117,6 +117,62 @@ windows('real host resolves and opens root-relative links only through the sourc
   }
 })
 
+it('a tool-call path reaches the core only as a bounded string, with the roots open at the call', async () => {
+  const refusal = Object.assign(new Error('Not inside an open folder · add its folder to open it'), { code: 'Refused' })
+  const openToolPath = vi.fn((): Doc => { throw refusal })
+  const dispatch = makeDispatcher({ limits, coreVersion: () => 'test', openDoc: () => { throw Error('no manual open') }, openToolPath,
+    cancelFlag: () => new Cancel(), reserveCache: () => true }, 7, () => {})
+  const call = (path: unknown) => dispatch({ id: 1, method: 'openToolPath', params: { path, count: 1, bytes: 100 } })
+  for (const path of [7, null, ['C:\\a.md'], '', 'C:\\' + 'a'.repeat(32 << 10) + '.md', 'C:\\a\n.md', 'C:\\a\uD800.md'])
+    expect(await call(path), JSON.stringify(path)).toMatchObject({ error: { code: 'InvalidParams', field: 'path' } })
+  expect(openToolPath).not.toHaveBeenCalled()
+  expect(await call('C:\\work\\..\\a%20b.md')).toMatchObject({ error: { code: 'Refused', message: refusal.message } })
+  expect(openToolPath).toHaveBeenCalledExactlyOnceWith('C:\\work\\..\\a%20b.md', [])
+})
+
+it('a tool-call path whose document is not local-only, or is scoped to a root the host does not hold, answers Internal and is closed', async () => {
+  const close = vi.fn()
+  const opened = (localOnly: boolean, root: string) => ({ generation: 1, format: 'text', size: 0, encoding: 'UTF-8', lines: 0, indexed: true,
+    blank: true, localOnly, path: 'C:\\work\\a.md', folder: { root, label: 'work', segments: ['a.md'] }, page: vi.fn(async () => ({ items: [] })),
+    startIndex: vi.fn(), close, setCacheActive: vi.fn() }) as unknown as Doc
+  const native = { path: 'C:\\work', label: 'work', list: vi.fn(), open: vi.fn(), close: vi.fn() } as unknown as FolderRoot
+  const openToolPath = vi.fn<(path: string, roots: FolderRoot[]) => Doc>()
+  const dispatch = makeDispatcher({ limits, coreVersion: () => 'test', openDoc: () => { throw Error('no manual open') }, captureFolder: () => native,
+    openToolPath, cancelFlag: () => new Cancel(), reserveCache: () => true }, 7, () => {})
+  expect(await dispatch({ id: 1, method: 'addRoot', params: { path: 'C:\\work' } })).toHaveProperty('result.ref.root', '1')
+  const internal = { error: { code: 'Internal', message: 'a tool-call path opened outside an open folder' } }
+  for (const [n, doc] of [opened(false, '1'), opened(true, '2')].entries()) {
+    openToolPath.mockReturnValueOnce(doc)
+    expect(await dispatch({ id: 2 + n, method: 'openToolPath', params: { path: 'C:\\work\\a.md', count: 1, bytes: 100 } })).toMatchObject(internal)
+    expect(close).toHaveBeenCalledTimes(n + 1)
+  }
+  expect(openToolPath).toHaveBeenCalledTimes(2)
+})
+
+windows('real host opens a tool-call path only through an open folder, scoped to it, and the roots open at the call decide', async () => {
+  setBudget(totalmem())
+  const path = scratch(), outside = scratch()
+  mkdirSync(join(path, 'src'))
+  writeFileSync(join(path, 'src', 'a.ts'), 'export const a = 1\n')
+  writeFileSync(join(outside, 'b.md'), '# Outside\n')
+  const dispatch = makeDispatcher({ limits, coreVersion: () => 'test', openDoc: (p) => Doc.open(p), captureFolder: (p, id) => FolderRoot.capture(p, id),
+    openToolPath: (p, roots) => Doc.openToolPath(p, roots), cancelFlag: () => new Cancel(), reserveCache }, 7, () => {})
+  let next = 1
+  const call = (method: string, params: Record<string, unknown>) => dispatch({ id: next++, method, params })
+  const none = { error: { code: 'Refused', message: 'refused: Not inside an open folder · add its folder to open it' } }
+  const file = join(path, 'src', 'a.ts')
+  expect(await call('openToolPath', { path: file, count: 1, bytes: 100 })).toMatchObject(none)
+  const added = await call('addRoot', { path })
+  if (!('result' in added)) throw Error(JSON.stringify(added))
+  const root = (added.result as RootInfo).ref.root
+  const opened = await call('openToolPath', { path: file.replaceAll('\\', '/'), count: 1, bytes: 100 })
+  expect(opened).toMatchObject({ result: { localOnly: true, path: file, format: 'text', folder: { root, segments: ['src', 'a.ts'] } } })
+  if ('result' in opened) await call('close', { doc: (opened.result as { doc: number }).doc })
+  expect(await call('openToolPath', { path: join(outside, 'b.md'), count: 1, bytes: 100 })).toMatchObject(none)
+  expect(await call('removeRoot', { root, session: 7 })).toMatchObject({ result: true })
+  expect(await call('openToolPath', { path: file, count: 1, bytes: 100 })).toMatchObject(none)
+})
+
 windows('Z79: real host turns only held documents, listed entries and program links into hand-off paths', async () => {
   setBudget(totalmem())
   const path = scratch()

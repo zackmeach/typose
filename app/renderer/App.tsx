@@ -540,7 +540,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
     })
   }
 
-  async function openLink(cardId: string, source: Opened, target: string, path: string, gesture: LocalGesture): Promise<boolean> {
+  async function openLink(cardId: string, source: Opened, target: string, path: string, gesture: LocalGesture, tool?: true): Promise<boolean> {
     if (splitBusy.current || previewWork.current || !source.view || source.view.session !== hello.current?.session) return false
     const origin = allGroups.current.find(group => group.id === cardId)
     if (!origin) return false
@@ -554,7 +554,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
       if (gesture.mode === 'peek') {
         if (previewRef.current) {
           if (previewRef.current.id !== cardId) { setWorkspaceNotice('Close the current preview before opening another'); return false }
-          return await handles.current.get(cardId)?.navigateLocal(source, target, path) ?? false
+          return await handles.current.get(cardId)?.navigateLocal(source, target, path, tool) ?? false
         }
         pendingSplit.current = 32 * 16_384 + (8 << 20)
         if (!await charge(null, null, () => true)) return false
@@ -566,7 +566,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
           width: Math.min(Math.max((rect?.width ?? 800) * .45, 420), window.innerWidth - 32), right: Math.max(16, window.innerWidth - (rect?.right ?? window.innerWidth - 16)) }
         setPreview(freshPreview)
         const reader = await waitForReader(id)
-        const opened = await reader.openDerived(source, target, path)
+        const opened = await reader.openDerived(source, target, path, tool)
         if (!opened) previewCloseRequested.current = true
         return opened
       }
@@ -574,7 +574,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
       if (gesture.mode === 'side') [destination, created] = await sideCard(destination)
       const reader = await waitForReader(destination.id)
       if (reader.busy() || closingCards.current.has(destination.id)) return false
-      const opened = await reader.openDerived(source, target, path)
+      const opened = await reader.openDerived(source, target, path, tool)
       if (opened) { startTab(destination.id, 'open'); focusCard(destination.id); focusReader(destination.id) } // in a selected Start tab's place
       return opened
     } catch (error) {

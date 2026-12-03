@@ -71,6 +71,9 @@ impl Drop for Root {
     }
 }
 
+/// Whether a route opens a file of this name, by its type.
+type NameRule = fn(&str) -> bool;
+
 /// A logical drive root captured during manual open, and a normalized route under that immutable handle.
 /// Each route pays for its path and conservatively for the small shared root allocation too.
 #[derive(Debug)]
@@ -78,6 +81,9 @@ pub struct LocalRoute {
     root: Arc<Root>,
     path: PathBuf,
     node: Option<u32>,
+    /// Set when a document or a tool call wrote the last name: the route's rule for a file's name, which an open
+    /// applies to the name of the file it reaches as well, and the words it refuses with.
+    written: Option<(NameRule, &'static str)>,
     // Last, so path/root memory is released before its charge.
     charge: Reservation,
 }
@@ -137,20 +143,33 @@ impl LocalRoute {
         let mut charge = Reservation::new(self.charge.bytes())?;
         let path = self.path.clone();
         charge.shrink(charge.bytes().saturating_sub(ROUTE_FIXED + path.capacity() as u64));
-        Ok(Self { root: Arc::clone(&self.root), path, node: self.node, charge })
+        Ok(Self { root: Arc::clone(&self.root), path, node: self.node, written: self.written, charge })
+    }
+
+    /// The last name was written by a document or a tool call, not read from a listing or a manual open, and `rule`
+    /// accepted it: an open refuses with `refusal` when `rule` refuses the own name of the file it reaches.
+    pub(crate) fn written(mut self, rule: NameRule, refusal: &'static str) -> Self {
+        self.written = Some((rule, refusal));
+        self
     }
 
     /// Rewalk the original route for every initial open, identity check and Reload. Never use `path()` for I/O.
     pub fn open(&self) -> Result<File, LocalError> {
         #[cfg(windows)]
         {
-            if let Some(folder) = &self.root.folder {
+            let file = if let Some(folder) = &self.root.folder {
                 let path = self.path.to_str().expect("captured Unicode path");
                 let relative = relative_to(&folder.base, path)?;
                 native::walk_relative(&self.root.file, relative, false)
             } else {
                 native::walk(&self.root.file, self.path.to_str().expect("captured Unicode path"))
+            }?;
+            let name = self.path.to_str().expect("captured Unicode path").rsplit('\\').next().unwrap_or_default();
+            // Only a name holding `~` can be an alias Windows made.
+            if let Some((rule, refusal)) = self.written.filter(|_| name.contains('~')) {
+                native::named(&file, rule, refusal)?;
             }
+            Ok(file)
         }
         #[cfg(not(windows))]
         {
@@ -195,7 +214,7 @@ impl LocalRoute {
     fn make(root: Arc<Root>, text: String, mut charge: Reservation) -> Self {
         let path = PathBuf::from(text);
         charge.shrink(charge.bytes().saturating_sub(ROUTE_FIXED + path.capacity() as u64));
-        Self { root, path, node: None, charge }
+        Self { root, path, node: None, written: None, charge }
     }
 }
 
@@ -380,15 +399,21 @@ mod native {
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_DEVICE_DISK, FILE_FLAG_BACKUP_SEMANTICS,
         FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_ID_INFO, FILE_LIST_DIRECTORY,
         FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_TYPE_DISK,
-        FileAttributeTagInfo, FileIdInfo, GetFileInformationByHandleEx, GetFileType, SECURITY_IDENTIFICATION,
-        SYNCHRONIZE,
+        FileAttributeTagInfo, FileIdInfo, FileNormalizedNameInfo, GetFileInformationByHandleEx, GetFileType,
+        SECURITY_IDENTIFICATION, SYNCHRONIZE,
     };
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
     const SHARE: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    /// `named`'s FILE_NAME_INFO, in 4-byte words for its alignment: the name's length, then a name from the volume's
+    /// root of at most `MAX_UNITS` UTF-16 units, the most a handle's name can have.
+    const NAME_WORDS: usize = 1 + MAX_UNITS.div_ceil(2);
 
     #[cfg(test)]
     thread_local! { pub(super) static OPENS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) }; }
+    // How many times `named` asked a handle for its name, on this thread.
+    #[cfg(test)]
+    thread_local! { pub(super) static NAMED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
 
     pub(super) fn root(drive: u8) -> Result<File, LocalError> {
         root_access(drive, false)
@@ -532,6 +557,38 @@ mod native {
         Ok(file)
     }
 
+    /// A walk opens a name's 8.3 alias as its long-named file. So the route's `rule` must accept the opened file's own
+    /// name too; else the open refuses with `refusal`, as it does for an own name that isn't Unicode. The name is read
+    /// from the opened handle (its normalized name, long names throughout), never by path. A name that can't be read
+    /// fails the open with that error.
+    pub(super) fn named(file: &File, rule: NameRule, refusal: &'static str) -> Result<(), LocalError> {
+        #[cfg(test)]
+        NAMED.set(NAMED.get() + 1);
+        let _charge = Reservation::new(4 * NAME_WORDS as u64)?;
+        let mut info = vec![0u32; NAME_WORDS];
+        // https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getfileinformationbyhandleex
+        if unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle() as _,
+                FileNormalizedNameInfo,
+                info.as_mut_ptr().cast(),
+                (4 * NAME_WORDS) as u32,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error().into());
+        }
+        let units = (info[0] as usize / 2).min(2 * (NAME_WORDS - 1));
+        let path = unsafe { std::slice::from_raw_parts(info[1..].as_ptr().cast::<u16>(), units) };
+        let own = path.rsplit(|&unit| unit == u16::from(b'\\')).next().unwrap_or_default();
+        // Its text: at most 3 bytes a unit, in a String whose growth can double that, and allocates 8 bytes at least.
+        let _text = Reservation::new(6 * own.len() as u64 + 8)?;
+        if !String::from_utf16(own).is_ok_and(|own| rule(&own)) {
+            return Err(LocalError::Refused(refusal));
+        }
+        Ok(())
+    }
+
     fn status_ok(status: i32) -> Result<(), LocalError> {
         if status == 0 {
             return Ok(());
@@ -650,6 +707,9 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/local.rs");
         let file = File::open(&path).unwrap();
         assert!(matches!(LocalRoute::capture(&path, &file), Err(LocalError::Refused(_))));
+        let words = "local file links are not supported on this platform";
+        let tool = folder::Folder::open_path(&[], path.to_str().unwrap());
+        assert!(matches!(tool, Err(crate::doc::DocError::Refused(why)) if why == words));
     }
 
     #[cfg(windows)]
@@ -826,6 +886,196 @@ mod tests {
             assert!(reopened.document().local_only());
             assert_eq!(reopened.document().folder_scope().unwrap().0, "1");
             assert!(reopened.document().local_path(1, "../../outside.txt").is_err());
+        }
+
+        /// What `Folder::open_path` opened: its scope's root and its text, local-only; or its refusal's words.
+        fn tool(roots: &[&folder::Folder], path: &str) -> Result<(String, String), String> {
+            match folder::Folder::open_path(roots, path) {
+                Ok(raw) => {
+                    let doc = raw.document();
+                    assert!(doc.local_only());
+                    let text = String::from_utf8(doc.store().read(0, doc.len()).unwrap()).unwrap();
+                    Ok((doc.folder_scope().map_or(String::new(), |scope| scope.0.to_owned()), text))
+                }
+                Err(crate::doc::DocError::Refused(why)) => Err(why),
+                Err(other) => Err(format!("{other:?}")),
+            }
+        }
+
+        #[test]
+        fn a_tool_call_path_opens_only_through_the_longest_open_root_it_lies_in() {
+            let scratch = Scratch::new();
+            let outside = Scratch::new();
+            fs::create_dir(scratch.0.join("inner")).unwrap();
+            fs::write(scratch.0.join("top.md"), "top").unwrap();
+            fs::write(scratch.0.join("inner").join("deep.txt"), "deep").unwrap();
+            fs::write(scratch.0.join("a%20b.md"), "literal").unwrap();
+            fs::write(scratch.0.join("a b.md"), "decoded").unwrap();
+            fs::write(outside.0.join("away.md"), "away").unwrap();
+            let path = |p: PathBuf| p.to_str().unwrap().to_owned();
+            let (top, deep, away) = (
+                path(scratch.0.join("top.md")),
+                path(scratch.0.join(r"inner\deep.txt")),
+                path(outside.0.join("away.md")),
+            );
+            let none = Err("Not inside an open folder · add its folder to open it".to_owned());
+            // A transcript open before any root: the roots open at the click decide, so one added later counts.
+            fs::write(scratch.0.join("session.jsonl"), "{}\n").unwrap();
+            let _source = crate::raw::Raw::open(&scratch.0.join("session.jsonl")).unwrap();
+            assert_eq!(tool(&[], &top), none);
+            let outer = folder::Folder::capture(&scratch.0, "1").unwrap();
+            assert_eq!(tool(&[&outer], &top), Ok(("1".into(), "top".into())));
+            assert_eq!(tool(&[&outer], &deep), Ok(("1".into(), "deep".into())));
+            let inner = folder::Folder::capture(&scratch.0.join("inner"), "2").unwrap();
+            assert_eq!(tool(&[&outer, &inner], &deep), Ok(("2".into(), "deep".into())));
+            assert_eq!(tool(&[&inner, &outer], &deep), Ok(("2".into(), "deep".into())));
+            assert_eq!(tool(&[&inner, &outer], &top), Ok(("1".into(), "top".into())));
+            assert_eq!(tool(&[&outer], &top.to_ascii_uppercase()), Ok(("1".into(), "top".into())));
+            assert_eq!(tool(&[&outer], &path(scratch.0.join("a%20b.md"))), Ok(("1".into(), "literal".into())));
+            assert_eq!(tool(&[&outer, &inner], &away), none);
+            assert!(outer.close());
+            assert_eq!(tool(&[&outer, &inner], &top), none);
+        }
+
+        #[test]
+        fn a_tool_call_path_is_refused_as_written_and_walked_from_its_root() {
+            let scratch = Scratch::new();
+            let outside = Scratch::new();
+            fs::create_dir(scratch.0.join("sub")).unwrap();
+            fs::create_dir(scratch.0.join("dir.md")).unwrap();
+            fs::write(scratch.0.join("a.md"), "a").unwrap();
+            fs::write(scratch.0.join("tool.exe"), "not a program").unwrap();
+            fs::write(outside.0.join("secret.md"), "must not read").unwrap();
+            let link = scratch.0.join("link");
+            junction(&link, &outside.0);
+            let root = folder::Folder::capture(&scratch.0, "1").unwrap();
+            let at = |name: &str| format!(r"{}\{name}", scratch.0.display());
+            trace();
+            for (path, words) in [
+                (at(r"sub\..\a.md"), "ambiguous or unsupported local path component"),
+                (at("a.md:12"), "ambiguous or unsupported local path component"),
+                (r"~\a.md".to_owned(), "an absolute local drive path is required"),
+                ("/tmp/a.md".to_owned(), "an absolute local drive path is required"),
+                (r"\\host\share\a.md".to_owned(), "network and device paths are not supported"),
+                (r"\\.\pipe\a.md".to_owned(), "network and device paths are not supported"),
+                (at("tool.exe"), "choose a supported text file"),
+                (at(r"a.md\"), "choose a supported text file"),
+            ] {
+                assert_eq!(tool(&[&root], &path), Err(words.to_owned()), "{path}");
+            }
+            assert!(trace().is_empty(), "a refusal as written walks nothing");
+            assert_eq!(
+                tool(&[&root], &at(r"link\secret.md")),
+                Err("reparse and cloud-backed paths are not supported".into())
+            );
+            assert_eq!(trace().last().map(String::as_str), Some("link"));
+            assert!(tool(&[&root], &at("dir.md")).is_err());
+            assert_eq!(tool(&[&root], &at("a.md")), Ok(("1".into(), "a".into())));
+            root.close();
+            fs::remove_dir(link).unwrap();
+        }
+
+        /// A file's 8.3 alias, as `GetShortPathNameW` reads it; `None` where the volume made it none.
+        fn alias(path: &Path) -> Option<String> {
+            use std::os::windows::ffi::OsStrExt;
+            use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+            let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+            let mut short = vec![0u16; MAX_UNITS + 1];
+            let n = unsafe { GetShortPathNameW(wide.as_ptr(), short.as_mut_ptr(), short.len() as u32) } as usize;
+            assert!(n > 0 && n < short.len(), "{}", io::Error::last_os_error());
+            let name = String::from_utf16(&short[..n]).unwrap().rsplit('\\').next().unwrap().to_owned();
+            (name != path.file_name().unwrap().to_str().unwrap()).then_some(name)
+        }
+
+        #[test]
+        fn a_name_written_as_an_alias_opens_only_a_file_whose_own_name_the_route_opens() {
+            let scratch = Scratch::new();
+            let names = ["data.sqlite", "report.txt_old", "abcdef.txtxx", "long notes file.md", "holiday picture.png"];
+            for name in names {
+                fs::write(scratch.0.join(name), name).unwrap();
+            }
+            fs::write(scratch.0.join("source.md"), "source").unwrap();
+            let Some(aliases) = names.map(|name| alias(&scratch.0.join(name))).into_iter().collect::<Option<Vec<_>>>()
+            else {
+                use std::io::Write;
+                // Not `eprintln!`: the test harness keeps a passing test's output to itself.
+                writeln!(io::stderr(), "alias cases not run: the volume of {} makes no 8.3 names", scratch.0.display())
+                    .unwrap();
+                return;
+            };
+            let root = folder::Folder::capture(&scratch.0, "1").unwrap();
+            let source = crate::doc::Document::open(&scratch.0.join("source.md")).unwrap();
+            let at = |name: &str| format!(r"{}\{name}", scratch.0.display());
+            // Each alias (`DATA~1.SQL`, `REPORT~1.TXT`, `ABCDEF~1.TXT` where names are made the usual way) passes the
+            // tool call's check as written, so the walk reaches it; the file it opens has an own name of a type it
+            // doesn't open.
+            for alias in &aliases[..3] {
+                trace();
+                assert_eq!(tool(&[&root], &at(alias)), Err("choose a supported text file".into()), "{alias}");
+                assert_eq!(trace().last(), Some(alias), "the walk opened {alias}");
+            }
+            // The two `.TXT` aliases pass a link's check as written too.
+            for alias in &aliases[1..3] {
+                trace();
+                let words = "local links support only Markdown, TXT, CSV and TSV files";
+                let link = source.open_local(1, alias);
+                assert!(matches!(link, Err(crate::doc::DocError::Refused(why)) if why == words), "{alias}");
+                assert_eq!(trace().last(), Some(alias), "the walk opened {alias}");
+            }
+            // `LONGNO~1.MD` opens its Markdown file through both routes. An image's route asks for no name, and
+            // `HOLIDA~1.PNG` opens.
+            let long = &aliases[3];
+            assert_eq!(tool(&[&root], &at(long)), Ok(("1".into(), names[3].into())), "{long}");
+            let opened = source.open_local(1, long).unwrap();
+            assert_eq!(opened.store().read(0, opened.len()).unwrap(), names[3].as_bytes());
+            asked();
+            assert!(source.link_path(1, &aliases[4]).unwrap().open().is_ok(), "{}", aliases[4]);
+            assert_eq!(asked(), 0);
+            root.close();
+        }
+
+        /// How many times a handle was asked for its own name on this thread since the last call.
+        fn asked() -> u32 {
+            native::NAMED.replace(0)
+        }
+
+        #[test]
+        fn a_name_holding_a_tilde_has_its_file_asked_its_own_name_and_a_plain_name_never() {
+            let scratch = Scratch::new();
+            fs::write(scratch.0.join("Är~ger.md"), "umlaut").unwrap();
+            fs::write(scratch.0.join("Notes.TXT"), "notes").unwrap();
+            fs::write(scratch.0.join("source.md"), "source").unwrap();
+            let root = folder::Folder::capture(&scratch.0, "1").unwrap();
+            let source = crate::doc::Document::open(&scratch.0.join("source.md")).unwrap();
+            // A name holding `~`, in any case, has the file's own name asked for, through either route, and opens it; a
+            // plain name is never asked.
+            for (written, text, ask) in
+                [("är~ger.md", "umlaut", true), ("ÄR~GER.MD", "umlaut", true), ("notes.txt", "notes", false)]
+            {
+                let path = format!(r"{}\{written}", scratch.0.display());
+                asked();
+                assert_eq!(tool(&[&root], &path), Ok(("1".into(), text.into())), "{written}");
+                assert_eq!(asked() > 0, ask, "{written}");
+                let opened = source.open_local(1, written).unwrap();
+                assert_eq!(asked() > 0, ask, "{written}");
+                assert_eq!(String::from_utf8(opened.store().read(0, opened.len()).unwrap()).unwrap(), text);
+            }
+            root.close();
+        }
+
+        #[test]
+        fn each_name_of_a_hard_linked_file_opens() {
+            let scratch = Scratch::new();
+            fs::write(scratch.0.join("first~a.md"), "linked").unwrap();
+            fs::hard_link(scratch.0.join("first~a.md"), scratch.0.join("second~a.md")).unwrap();
+            let root = folder::Folder::capture(&scratch.0, "1").unwrap();
+            for name in ["first~a.md", "second~a.md"] {
+                asked();
+                let path = format!(r"{}\{name}", scratch.0.display());
+                assert_eq!(tool(&[&root], &path), Ok(("1".into(), "linked".into())), "{name}");
+                assert!(asked() > 0, "{name}");
+            }
+            root.close();
         }
 
         #[test]

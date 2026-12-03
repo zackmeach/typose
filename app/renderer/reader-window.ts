@@ -13,8 +13,9 @@ export interface ReaderHandle {
   ready(): Promise<void>
   open(path: string): void
   openChild(root: string, node: string): Promise<void>
-  openDerived(source: Opened, target: string, path: string): Promise<boolean>
-  navigateLocal(source: Opened, target: string, path: string): Promise<boolean>
+  /** `tool`: `target` is a tool call's absolute path, which opens through an open folder, not through `source`. */
+  openDerived(source: Opened, target: string, path: string, tool?: true): Promise<boolean>
+  navigateLocal(source: Opened, target: string, path: string, tool?: true): Promise<boolean>
   /** True when the dialog chose a file. */
   pick(): Promise<boolean>
   reload(): Promise<void>
@@ -63,7 +64,7 @@ export interface ReaderWindow {
   opened(): void
   /** A folder a launch or drop named: added as Open folder… adds a root. */
   addFolder(path: string): Promise<void>
-  openLink(cardId: string, source: Opened, target: string, path: string, gesture: LocalGesture): Promise<boolean>
+  openLink(cardId: string, source: Opened, target: string, path: string, gesture: LocalGesture, tool?: true): Promise<boolean>
   report(cardId: string, title: string, folderNode?: string): void
   register(cardId: string, handle: ReaderHandle): () => void
 }

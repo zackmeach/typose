@@ -153,6 +153,17 @@ pub(crate) fn local_target_error(e: DocError) -> DocError {
     }
 }
 
+/// The types a local link opens, by a file name's extension: Markdown, TXT, CSV and TSV.
+fn linkable(name: &str) -> bool {
+    Path::new(name).extension().and_then(|s| s.to_str()).is_some_and(|s| {
+        s.eq_ignore_ascii_case("md")
+            || s.eq_ignore_ascii_case("markdown")
+            || s.eq_ignore_ascii_case("txt")
+            || s.eq_ignore_ascii_case("csv")
+            || s.eq_ignore_ascii_case("tsv")
+    })
+}
+
 /// A freeze reason is kept to this many bytes, reserved with the document (plan C1's metadata).
 pub const REASON_MAX: usize = 256;
 /// The document's own structures, with the `Raw` around it and the `Arc` napi keeps that in (plan C1's metadata).
@@ -478,18 +489,15 @@ impl Document {
             DocError::Refused("local files are unavailable for this source; select it manually again".into())
         })?;
         let route = source.resolve(target).map_err(local_error)?;
-        let supported = route.path().extension().and_then(|s| s.to_str()).is_some_and(|s| {
-            s.eq_ignore_ascii_case("md")
-                || s.eq_ignore_ascii_case("markdown")
-                || s.eq_ignore_ascii_case("txt")
-                || s.eq_ignore_ascii_case("csv")
-                || s.eq_ignore_ascii_case("tsv")
-        });
+        let refusal = "local links support only Markdown, TXT, CSV and TSV files";
+        let supported = route.path().to_str().is_some_and(linkable);
         if supported_only && !supported {
-            return Err(DocError::Refused("local links support only Markdown, TXT, CSV and TSV files".into()));
+            return Err(DocError::Refused(refusal.into()));
         }
         self.check_local_source(generation)?;
-        Ok(route)
+        // A link's open applies its rule to the name of the file it reaches as well (`LocalRoute::written`). An image's
+        // codec, not its name, identifies its format, and the hand-off sheet opens nothing.
+        Ok(if supported_only { route.written(linkable, refusal) } else { route })
     }
 
     /// No pathname fallback. Image resources also check it before returning canonical chunks.
