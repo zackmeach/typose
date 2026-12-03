@@ -476,10 +476,12 @@ The other cases keep today's words:
 
 - **A leading `/`** is root-relative, and only from a source in a folder (`dispatch.ts:1422-1423`, W6).
 - **An absolute file path** in a link or image must be `file:///X:/…` (`local-target.ts:27-31`).
-  - From a source in a folder, it must lie inside that source's own folder (`local.rs:217-221`).
-  - From a manual source in no root, it may name any file on the source's drive (`local.rs:306-313`; the test at `local.rs:603` opens `c:/else/next.md`).
+  - From every source, a file opened by itself or one in a folder, it opens only inside an open root, by this section's rule: the longest root whose selected path holds it picks the candidate, the walk from that root's handle decides, and the document it opens is scoped to that root (`local.rs:132-135`, `local/folder.rs:249-273`). The host passes the roots open at the click (`dispatch.ts:343`).
+  - Inside no root it is refused with "Not inside an open folder · add its folder to open it". From a manual source it once named any file on the source's drive; the test that opened `c:/else/next.md` now asserts that refusal (`local.rs`, `an_absolute_link_opens_only_inside_an_open_folder_from_any_source`).
+  - A source in a folder reaches another open root this way.
 - **`~`** is an ordinary name; W4 does not refuse it. `~/x.md` resolves to `‹source folder›\~\x.md`.
-- **A root opened later** does not reach an open document until Reload (W31).
+- **A root opened later** reaches a link at its next click. An image is resolved when its document is drawn, so a root opened later reaches it at the next Reload. A document's own scope still changes only at open or Reload (W31).
+- **Quick-open picks** still open by path (§3.10), and a root that has moved is not detected: Windows has no check of a root's current path.
 
 **Rule.** It covers links, images, tool-call paths and quick-open picks alike; OP2 decides whether Windows changes to match.
 
@@ -593,7 +595,7 @@ These are the rules that bind tool-call path links on Windows today, so the feat
   - **Recommendation:** (d). Links keep working as on Windows for the common case, without the reach (a) has on a one-partition install.
 - [x] **OP2. Absolute paths: which roots count, and does Windows change (§3.9).**
   - **Decided 2026-11-30: (a).**
-  - The Windows change itself is a later pull request with its own review; this decision is the rule.
+  - The Windows change for links and images is built (§3.9's "Windows today"); this decision is the rule. Quick-open picks on Windows still open by path.
   - (a) *Any open root, for every source, on every OS.* Windows narrows: a manual source loses `file:///C:/…` anywhere on its drive, images included, and a folder source gains other roots. Users would read about it in the link's own refusal ("Not inside an open folder · add its folder to open it") and in the release's `CHANGELOG.md` entry, which is its notes (`docs/release-checklist.md:8`). It costs one Windows PR to a security rule. Whether quick-open picks on Windows also move from Z90's by-path open to §3.10's walk through their root belongs here too.
   - (b) *Any open root on POSIX only.* Windows keeps today's rule, and the two systems differ.
   - (c) *The source's own root or mount, as Windows does today.* Tool-call paths from a transcript outside a root never open.
