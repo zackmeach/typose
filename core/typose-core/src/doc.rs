@@ -477,7 +477,15 @@ impl Document {
         let source = self.local.as_ref().ok_or_else(|| {
             DocError::Refused("local files are unavailable for this source; select it manually again".into())
         })?;
-        let route = source.resolve(target).map_err(local_error)?;
+        // The words for a type the route doesn't open, which an open also answers with when the file it reaches has
+        // another name of its own (`LocalRoute::written`): a link's; or, for any extension, an image's, as only a local
+        // image (`image_resource.rs`) opens such a route. The hand-off sheet opens nothing.
+        let refusal = if supported_only {
+            "local links support only Markdown, TXT, CSV and TSV files"
+        } else {
+            "unsupported image format"
+        };
+        let route = source.resolve(target).map_err(local_error)?.written(refusal);
         let supported = route.path().extension().and_then(|s| s.to_str()).is_some_and(|s| {
             s.eq_ignore_ascii_case("md")
                 || s.eq_ignore_ascii_case("markdown")
@@ -486,7 +494,7 @@ impl Document {
                 || s.eq_ignore_ascii_case("tsv")
         });
         if supported_only && !supported {
-            return Err(DocError::Refused("local links support only Markdown, TXT, CSV and TSV files".into()));
+            return Err(DocError::Refused(refusal.into()));
         }
         self.check_local_source(generation)?;
         Ok(route)

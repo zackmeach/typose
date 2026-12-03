@@ -38,6 +38,8 @@ export function toolPath(text: string, windows = navigator.platform.startsWith('
   if (windows ? !/^[a-z]:[\\/]/i.test(text) : !/^\/(?!\/)/.test(text) || text.includes('\\')) return false
   // oxlint-disable-next-line no-control-regex -- the core refuses these characters in a local path
   if (/[\u0000-\u001f<>"|?*]/.test(text)) return false
+  // Direction and invisible format characters: the Tree shows them escaped, and a link would apply them.
+  if (/[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/.test(text)) return false
   const names = text.slice(windows ? 3 : 1).split(windows ? /[\\/]/ : '/')
   return names.every((name) => name === '' || name === '.' || (name !== '..' && name.length <= 255 && !name.includes(':') &&
     !/[. ]$/.test(name) && !/^(con|prn|aux|nul|conin\$|conout\$|clock\$|com[0-9¹²³]|lpt[0-9¹²³]) *(\.|$)/i.test(name))) &&
