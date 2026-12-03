@@ -161,8 +161,9 @@ impl LocalRoute {
             } else {
                 native::walk(&self.root.file, self.path.to_str().expect("captured Unicode path"))
             }?;
-            if let Some(refusal) = self.written {
-                let name = self.path.to_str().expect("captured Unicode path").rsplit('\\').next().unwrap_or_default();
+            let name = self.path.to_str().expect("captured Unicode path").rsplit('\\').next().unwrap_or_default();
+            // Only a name holding `~` can be an alias Windows made.
+            if let Some(refusal) = self.written.filter(|_| name.contains('~')) {
                 native::named(&file, name, refusal)?;
             }
             Ok(file)
@@ -408,6 +409,9 @@ mod native {
 
     #[cfg(test)]
     thread_local! { pub(super) static OPENS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) }; }
+    // How many times `named` asked a handle for its name, on this thread.
+    #[cfg(test)]
+    thread_local! { pub(super) static NAMED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
 
     pub(super) fn root(drive: u8) -> Result<File, LocalError> {
         root_access(drive, false)
@@ -556,6 +560,8 @@ mod native {
     /// The name is read from the opened handle (its normalized name, long names throughout), never by path. A name
     /// that can't be read fails the open with that error.
     pub(super) fn named(file: &File, written: &str, refusal: &'static str) -> Result<(), LocalError> {
+        #[cfg(test)]
+        NAMED.set(NAMED.get() + 1);
         let _charge = Reservation::new(4 * NAME_WORDS as u64)?;
         let mut info = vec![0u32; NAME_WORDS];
         // https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getfileinformationbyhandleex
@@ -1025,19 +1031,45 @@ mod tests {
             root.close();
         }
 
+        /// How many times a handle was asked for its own name on this thread since the last call.
+        fn asked() -> u32 {
+            native::NAMED.replace(0)
+        }
+
         #[test]
         fn a_name_written_in_another_case_opens_the_file_of_that_name() {
             let scratch = Scratch::new();
-            fs::write(scratch.0.join("Ärger.md"), "umlaut").unwrap();
+            fs::write(scratch.0.join("Är~ger.md"), "umlaut").unwrap();
             fs::write(scratch.0.join("Notes.TXT"), "notes").unwrap();
             fs::write(scratch.0.join("source.md"), "source").unwrap();
             let root = folder::Folder::capture(&scratch.0, "1").unwrap();
             let source = crate::doc::Document::open(&scratch.0.join("source.md")).unwrap();
-            for (written, text) in [("ärger.md", "umlaut"), ("ÄRGER.MD", "umlaut"), ("notes.txt", "notes")] {
+            // A name holding `~` has the file's own name asked for, through either route; a plain name never does.
+            for (written, text, ask) in
+                [("är~ger.md", "umlaut", true), ("ÄR~GER.MD", "umlaut", true), ("notes.txt", "notes", false)]
+            {
                 let path = format!(r"{}\{written}", scratch.0.display());
+                asked();
                 assert_eq!(tool(&[&root], &path), Ok(("1".into(), text.into())), "{written}");
+                assert_eq!(asked() > 0, ask, "{written}");
                 let opened = source.open_local(1, written).unwrap();
+                assert_eq!(asked() > 0, ask, "{written}");
                 assert_eq!(String::from_utf8(opened.store().read(0, opened.len()).unwrap()).unwrap(), text);
+            }
+            root.close();
+        }
+
+        #[test]
+        fn each_name_of_a_hard_linked_file_opens_under_its_own_name() {
+            let scratch = Scratch::new();
+            fs::write(scratch.0.join("first~a.md"), "linked").unwrap();
+            fs::hard_link(scratch.0.join("first~a.md"), scratch.0.join("second~a.md")).unwrap();
+            let root = folder::Folder::capture(&scratch.0, "1").unwrap();
+            for name in ["first~a.md", "second~a.md"] {
+                asked();
+                let path = format!(r"{}\{name}", scratch.0.display());
+                assert_eq!(tool(&[&root], &path), Ok(("1".into(), "linked".into())), "{name}");
+                assert!(asked() > 0, "{name}");
             }
             root.close();
         }
