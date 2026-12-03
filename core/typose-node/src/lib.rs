@@ -508,9 +508,10 @@ pub struct ImagePrepared {
     pub pixel_bytes: u32,
 }
 
-/// A local image's decoded target, or an embedded image's source span in its document's own bytes.
+/// A local image's decoded target, with the folders open when it was asked for (at most the host's 16 roots, within
+/// `IMAGE_TASK_BYTES`'s fixed part), or an embedded image's source span in its document's own bytes.
 enum ImageSource {
-    Local(String),
+    Local(String, Vec<Arc<folder::Folder>>),
     Embedded(std::ops::Range<u64>),
 }
 
@@ -532,8 +533,9 @@ impl Task for PrepareImage {
 
     fn compute(&mut self) -> Result<Self::Output> {
         Ok(match &self.source {
-            ImageSource::Local(target) => {
-                image_resource::prepare(self.raw.document(), self.generation, target, &self.cancel)
+            ImageSource::Local(target, roots) => {
+                let roots: Vec<&folder::Folder> = roots.iter().map(Arc::as_ref).collect();
+                image_resource::prepare(self.raw.document(), self.generation, target, &roots, &self.cancel)
             }
             ImageSource::Embedded(span) => {
                 cancellable(&self.cancel, || self.raw.embedded_image(self.generation, span.clone(), &self.cancel))
@@ -644,6 +646,11 @@ fn folder_node(node: f64) -> std::result::Result<u32, Error<Code>> {
         return Err(Error::new(Code::InvalidParams, "invalid folder node"));
     }
     Ok(node as u32)
+}
+
+/// The open folders the host passed with a link or an image; none when it passed none.
+fn folders<'a>(roots: &'a Option<Vec<&FolderRoot>>) -> Vec<&'a folder::Folder> {
+    roots.iter().flatten().map(|root| root.state.as_ref()).collect()
 }
 
 /// No constructor: only an explicit selected-directory capture creates authority.
@@ -951,13 +958,15 @@ impl Doc {
         Ok((raw, generation))
     }
 
-    // The host has parsed src exactly once. Native still validates the decoded target through link_path.
+    // The host has parsed src exactly once. Native still validates the decoded target through link_path. `roots`, here
+    // and below: the open folders, the only ones an absolute target opens in; none when absent.
     #[napi(ts_return_type = "Promise<ImagePrepared>")]
     pub fn prepare_image(
         &mut self,
         generation: f64,
         target: String,
         cancel: &Cancel,
+        roots: Option<Vec<&FolderRoot>>,
     ) -> std::result::Result<AsyncTask<PrepareImage>, Error<Code>> {
         let (raw, generation) = {
             let (raw, generation) = self.local_source(generation)?;
@@ -970,7 +979,8 @@ impl Doc {
                 "image target must be a decoded path of at most 32 KiB without controls",
             ));
         }
-        self.prepare(raw, generation, ImageSource::Local(target), cancel)
+        let roots = roots.iter().flatten().map(|root| Arc::clone(&root.state)).collect();
+        self.prepare(raw, generation, ImageSource::Local(target, roots), cancel)
     }
 
     /// An embedded image at source bytes `start..end` of any open document, in its own bytes: a Markdown build's
@@ -1069,10 +1079,15 @@ impl Doc {
 
     /// Normalizes a decoded route and checks the source identity, without opening the target.
     #[napi]
-    pub fn local_path(&self, generation: f64, target: String) -> std::result::Result<String, Error<Code>> {
+    pub fn local_path(
+        &self,
+        generation: f64,
+        target: String,
+        roots: Option<Vec<&FolderRoot>>,
+    ) -> std::result::Result<String, Error<Code>> {
         let (raw, generation) = self.local_source(generation)?;
         let _temp = Reservation::new((3 * pages::MAX_PATH_BYTES) as u64).map_err(|e| doc_error(DocError::Memory(e)))?;
-        let route = raw.document().local_path(generation, &target).map_err(doc_error)?;
+        let route = raw.document().local_path(generation, &target, &folders(&roots)).map_err(doc_error)?;
         Ok(route.path().to_string_lossy().into_owned())
     }
 
@@ -1080,21 +1095,33 @@ impl Doc {
     /// Copy path. It opens nothing. `href` must be a link or an image source of this generation's build (`target` is the
     /// host's decoding of it): never a page's choice.
     #[napi]
-    pub fn link_path(&self, generation: f64, target: String, href: String) -> std::result::Result<String, Error<Code>> {
+    pub fn link_path(
+        &self,
+        generation: f64,
+        target: String,
+        href: String,
+        roots: Option<Vec<&FolderRoot>>,
+    ) -> std::result::Result<String, Error<Code>> {
         let (raw, generation) = self.local_source(generation)?;
         if !self.built.lock().unwrap().as_ref().is_some_and(|built| built.links_to(&href)) {
             return Err(Error::new(Code::Refused, "the document doesn't link to this target"));
         }
         let _temp = Reservation::new((3 * pages::MAX_PATH_BYTES) as u64).map_err(|e| doc_error(DocError::Memory(e)))?;
-        let route = raw.document().link_path(generation, &target).map_err(doc_error)?;
+        let route = raw.document().link_path(generation, &target, &folders(&roots)).map_err(doc_error)?;
         Ok(route.path().to_string_lossy().into_owned())
     }
 
-    /// Opens only a supported local document through its parent's held capability. No pathname fallback.
+    /// Opens only a supported local document through its parent's held capability, or an absolute target through the
+    /// open folder of `roots` it lies in. No pathname fallback.
     #[napi]
-    pub fn open_local(&self, generation: f64, target: String) -> std::result::Result<Doc, Error<Code>> {
+    pub fn open_local(
+        &self,
+        generation: f64,
+        target: String,
+        roots: Option<Vec<&FolderRoot>>,
+    ) -> std::result::Result<Doc, Error<Code>> {
         let (raw, generation) = self.local_source(generation)?;
-        let next = raw.open_local(generation, &target).map_err(doc_error)?;
+        let next = raw.open_local(generation, &target, &folders(&roots)).map_err(doc_error)?;
         Ok(Doc::wrap(next))
     }
 

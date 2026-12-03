@@ -100,10 +100,16 @@ impl Raw {
         Ok(next)
     }
 
-    /// A local target is opened and sniffed through the inherited capability, with source checks on both sides.
-    pub fn open_local(&self, generation: u32, target: &str) -> Result<Raw, DocError> {
+    /// A local target is opened and sniffed through the inherited capability, or an absolute one through the open folder
+    /// of `roots` it lies in, with source checks on both sides.
+    pub fn open_local(
+        &self,
+        generation: u32,
+        target: &str,
+        roots: &[&crate::local::folder::Folder],
+    ) -> Result<Raw, DocError> {
         let _temp = Reservation::new(OPEN_TEMP).map_err(DocError::Memory)?;
-        let target = self.doc.open_local(generation, target)?;
+        let target = self.doc.open_local(generation, target, roots)?;
         let next = Self::from_document(target).map_err(crate::doc::local_target_error)?;
         self.doc.check_local_source(generation)?;
         Ok(next)

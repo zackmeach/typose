@@ -130,6 +130,39 @@ it('a tool-call path reaches the core only as a bounded string, with the roots o
   expect(openToolPath).toHaveBeenCalledExactlyOnceWith('C:\\work\\..\\a%20b.md', [])
 })
 
+it('a link and an image reach the core with the roots open at the call, as a tool-call path does', async () => {
+  const doc = (format: string) => ({ generation: 1, format, size: 0, encoding: 'UTF-8', lines: 0, indexed: true, blank: true, localOnly: true,
+    path: 'C:\\work\\a.md', folder: { root: '1', label: 'work', segments: ['a.md'] }, page: vi.fn(async () => ({ items: [] })),
+    startIndex: vi.fn(), close: vi.fn(), setCacheActive: vi.fn() })
+  const target = doc('markdown') as unknown as Doc
+  const openToolPath = vi.fn((_path: string, _roots: FolderRoot[]) => target)
+  const source = { ...doc('markdown'), localOnly: false, folder: null, localPath: vi.fn(() => 'C:\\work\\a.md'), openLocal: vi.fn(() => target),
+    linkPath: vi.fn(() => 'C:\\work\\a.png'), prepareImage: vi.fn(async () => ({ id: 1, width: 1, height: 1, encodedBytes: 72, pixelBytes: 4 })) }
+  const native = { path: 'C:\\work', label: 'work', list: vi.fn(), open: vi.fn(), close: vi.fn() } as unknown as FolderRoot
+  const dispatch = makeDispatcher({ limits, coreVersion: () => 'test', openDoc: () => source as unknown as Doc, captureFolder: () => native,
+    openToolPath, cancelFlag: () => new Cancel(), reserveCache: () => true }, 7, () => {})
+  let next = 1
+  const call = (method: string, params: Record<string, unknown>) => dispatch({ id: next++, method, params })
+  expect(await call('open', { path: 'C:\\notes\\source.md', count: 1, bytes: 100 })).toHaveProperty('result.doc', 1)
+  const reach = async (roots: FolderRoot[]) => {
+    await call('openToolPath', { path: 'C:\\work\\a.md', count: 1, bytes: 100 })
+    expect(openToolPath).toHaveBeenLastCalledWith('C:\\work\\a.md', roots)
+    expect(await call('resolve', { doc: 1, gen: 1, href: 'file:///C:/work/a.md' })).toHaveProperty('result.kind', 'local')
+    expect(source.localPath).toHaveBeenLastCalledWith(1, 'C:/work/a.md', roots)
+    await call('openLocal', { doc: 1, gen: 1, target: 'C:/work/a.md', count: 1, bytes: 100 })
+    expect(source.openLocal).toHaveBeenLastCalledWith(1, 'C:/work/a.md', roots)
+    expect(await call('prepareImage', { doc: 1, gen: 1, src: 'file:///C:/work/a.png' })).toHaveProperty('result.width', 1)
+    expect(source.prepareImage).toHaveBeenLastCalledWith(1, 'C:/work/a.png', expect.anything(), roots)
+    expect(dispatch.handoffPath({ session: 7, doc: 1, gen: 1, src: 'file:///C:/work/a.png' })).toBe('C:\\work\\a.png')
+    expect(source.linkPath).toHaveBeenLastCalledWith(1, 'C:/work/a.png', 'file:///C:/work/a.png', roots)
+  }
+  await reach([])
+  expect(await call('addRoot', { path: 'C:\\work' })).toHaveProperty('result.ref.root', '1')
+  await reach([native])
+  expect(await call('removeRoot', { root: '1', session: 7 })).toMatchObject({ result: true })
+  await reach([])
+})
+
 it('a tool-call path whose document is not local-only, or is scoped to a root the host does not hold, answers Internal and is closed', async () => {
   const close = vi.fn()
   const opened = (localOnly: boolean, root: string) => ({ generation: 1, format: 'text', size: 0, encoding: 'UTF-8', lines: 0, indexed: true,

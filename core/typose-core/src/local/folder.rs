@@ -1,5 +1,4 @@
 //! The sidebar's session-only directory authority. Display paths never enumerate or open children.
-#[cfg(windows)]
 use super::LocalError;
 use super::LocalRoute;
 #[cfg(windows)]
@@ -165,12 +164,27 @@ impl Folder {
     pub fn open_path(roots: &[&Folder], path: &str) -> Result<crate::raw::Raw, DocError> {
         #[cfg(windows)]
         {
-            crate::raw::Raw::open_saved(&win::path_route(roots, path).map_err(error)?)
+            crate::raw::Raw::open_saved(&win::path_route(roots, path, true).map_err(error)?)
         }
         #[cfg(not(windows))]
         {
             let _ = (roots, path);
             Err(DocError::Refused("local file links are not supported on this platform".into()))
+        }
+    }
+
+    /// A Markdown link's or image's absolute path (POSIX capability spec §3.9), for any source: its route through the
+    /// open root it lies in, the longest such of `roots`, scoped to that root as a tool call's path is. The roots are
+    /// the ones open at the click, or when the image is resolved, and nothing is opened or probed here.
+    pub(super) fn link_route(roots: &[&Folder], path: &str) -> Result<LocalRoute, LocalError> {
+        #[cfg(windows)]
+        {
+            win::path_route(roots, path, false)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (roots, path);
+            Err(LocalError::Refused("local file links are not supported on this platform"))
         }
     }
 }
@@ -217,7 +231,7 @@ mod win {
     }
 
     fn supported(name: &str) -> bool {
-        let ext = name.rsplit('.').next().unwrap_or("");
+        let Some((_, ext)) = name.rsplit_once('.') else { return false };
         [
             "md", "markdown", "txt", "csv", "tsv", "json", "jsonc", "jsonl", "ndjson", "log", "yaml", "yml", "toml",
             "ini", "cfg", "xml", "html", "css", "js", "ts", "py", "rs", "c", "h", "cpp", "hpp", "java", "sh", "ps1",
@@ -227,18 +241,19 @@ mod win {
         .any(|x| ext.eq_ignore_ascii_case(x))
     }
 
-    /// `Folder::open_path`'s route. The path is checked as written: a `..` is refused, not resolved, as the tool's
-    /// system climbed it from a link's target, where a lexical resolve would not. Then W5's normalisation, and W6's
-    /// ASCII case-insensitive prefix picks the root. Its strings only pick it: the route's open walks from its handle
-    /// (W13, W14).
-    pub(super) fn path_route(roots: &[&Folder], path: &str) -> Result<LocalRoute, LocalError> {
+    /// `Folder::open_path`'s route (`tool`) and `Folder::link_route`'s. A tool call's path is checked as written: a
+    /// `..` is refused, not resolved, as the tool's system climbed it from a link's target, where a lexical resolve
+    /// would not, and its last name must be of a type a folder entry opens. A link's or an image's path has its
+    /// document's rules instead (`Document::link_target`). Then W5's normalisation, and W6's ASCII case-insensitive
+    /// prefix picks the root. Its strings only pick it: the route's open walks from its handle (W13, W14).
+    pub(super) fn path_route(roots: &[&Folder], path: &str, tool: bool) -> Result<LocalRoute, LocalError> {
         let _work = Reservation::new(WORK_BYTES)?;
         let drive = absolute_drive(path)?;
-        if path.split(['\\', '/']).any(|name| name == "..") {
+        if tool && path.split(['\\', '/']).any(|name| name == "..") {
             return Err(LocalError::Refused("ambiguous or unsupported local path component"));
         }
         let normalized = normalize(&format!("{}:\\source", drive as char), drive, path)?;
-        if !supported(path.rsplit(['\\', '/']).next().unwrap_or_default()) {
+        if tool && !supported(path.rsplit(['\\', '/']).next().unwrap_or_default()) {
             return Err(LocalError::Refused("choose a supported text file"));
         }
         let mut chosen: Option<Arc<Root>> = None;
@@ -253,7 +268,8 @@ mod win {
         }
         let root = chosen.ok_or(LocalError::Refused("Not inside an open folder · add its folder to open it"))?;
         let charge = Reservation::new(ROUTE_FIXED + normalized.len() as u64)?;
-        Ok(LocalRoute::make(root, normalized, charge).written(supported, "choose a supported text file"))
+        let route = LocalRoute::make(root, normalized, charge);
+        Ok(if tool { route.written(supported, "choose a supported text file") } else { route })
     }
 
     impl Tree {
@@ -552,5 +568,14 @@ mod win {
             assert!(supported(name), "{name}");
         }
         assert!(!supported("a.exe"));
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_name_with_no_dot_is_not_a_supported_type() {
+        for name in ["md", "SH", "txt", ""] {
+            assert!(!supported(name), "{name}");
+        }
+        assert!(supported("a.md") && supported("notes.SH"));
     }
 }

@@ -339,6 +339,8 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
     if (!root) throw new Refusal('Stale', 'the folder was removed; add it again')
     return root
   }
+  /** The folders open now: the only ones a tool call's path, or a link's or an image's absolute path, opens in. */
+  const openRoots = (): NativeFolderRoot[] => [...roots.values()].map((root) => root.native)
   const bindManual = (doc: Doc): void => {
     if (doc.localOnly || doc.folder || roots.size === 0) return
     for (const root of [...roots.values()].sort((a, b) => b.path.length - a.path.length)) if (doc.bindFolder(root.native)) return
@@ -1247,7 +1249,7 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
       let doc: Doc | undefined
       try {
         // The roots open now are the ones that count; the core picks among them and makes every check of the path.
-        doc = addon.openToolPath(p.path, [...roots.values()].map((root) => root.native))
+        doc = addon.openToolPath(p.path, openRoots())
         const local = localInfo(doc)
         const id = doc.folder?.root
         const root = id === undefined ? undefined : roots.get(id)
@@ -1446,7 +1448,7 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
       const pending = take(req, bytes, surface)
       let doc: Doc | undefined
       try {
-        doc = source.openLocal(gen, p.target)
+        doc = source.openLocal(gen, p.target, openRoots())
         const local = localInfo(doc)
         return candidate(req, pending, doc, count, local, () => docs.get(id) === source && source.generation === gen, id)
       } catch (e) {
@@ -1552,7 +1554,7 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
           throw new Refusal('InvalidParams', 'src must be a string of at most 32 KiB without controls', 'src')
         const target = localTarget(p.src)
         if (target === null) throw new Refusal('Refused', 'only supported local image paths can be opened')
-        prepare = (doc, cancel) => doc.prepareImage(gen, target, cancel)
+        prepare = (doc, cancel) => doc.prepareImage(gen, target, cancel, openRoots())
       }
       const doc = getDoc(id)
       if (doc.generation !== gen) throw new Refusal('Stale', 'the image source generation was replaced')
@@ -1620,8 +1622,8 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
       if (target !== null) {
         try {
           // A link never launches a program or script (Z79): the page shows where it is instead.
-          if (isExecutable(target)) return { kind: 'executable', target, path: doc.linkPath(gen, target, p.href) }
-          return { kind: 'local', target, path: doc.localPath(gen, target) }
+          if (isExecutable(target)) return { kind: 'executable', target, path: doc.linkPath(gen, target, p.href, openRoots()) }
+          return { kind: 'local', target, path: doc.localPath(gen, target, openRoots()) }
         }
         catch (e) {
           if (codeOf(e) === 'Frozen') cancelReads(id, false, e)
@@ -1761,14 +1763,14 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
     if (value.src !== undefined) {
       const target = boundedLink(value.src) ? localTarget(value.src) : null
       if (target === null) throw new Refusal('InvalidParams', 'src must be a local image path', 'src')
-      return doc.linkPath(gen, target, value.src as string)
+      return doc.linkPath(gen, target, value.src as string, openRoots())
     }
     if (value.href === undefined) return doc.path
     // Only the executable sheet asks for a link's path; every other link target opens through openLocal.
     const target = boundedLink(value.href) ? localTarget(value.href, !!doc.folder) : null
     if (target === null || !isExecutable(target))
       throw new Refusal('InvalidParams', 'href must be a link to a program or script', 'href')
-    return doc.linkPath(gen, target, value.href as string)
+    return doc.linkPath(gen, target, value.href as string, openRoots())
   }
 
   return Object.assign(async (data: unknown): Promise<Response> => {
