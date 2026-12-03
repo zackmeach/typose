@@ -1013,9 +1013,9 @@ This section audits the v1 table in §2 and all of §4 against the source at com
 | Raw HTML may use only the listed tags | true | `core/typose-core/src/sanitize.rs:17-20` | The list matches the brief's. |
 | Every other attribute is stripped, `style` included | true | `core/typose-core/src/sanitize.rs:29-40`, `core/typose-core/src/sanitize.rs:69` | `href` becomes inert `data-href` and `src` an image placeholder. |
 | Any other markup renders as literal text | true | `core/typose-core/src/sanitize.rs:155-158` | |
-| Mermaid draws in a sandboxed iframe, with no click handlers or HTML labels | true | `app/renderer/mermaid/diagram.ts:84-86`, `app/renderer/mermaid/diagram.ts:113-120` | The iframe's sandbox is emptied, so diagram links are dead. |
+| Mermaid draws in a sandboxed iframe, with no click handlers or HTML labels | true | `app/renderer/mermaid/diagram.ts:103-105`, `app/renderer/mermaid/diagram.ts:133-140` | The iframe's sandbox is emptied, so diagram links are dead. |
 | KaTeX runs with `trust: false` and expansion and size limits | true | `app/renderer/math/tex.ts:11` | |
-| A render error shows the source with a problem marker | true | `app/renderer/mermaid/diagram.ts:127-129`, `app/renderer/math/math.ts:66-67` | A KaTeX refusal (caps, budget, timeout) keeps the source with a tooltip and no marker (`app/renderer/math/math.ts:57-60`). A diagram Mermaid cannot lay out keeps its source with the marker and says why: a group that contains itself, or a block diagram past 200 blocks or nested past 10 deep (`app/renderer/mermaid/diagram.ts:56-58`, `app/renderer/mermaid/diagram.ts:101-103`). |
+| A render error shows the source with a problem marker | true | `app/renderer/mermaid/diagram.ts:147-149`, `app/renderer/math/math.ts:66-67` | A KaTeX refusal (caps, budget, timeout) keeps the source with a tooltip and no marker (`app/renderer/math/math.ts:57-60`). A diagram Mermaid cannot lay out keeps its source with the marker and says why: a group that contains itself, or a block diagram past 200 blocks or nested past 10 deep (`app/renderer/mermaid/diagram.ts:56-58`, `app/renderer/mermaid/diagram.ts:109`, `app/renderer/mermaid/diagram.ts:121-123`). |
 
 ### Proposed strikes
 

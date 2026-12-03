@@ -206,9 +206,13 @@ test('diagrams with a group that contains itself keep their source and say why, 
 test('block diagrams past 200 blocks or nested past 10 deep keep their source and say why, and the diagrams after them render', async () => {
   const nested = (depth: number) => ['block-beta', ...Array.from({ length: depth }, (_, i) => `${'  '.repeat(i + 1)}block:g${i}`),
     `${'  '.repeat(depth + 1)}x`, ...Array.from({ length: depth }, (_, i) => `${'  '.repeat(depth - i)}end`)]
-  // Each refused diagram comes before one that draws. A `space:N` is N blocks: the first is 1,000,002 blocks, the third
-  // 201 and the fourth 200. The second is Mermaid's own introductory block diagram.
+  // A `space:N` is N blocks. The first two are 16,000,002 blocks (in the second, Mermaid drops the directive inside the
+  // number, which joins it), the third 1,000,002, the fifth 201 and the sixth 200. Each refused diagram comes before one
+  // that draws; the fourth is Mermaid's own introductory block diagram.
+  const tooMany = 'Diagram source kept · more than 200 blocks to lay out'
   const source = ['# Block diagrams', '', ...[
+    ['block-beta', '  a space:16000000 b'],
+    ['block-beta', '  a space:1%%{x}%%6000000 b'],
     ['block-beta', '  columns 3', '  a space:1000000 b'],
     ['block-beta', 'columns 1', '  db(("DB"))', '  blockArrowId6<["&nbsp;&nbsp;&nbsp;"]>(down)', '  block:ID', '    A', '    B["A wide one in the middle"]',
       '    C', '  end', '  space', '  D', '  ID --> D', '  C --> D', '  style B fill:#969,stroke:#333,stroke-width:4px'],
@@ -219,13 +223,18 @@ test('block diagrams past 200 blocks or nested past 10 deep keep their source an
   ].flatMap(lines => ['```mermaid', ...lines, '```', ''])].join('\n')
   const live = await launch({ file: fixture('markdown-extras-blocks.md', source), hooks: true })
   await expect(live.win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 60_000 })
+  // The first two are refused from their text, at once, and the page answers straight after.
+  const diagrams = live.win.locator('.md-diagram')
+  for (const i of [0, 1]) await expect(diagrams.nth(i).locator('.problem')).toHaveAttribute('title', tooMany, { timeout: 2_000 })
+  const asked = Date.now()
+  await live.win.evaluate(() => 0)
+  expect(Date.now() - asked).toBeLessThan(2_000)
   // renderDiagram runs one diagram at a time, in order, so the last diagram's frame means every diagram has settled.
   await expect(live.win.locator('.md-diagram iframe')).toHaveCount(3, { timeout: 60_000 })
-  const diagrams = live.win.locator('.md-diagram')
-  await expect(diagrams).toHaveCount(6)
-  for (const i of [1, 3, 5]) await expect(diagrams.nth(i).locator('iframe')).toHaveAttribute('sandbox', '')
-  for (const [i, reason] of [[0, 'more than 200 blocks to lay out'], [2, 'more than 200 blocks to lay out'], [4, 'blocks nested more than 10 deep']] as const) {
-    await expect(diagrams.nth(i).locator('.problem')).toHaveAttribute('title', `Diagram source kept · ${reason}`)
+  await expect(diagrams).toHaveCount(8)
+  for (const i of [3, 5, 7]) await expect(diagrams.nth(i).locator('iframe')).toHaveAttribute('sandbox', '')
+  for (const [i, reason] of [[0, tooMany], [1, tooMany], [2, tooMany], [4, tooMany], [6, 'Diagram source kept · blocks nested more than 10 deep']] as const) {
+    await expect(diagrams.nth(i).locator('.problem')).toHaveAttribute('title', reason)
     await expect(diagrams.nth(i).locator('pre.diagram-source')).toContainText('block-beta')
   }
   expect(await live.win.evaluate(() => document.querySelectorAll('iframe').length)).toBe(3)

@@ -57,7 +57,26 @@ export function groupContainsItself(nodes: readonly { id: string; parentId?: str
 export const MAX_BLOCKS = 200
 export const MAX_BLOCK_NESTING = 10
 
+const TOO_MANY = `more than ${MAX_BLOCKS} blocks to lay out`
+
 type Blocks = readonly { children?: Blocks }[]
+
+/**
+ * Whether a block diagram may ask for more than MAX_BLOCKS blocks through its `space:N`s, read from the text alone,
+ * since Mermaid makes the N blocks of a `space:N` while it parses. It errs towards yes. Before Mermaid reads a diagram it
+ * drops every directive and some `;`, which joins the text on either side: so every `;` is dropped here, and a directive
+ * written straight after a letter, digit or colon counts as too many. Then a text with no `block` in it is no block
+ * diagram; in one that is, every `space:N` counts, one in a label too, and an N of more than 6 digits is too many
+ * without being read.
+ */
+export function spacesPastBound(source: string): boolean {
+  const text = source.replaceAll(';', '')
+  if (/[a-z\d:]%%\{/i.test(text)) return true
+  if (!/block/i.test(text)) return false
+  let count = 0
+  for (const [, digits] of text.matchAll(/space:(\d+)/gi)) if (digits.length > 6 || (count += Number(digits)) > MAX_BLOCKS) return true
+  return false
+}
 
 /**
  * Why Mermaid cannot lay out a block diagram in reasonable time, or undefined, given the blocks its parse produced. It
@@ -69,7 +88,7 @@ export function blocksPastBound(blocks: Blocks): string | undefined {
   const lists: [Blocks, number][] = [[blocks, 0]]
   for (let next = lists.pop(); next; next = lists.pop()) {
     const [list, nesting] = next
-    if ((count += list.length) > MAX_BLOCKS) return `more than ${MAX_BLOCKS} blocks to lay out`
+    if ((count += list.length) > MAX_BLOCKS) return TOO_MANY
     if (nesting > MAX_BLOCK_NESTING) return `blocks nested more than ${MAX_BLOCK_NESTING} deep`
     for (const block of list) if (block.children?.length) lists.push([block.children, nesting + 1])
   }
@@ -87,6 +106,7 @@ export async function renderDiagram(el: HTMLElement, source: string): Promise<vo
     return mermaid
   })
   try {
+    if (spacesPastBound(source)) throw new Error(`Diagram source kept · ${TOO_MANY}`)
     const mermaid = await loading
     // Mermaid cannot lay out a group that contains itself, so its own parse is asked first, for the nodes its layout will
     // place and the group each sits in; a parse error throws here. The first parse is Mermaid's public one, which resets the
