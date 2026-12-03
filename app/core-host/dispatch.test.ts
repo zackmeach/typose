@@ -93,6 +93,8 @@ beforeEach(async () => {
 const token = { session: 7, doc: 1, gen: 1, line: 0, offset: 1 }
 const imageRef = { session: 7, doc: 1, gen: 1, id: 1 }
 const savedTicket = { session: 7, id: '00000000-0000-4000-8000-000000000001' }
+// An unpaired high and low surrogate, a reversed pair and a trailing high surrogate.
+const UNPAIRED = ['a\uD800.md', 'a\uDC00.md', 'a\uDC00\uD800.md', 'a.md\uD800']
 
 // Each method's numeric fields, with valid values for the others. `continuation.x` is a token's field.
 const TABLE: [method: string, field: string, base: Record<string, unknown>][] = [
@@ -340,7 +342,7 @@ describe('thin Markdown link resolution', () => {
   })
 
   it('leaves network, device, other-scheme and malformed targets inert', async () => {
-    for (const href of ['', '/a.md', 'file://host/share/a.md', '//host/share/a.md', '\\\\host\\share\\a.md', '\\\\?\\C:\\a.md', '%2f%2fhost/a.md', 'a.md%3astream', 'a.md?query', 'file:///C:/a%3astream.md', 'smb://host/share/a.md', 'javascript:alert(1)', 'vbscript:x', 'data:text/plain,x', 'http://%', '#%', '#%FF', '#%00', '#%C2%85', '#\ud800'])
+    for (const href of ['', '/a.md', 'file://host/share/a.md', '//host/share/a.md', '\\\\host\\share\\a.md', '\\\\?\\C:\\a.md', '%2f%2fhost/a.md', 'a.md%3astream', 'a.md?query', 'file:///C:/a%3astream.md', 'smb://host/share/a.md', 'javascript:alert(1)', 'vbscript:x', 'data:text/plain,x', 'http://%', '#%', '#%FF', '#%00', '#%C2%85', '#\ud800', ...UNPAIRED, ...UNPAIRED.map((s) => '#' + s)])
       expect(await call('resolve', { doc: 1, gen: 1, href })).toMatchObject({ result: { kind: 'inert' } })
     for (const spy of [openDoc, page, piece, render, mdPage, headingLine, localPath, openLocal]) expect(spy).not.toHaveBeenCalled()
   })
@@ -398,7 +400,7 @@ describe('local image resources', () => {
   it('refuses raw controls, oversized src and remote/ambiguous paths before addon or I/O', async () => {
     for (const src of [null, 0, {}, [], 'a' + String.fromCharCode(0) + '.png', 'é'.repeat(16_385)])
       expect(await call('prepareImage', { doc: 1, gen: 1, src })).toMatchObject({ error: { code: 'InvalidParams', field: 'src' } })
-    for (const src of ['https://example.com/a.png', 'data:image/png,x', '//host/a.png', '%5c%5chost/a.png', 'file://host/a.png', 'a.png%3astream', 'a.png?query'])
+    for (const src of ['https://example.com/a.png', 'data:image/png,x', '//host/a.png', '%5c%5chost/a.png', 'file://host/a.png', 'a.png%3astream', 'a.png?query', ...UNPAIRED])
       expect(await call('prepareImage', { doc: 1, gen: 1, src })).toMatchObject({ error: { code: 'Refused' } })
     expect(prepareImage).not.toHaveBeenCalled()
     expect(localPath).not.toHaveBeenCalled()
@@ -562,7 +564,7 @@ describe('local document navigation', () => {
   })
 
   it('validates the decoded target and source before native calls or reservations', async () => {
-    for (const target of [undefined, null, 7, [], {}, '', '//host/a.md', 'C:a.md', 'a.md:stream', 'file:///C:/a.md', 'a?b.md', 'x'.repeat(32_769), 'é'.repeat(16_385), 'a' + String.fromCharCode(0, 0xd800) + '.md'])
+    for (const target of [undefined, null, 7, [], {}, '', '//host/a.md', 'C:a.md', 'a.md:stream', 'file:///C:/a.md', 'a?b.md', 'x'.repeat(32_769), 'é'.repeat(16_385), 'a' + String.fromCharCode(0, 0xd800) + '.md', ...UNPAIRED])
       expect(await call('openLocal', { ...params, target })).toMatchObject({ error: { code: 'InvalidParams', field: 'target' } })
     expect(await call('openLocal', { ...params, gen: 2 })).toMatchObject({ error: { code: 'Stale' } })
     expect(await call('openLocal', { ...params, doc: 2 })).toMatchObject({ error: { code: 'NoDocument' } })

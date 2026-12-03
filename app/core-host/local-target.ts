@@ -5,12 +5,15 @@ const controls = /[\u0000-\u001f\u007f-\u009f]/
 export const boundedLink = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= MAX_TARGET && Buffer.byteLength(value, 'utf8') <= MAX_TARGET && !controls.test(value)
 
+/** An unpaired UTF-16 surrogate: with the `u` flag, a valid pair is one code point and never matches. */
+export const unpairedSurrogate = /\p{Cs}/u
+
 /** A decoded path, never a URI. Native code repeats these checks and enforces the source's local capability. */
 export function decodedLocalTarget(target: string, allowRooted = false): boolean {
   if (!boundedLink(target) || target.length === 0 || /[<>"|?*]/.test(target)) return false
   const rooted = /^[\\/]/.test(target)
   if (rooted && (!allowRooted || /^[\\/]{2}/.test(target))) return false
-  try { encodeURIComponent(target) } catch { return false } // no unpaired UTF-16 surrogate
+  if (unpairedSurrogate.test(target)) return false
   const relative = rooted ? target.slice(1) : /^[a-z]:[\\/]/i.test(target) ? target.slice(3) : target
   if (!relative || relative.includes(':')) return false // UNC, device, drive-relative and alternate data streams
   return relative.split(/[\\/]/).every((part) =>

@@ -62,7 +62,7 @@ describe('exact-view source Find host bridge', () => {
   })
   it('rejects invalid queries, forged leases and navigation before entering native code', async () => {
     const s = setup(), opened = await s.open()
-    for (const query of ['', 'x'.repeat(513), String.fromCharCode(0xd800), 8])
+    for (const query of ['', 'x'.repeat(513), String.fromCharCode(0xd800), '\uDC00', '\uDC00\uD800', 'x\uD800', 8])
       expect(await s.call('sourceFindStart', { view: opened.view, query, matchCase: false })).toMatchObject({ error: { code: 'InvalidParams' } })
     for (const field of ['session', 'surface', 'id', 'doc', 'gen'])
       expect(await s.call('sourceFindStart', { view: { ...opened.view, [field]: 99 }, query: 'x', matchCase: false })).toMatchObject({ error: { code: 'Stale' } })
