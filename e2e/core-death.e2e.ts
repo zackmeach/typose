@@ -3,7 +3,7 @@
 // opens the file again, in the new session, at the same line; a second death within 60 s leaves the stopped state;
 // and what the dead session sent, held back by the test hook until after Reopen, changes nothing.
 import { type Page, expect } from '@playwright/test'
-import { rmSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { FIXTURES, type Launched, type TestHooks, debugStats, finish, fixture, killCore, launch, lifecycle, runCommand, sparseFixture, stubOpenDialog, test, visibleRows, waitIndexed, waitOpen } from './app'
 
@@ -20,7 +20,7 @@ test.afterEach(() => rmSync(sparse, { force: true }))
 async function diedWithin1s(l: Launched, { session, at }: { session: number; at: number }): Promise<number> {
   await expect(l.win.locator('.card-message p')).toHaveText("Typose's core stopped")
   const gone = (await hooks(l.win)).gone!
-  console.log(`session ${session}: CoreGone ${gone.at - at} ms after the kill, rejecting ${gone.rejected} pending call(s)`)
+  console.log(`session ${session}: CoreGone ${gone.at - at} ms after the kill, rejecting ${gone.rejected} pending call(s)${gone.rejected ? `: ${gone.methods.join(', ')}` : ''}`)
   expect(gone.at - at).toBeLessThan(1000)
   expect(await l.app.evaluate(() => process.pid)).toBe(l.pid)
   await expect.poll(() => lifecycle(l.userData).find((r) => r.event === 'utility-exit' && r.session === session)).toMatchObject({ code: expect.any(Number) })
@@ -38,8 +38,18 @@ test('idle: Reopen opens the file again at generation 1, at the same line, in th
   await win.locator('.vl-scroller').evaluate((el) => (el.scrollTop = 40_000)) // line 2,001 at the top
   await expect.poll(async () => (await top(win))?.text).toBe('line 2000')
   const before = await top(win)
+  // The scroll armed a session save: 300 ms later it asks the core where the tab's file is, hidden or not. Its answer
+  // comes before the save, so the new top line on disk (0-based) means that call is over.
+  const saved = () => {
+    try {
+      return (JSON.parse(readFileSync(join(l.userData, 'session.json'), 'utf8')) as { cards: { tabs: { anchor: number }[] }[] }).cards[0].tabs[0].anchor
+    } catch {
+      return null // not written yet, or mid-write
+    }
+  }
+  await expect.poll(saved).toBe(2000)
 
-  // The live-tail poll reads this each second: hidden, it sends nothing, so no refresh is in flight at the kill.
+  // The live-tail check reads this each second: hidden, it sends nothing more.
   await win.evaluate(() => Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }))
   await expect.poll(async () => (await debugStats(win)).tasks).toBe(0)
   // A check sent just before the page was hidden can still be on its way back: tasks 0 in the core doesn't show it's answered.

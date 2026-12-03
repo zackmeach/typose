@@ -48,8 +48,8 @@ export const testHooks = {
   maxPendingPages: 0,
   /** Cancels sent for calls still pending (plan C5). */
   aborts: 0,
-  /** When the last core death was reported (wall clock, ms), and how many pending calls it rejected. */
-  gone: null as { at: number; rejected: number } | null,
+  /** When the last core death was reported (wall clock, ms), and how many pending calls it rejected, by method. */
+  gone: null as { at: number; rejected: number; methods: string[] } | null,
   /** How many calls are awaiting an answer from the core now; reading it sends nothing. */
   pending: (() => 0) as () => number,
   /** What arrived from another session, or after its core's death, and was dropped: an event or a response. */
@@ -198,7 +198,7 @@ export class CoreClient {
     this.port?.close()
     const pending = [...this.pending.values()]
     this.pending.clear()
-    if (__TEST_HOOKS__) testHooks.gone = { at: Date.now(), rejected: pending.length }
+    if (__TEST_HOOKS__) testHooks.gone = { at: Date.now(), rejected: pending.length, methods: pending.map(call => call.method) }
     const working = { docs: new Set<number>(), paths: new Set<string>() }
     for (const call of pending) if (!BOOKKEEPING.has(call.method)) busy(call.params, working)
     for (const call of pending) call.fail(new CoreCallError('CoreGone', "Typose's core stopped"))
