@@ -252,7 +252,7 @@ mod win {
         }
         let root = chosen.ok_or(LocalError::Refused("Not inside an open folder · add its folder to open it"))?;
         let charge = Reservation::new(ROUTE_FIXED + normalized.len() as u64)?;
-        Ok(LocalRoute::make(root, normalized, charge).written("choose a supported text file"))
+        Ok(LocalRoute::make(root, normalized, charge).written(supported, "choose a supported text file"))
     }
 
     impl Tree {

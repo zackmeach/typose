@@ -29,8 +29,8 @@ it("a tool call's path is a link by its text alone: absolute in this system's fo
     expect(toolPath(path, false), path).toBe(false)
 })
 
-it("a tool call's path holding a direction or invisible format character stays text", () => {
-  for (const code of [0x061c, 0x200b, 0x200f, 0x202a, 0x202e, 0x2060, 0x2069, 0xfeff]) {
+it("a tool call's path holding a control, format, separator or default-ignorable character stays text", () => {
+  for (const code of [0x0085, 0x00ad, 0x034f, 0x061c, 0x200b, 0x200f, 0x2028, 0x2029, 0x202a, 0x202e, 0x2060, 0x2069, 0xfeff]) {
     const mark = String.fromCharCode(code)
     expect(toolPath(`C:\\work\\rev${mark}txt.md`, true), code.toString(16)).toBe(false)
     expect(toolPath(`/home/z/rev${mark}txt.md`, false), code.toString(16)).toBe(false)

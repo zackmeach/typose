@@ -71,6 +71,9 @@ impl Drop for Root {
     }
 }
 
+/// Whether a route opens a file of this name, by its type.
+type NameRule = fn(&str) -> bool;
+
 /// A logical drive root captured during manual open, and a normalized route under that immutable handle.
 /// Each route pays for its path and conservatively for the small shared root allocation too.
 #[derive(Debug)]
@@ -78,9 +81,9 @@ pub struct LocalRoute {
     root: Arc<Root>,
     path: PathBuf,
     node: Option<u32>,
-    /// Set when a document or a tool call wrote the last name: the words an open refuses with when the walk reaches a
-    /// file whose own name is another, as an 8.3 alias reaches its long-named file.
-    written: Option<&'static str>,
+    /// Set when a document or a tool call wrote the last name: the route's rule for a file's name, which an open
+    /// applies to the name of the file it reaches as well, and the words it refuses with.
+    written: Option<(NameRule, &'static str)>,
     // Last, so path/root memory is released before its charge.
     charge: Reservation,
 }
@@ -143,10 +146,10 @@ impl LocalRoute {
         Ok(Self { root: Arc::clone(&self.root), path, node: self.node, written: self.written, charge })
     }
 
-    /// The last name was written by a document or a tool call, not read from a listing or a manual open: an open
-    /// refuses with `refusal` when the file it reaches has another name of its own.
-    pub(crate) fn written(mut self, refusal: &'static str) -> Self {
-        self.written = Some(refusal);
+    /// The last name was written by a document or a tool call, not read from a listing or a manual open, and `rule`
+    /// accepted it: an open refuses with `refusal` when `rule` refuses the own name of the file it reaches.
+    pub(crate) fn written(mut self, rule: NameRule, refusal: &'static str) -> Self {
+        self.written = Some((rule, refusal));
         self
     }
 
@@ -163,8 +166,8 @@ impl LocalRoute {
             }?;
             let name = self.path.to_str().expect("captured Unicode path").rsplit('\\').next().unwrap_or_default();
             // Only a name holding `~` can be an alias Windows made.
-            if let Some(refusal) = self.written.filter(|_| name.contains('~')) {
-                native::named(&file, name, refusal)?;
+            if let Some((rule, refusal)) = self.written.filter(|_| name.contains('~')) {
+                native::named(&file, rule, refusal)?;
             }
             Ok(file)
         }
@@ -386,7 +389,6 @@ mod native {
     };
     use windows_sys::Wdk::System::SystemServices::{
         FILE_CHARACTERISTIC_WEBDAV_DEVICE, FILE_FS_DEVICE_INFORMATION, FILE_REMOTE_DEVICE, FILE_REMOTE_DEVICE_VSMB,
-        RtlCompareUnicodeStrings,
     };
     use windows_sys::Win32::Foundation::{
         HANDLE, INVALID_HANDLE_VALUE, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING,
@@ -555,11 +557,11 @@ mod native {
         Ok(file)
     }
 
-    /// A walk opens a name's 8.3 alias as its long-named file. So the file it opened must have, as its own name, the
-    /// last name as written, under Windows' case-insensitive comparison of names; else the open refuses with `refusal`.
-    /// The name is read from the opened handle (its normalized name, long names throughout), never by path. A name
-    /// that can't be read fails the open with that error.
-    pub(super) fn named(file: &File, written: &str, refusal: &'static str) -> Result<(), LocalError> {
+    /// A walk opens a name's 8.3 alias as its long-named file. So the route's `rule` must accept the opened file's own
+    /// name too; else the open refuses with `refusal`, as it does for an own name that isn't Unicode. The name is read
+    /// from the opened handle (its normalized name, long names throughout), never by path. A name that can't be read
+    /// fails the open with that error.
+    pub(super) fn named(file: &File, rule: NameRule, refusal: &'static str) -> Result<(), LocalError> {
         #[cfg(test)]
         NAMED.set(NAMED.get() + 1);
         let _charge = Reservation::new(4 * NAME_WORDS as u64)?;
@@ -579,14 +581,9 @@ mod native {
         let units = (info[0] as usize / 2).min(2 * (NAME_WORDS - 1));
         let path = unsafe { std::slice::from_raw_parts(info[1..].as_ptr().cast::<u16>(), units) };
         let own = path.rsplit(|&unit| unit == u16::from(b'\\')).next().unwrap_or_default();
-        let mut wide = [0u16; 255]; // the walk's `component` held the name to 255 units
-        let mut length = 0;
-        for unit in written.encode_utf16() {
-            wide[length] = unit;
-            length += 1;
-        }
-        // https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-rtlcompareunicodestrings
-        if unsafe { RtlCompareUnicodeStrings(wide.as_ptr(), length, own.as_ptr(), own.len(), true) } != 0 {
+        // Its text: at most 3 bytes a unit, in a String whose growth can double that, and allocates 8 bytes at least.
+        let _text = Reservation::new(6 * own.len() as u64 + 8)?;
+        if !String::from_utf16(own).is_ok_and(|own| rule(&own)) {
             return Err(LocalError::Refused(refusal));
         }
         Ok(())
@@ -991,9 +988,9 @@ mod tests {
         }
 
         #[test]
-        fn a_name_written_as_an_alias_is_refused_even_when_its_long_named_file_is_supported() {
+        fn a_name_written_as_an_alias_opens_only_a_file_whose_own_name_the_route_opens() {
             let scratch = Scratch::new();
-            let names = ["data.sqlite", "report.txt_old", "long notes file.md"];
+            let names = ["data.sqlite", "report.txt_old", "abcdef.txtxx", "long notes file.md", "holiday picture.png"];
             for name in names {
                 fs::write(scratch.0.join(name), name).unwrap();
             }
@@ -1009,25 +1006,31 @@ mod tests {
             let root = folder::Folder::capture(&scratch.0, "1").unwrap();
             let source = crate::doc::Document::open(&scratch.0.join("source.md")).unwrap();
             let at = |name: &str| format!(r"{}\{name}", scratch.0.display());
-            // Each alias (`DATA~1.SQL`, `REPORT~1.TXT`, `LONGNO~1.MD` where names are made the usual way) passes the
-            // checks as written, so the walk reaches it; the file it opens has another name.
-            for alias in &aliases {
+            // Each alias (`DATA~1.SQL`, `REPORT~1.TXT`, `ABCDEF~1.TXT` where names are made the usual way) passes the
+            // tool call's check as written, so the walk reaches it; the file it opens has an own name of a type it
+            // doesn't open.
+            for alias in &aliases[..3] {
                 trace();
                 assert_eq!(tool(&[&root], &at(alias)), Err("choose a supported text file".into()), "{alias}");
                 assert_eq!(trace().last(), Some(alias), "the walk opened {alias}");
             }
-            for alias in &aliases[1..] {
+            // The two `.TXT` aliases pass a link's check as written too.
+            for alias in &aliases[1..3] {
                 trace();
                 let words = "local links support only Markdown, TXT, CSV and TSV files";
                 let link = source.open_local(1, alias);
                 assert!(matches!(link, Err(crate::doc::DocError::Refused(why)) if why == words), "{alias}");
                 assert_eq!(trace().last(), Some(alias), "the walk opened {alias}");
-                let image = source.link_path(1, alias).unwrap().open();
-                assert!(matches!(image, Err(LocalError::Refused("unsupported image format"))), "{alias}");
             }
-            assert_eq!(tool(&[&root], &at(names[2])), Ok(("1".into(), names[2].into())));
-            let long = source.open_local(1, names[2]).unwrap();
-            assert_eq!(long.store().read(0, long.len()).unwrap(), names[2].as_bytes());
+            // `LONGNO~1.MD` opens its Markdown file through both routes. An image's route asks for no name, and
+            // `HOLIDA~1.PNG` opens.
+            let long = &aliases[3];
+            assert_eq!(tool(&[&root], &at(long)), Ok(("1".into(), names[3].into())), "{long}");
+            let opened = source.open_local(1, long).unwrap();
+            assert_eq!(opened.store().read(0, opened.len()).unwrap(), names[3].as_bytes());
+            asked();
+            assert!(source.link_path(1, &aliases[4]).unwrap().open().is_ok(), "{}", aliases[4]);
+            assert_eq!(asked(), 0);
             root.close();
         }
 
@@ -1037,14 +1040,15 @@ mod tests {
         }
 
         #[test]
-        fn a_name_written_in_another_case_opens_the_file_of_that_name() {
+        fn a_name_holding_a_tilde_has_its_file_asked_its_own_name_and_a_plain_name_never() {
             let scratch = Scratch::new();
             fs::write(scratch.0.join("Är~ger.md"), "umlaut").unwrap();
             fs::write(scratch.0.join("Notes.TXT"), "notes").unwrap();
             fs::write(scratch.0.join("source.md"), "source").unwrap();
             let root = folder::Folder::capture(&scratch.0, "1").unwrap();
             let source = crate::doc::Document::open(&scratch.0.join("source.md")).unwrap();
-            // A name holding `~` has the file's own name asked for, through either route; a plain name never does.
+            // A name holding `~`, in any case, has the file's own name asked for, through either route, and opens it; a
+            // plain name is never asked.
             for (written, text, ask) in
                 [("är~ger.md", "umlaut", true), ("ÄR~GER.MD", "umlaut", true), ("notes.txt", "notes", false)]
             {
@@ -1060,7 +1064,7 @@ mod tests {
         }
 
         #[test]
-        fn each_name_of_a_hard_linked_file_opens_under_its_own_name() {
+        fn each_name_of_a_hard_linked_file_opens() {
             let scratch = Scratch::new();
             fs::write(scratch.0.join("first~a.md"), "linked").unwrap();
             fs::hard_link(scratch.0.join("first~a.md"), scratch.0.join("second~a.md")).unwrap();
