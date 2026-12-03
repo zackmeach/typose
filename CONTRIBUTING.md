@@ -38,7 +38,7 @@ CI does not fully run these. Run them locally before you tag a release.
   npm run e2e -- rendered-memory.e2e
   ```
 
-- The heap-rise assertion in `app/core-host/saved-locations.hooks.test.ts`: it is skipped under CI.
+- The heap-rise assertion in `app/core-host/saved-locations.hooks.test.ts`, and the count of one running index job in the debug-stats test of `app/core-host/napi.hooks.test.ts`: both are skipped under CI.
 
   ```powershell
   npm run test:hooks
