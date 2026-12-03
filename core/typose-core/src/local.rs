@@ -650,6 +650,9 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/local.rs");
         let file = File::open(&path).unwrap();
         assert!(matches!(LocalRoute::capture(&path, &file), Err(LocalError::Refused(_))));
+        let words = "local file links are not supported on this platform";
+        let tool = folder::Folder::open_path(&[], path.to_str().unwrap());
+        assert!(matches!(tool, Err(crate::doc::DocError::Refused(why)) if why == words));
     }
 
     #[cfg(windows)]
@@ -826,6 +829,93 @@ mod tests {
             assert!(reopened.document().local_only());
             assert_eq!(reopened.document().folder_scope().unwrap().0, "1");
             assert!(reopened.document().local_path(1, "../../outside.txt").is_err());
+        }
+
+        /// What `Folder::open_path` opened: its scope's root and its text, local-only; or its refusal's words.
+        fn tool(roots: &[&folder::Folder], path: &str) -> Result<(String, String), String> {
+            match folder::Folder::open_path(roots, path) {
+                Ok(raw) => {
+                    let doc = raw.document();
+                    assert!(doc.local_only());
+                    let text = String::from_utf8(doc.store().read(0, doc.len()).unwrap()).unwrap();
+                    Ok((doc.folder_scope().map_or(String::new(), |scope| scope.0.to_owned()), text))
+                }
+                Err(crate::doc::DocError::Refused(why)) => Err(why),
+                Err(other) => Err(format!("{other:?}")),
+            }
+        }
+
+        #[test]
+        fn a_tool_call_path_opens_only_through_the_longest_open_root_it_lies_in() {
+            let scratch = Scratch::new();
+            let outside = Scratch::new();
+            fs::create_dir(scratch.0.join("inner")).unwrap();
+            fs::write(scratch.0.join("top.md"), "top").unwrap();
+            fs::write(scratch.0.join("inner").join("deep.txt"), "deep").unwrap();
+            fs::write(scratch.0.join("a%20b.md"), "literal").unwrap();
+            fs::write(scratch.0.join("a b.md"), "decoded").unwrap();
+            fs::write(outside.0.join("away.md"), "away").unwrap();
+            let path = |p: PathBuf| p.to_str().unwrap().to_owned();
+            let (top, deep, away) = (
+                path(scratch.0.join("top.md")),
+                path(scratch.0.join(r"inner\deep.txt")),
+                path(outside.0.join("away.md")),
+            );
+            let none = Err("Not inside an open folder · add its folder to open it".to_owned());
+            // A transcript open before any root: the roots open at the click decide, so one added later counts.
+            fs::write(scratch.0.join("session.jsonl"), "{}\n").unwrap();
+            let _source = crate::raw::Raw::open(&scratch.0.join("session.jsonl")).unwrap();
+            assert_eq!(tool(&[], &top), none);
+            let outer = folder::Folder::capture(&scratch.0, "1").unwrap();
+            assert_eq!(tool(&[&outer], &top), Ok(("1".into(), "top".into())));
+            assert_eq!(tool(&[&outer], &deep), Ok(("1".into(), "deep".into())));
+            let inner = folder::Folder::capture(&scratch.0.join("inner"), "2").unwrap();
+            assert_eq!(tool(&[&outer, &inner], &deep), Ok(("2".into(), "deep".into())));
+            assert_eq!(tool(&[&inner, &outer], &deep), Ok(("2".into(), "deep".into())));
+            assert_eq!(tool(&[&inner, &outer], &top), Ok(("1".into(), "top".into())));
+            assert_eq!(tool(&[&outer], &top.to_ascii_uppercase()), Ok(("1".into(), "top".into())));
+            assert_eq!(tool(&[&outer], &path(scratch.0.join("a%20b.md"))), Ok(("1".into(), "literal".into())));
+            assert_eq!(tool(&[&outer, &inner], &away), none);
+            assert!(outer.close());
+            assert_eq!(tool(&[&outer, &inner], &top), none);
+        }
+
+        #[test]
+        fn a_tool_call_path_is_refused_as_written_and_walked_from_its_root() {
+            let scratch = Scratch::new();
+            let outside = Scratch::new();
+            fs::create_dir(scratch.0.join("sub")).unwrap();
+            fs::create_dir(scratch.0.join("dir.md")).unwrap();
+            fs::write(scratch.0.join("a.md"), "a").unwrap();
+            fs::write(scratch.0.join("tool.exe"), "not a program").unwrap();
+            fs::write(outside.0.join("secret.md"), "must not read").unwrap();
+            let link = scratch.0.join("link");
+            junction(&link, &outside.0);
+            let root = folder::Folder::capture(&scratch.0, "1").unwrap();
+            let at = |name: &str| format!(r"{}\{name}", scratch.0.display());
+            trace();
+            for (path, words) in [
+                (at(r"sub\..\a.md"), "ambiguous or unsupported local path component"),
+                (at("a.md:12"), "ambiguous or unsupported local path component"),
+                (r"~\a.md".to_owned(), "an absolute local drive path is required"),
+                ("/tmp/a.md".to_owned(), "an absolute local drive path is required"),
+                (r"\\host\share\a.md".to_owned(), "network and device paths are not supported"),
+                (r"\\.\pipe\a.md".to_owned(), "network and device paths are not supported"),
+                (at("tool.exe"), "choose a supported text file"),
+                (at(r"a.md\"), "choose a supported text file"),
+            ] {
+                assert_eq!(tool(&[&root], &path), Err(words.to_owned()), "{path}");
+            }
+            assert!(trace().is_empty(), "a refusal as written walks nothing");
+            assert_eq!(
+                tool(&[&root], &at(r"link\secret.md")),
+                Err("reparse and cloud-backed paths are not supported".into())
+            );
+            assert_eq!(trace().last().map(String::as_str), Some("link"));
+            assert!(tool(&[&root], &at("dir.md")).is_err());
+            assert_eq!(tool(&[&root], &at("a.md")), Ok(("1".into(), "a".into())));
+            root.close();
+            fs::remove_dir(link).unwrap();
         }
 
         #[test]

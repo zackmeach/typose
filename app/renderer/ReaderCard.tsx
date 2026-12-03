@@ -289,7 +289,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
   const openedNow = card.kind === 'open' ? card.opened : null
   useEffect(() => { shared.report(id, title, openedNow?.folder?.node ? openedNow.folder.root + ':' + openedNow.folder.node : undefined) }, [title, openedNow])
 
-  function ownerCall<M extends 'open' | 'openLocal' | 'openSaved' | 'openChild' | 'activate' | 'reload'>(method: M, params: Methods[M]['params']): Promise<Opened> {
+  function ownerCall<M extends 'open' | 'openLocal' | 'openToolPath' | 'openSaved' | 'openChild' | 'activate' | 'reload'>(method: M, params: Methods[M]['params']): Promise<Opened> {
     if (!surface.current || closing.current) return Promise.reject(new CoreCallError('Stale', 'The reader card is unavailable'))
     const request = core.call(method, { ...params, surface: surface.current }, abort.current.signal) as Promise<Opened>
     requests.current.add(request)
@@ -881,7 +881,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
   }
 
   /** Capability checks always precede replacement, even if a privileged manual tab has the same display path. */
-  async function openLocal(source: Opened, target: string, resolvedPath: string): Promise<boolean> {
+  async function openLocal(source: Opened, target: string, resolvedPath: string, tool?: true): Promise<boolean> {
     const id = displayed.current
     const { card: c, limits: l } = latest.current
     if (!id || c.kind !== 'open' || c.opened !== source || !l || navigating.current || !recharged.current || reloading.current.has(id) || pendingWorkspace.current.has(id)) return false
@@ -910,8 +910,9 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       plan = owner?.reloadReservation(rawBytes)
       const retired = Math.max(retiredRendered.current, plan?.retiredTreeMax ?? 0)
       try {
-        const opened = await ownerCall('openLocal', { doc: source.doc, gen: source.gen, target,
-          count: firstCount(l), bytes: rawBytes + 2 * retired })
+        const opened = await (tool ? ownerCall('openToolPath', { path: target, count: firstCount(l), bytes: rawBytes + 2 * retired })
+          : ownerCall('openLocal', { doc: source.doc, gen: source.gen, target, count: firstCount(l), bytes: rawBytes + 2 * retired }))
+        if (tool) resolvedPath = opened.path ?? '' // it came as written: the card names the core's normal form, which it opened
         const key = 'local:' + sourceSession + ':' + opened.doc
         const accepted = workspace.current(ticket) && workspace.selected(selection) &&
           opened.path === resolvedPath && key.length <= keyBound.length
@@ -960,11 +961,11 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     }
   }
 
-  function routeLocal(source: Opened, target: string, path: string, gesture: LocalGesture): Promise<boolean> {
+  function routeLocal(source: Opened, target: string, path: string, gesture: LocalGesture, tool?: true): Promise<boolean> {
     const current = latest.current.card
     if (current.kind !== 'open' || current.opened !== source || navigating.current || closing.current) return Promise.resolve(false)
     const session = currentSession.current
-    return shared.openLink(id, source, target, path, gesture).catch(error => {
+    return shared.openLink(id, source, target, path, gesture, tool).catch(error => {
       if (error instanceof CoreCallError && error.code === 'Frozen') {
         workspace.updateDocument({ session, doc: source.doc, gen: source.gen }, stored => ({ ...stored, frozen: stored.frozen ?? error.message }))
         setCard(card => card.kind === 'open' && card.opened === source ? { ...card, frozen: card.frozen ?? error.message } : card)
@@ -975,7 +976,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
   }
 
   /** A target card opens only through the originating document's held capability, never its display path. */
-  async function openDerived(source: Opened, target: string, resolvedPath: string): Promise<boolean> {
+  async function openDerived(source: Opened, target: string, resolvedPath: string, tool?: true): Promise<boolean> {
     const l = latest.current.limits, ownerSession = currentSession.current
     if (!l || !surface.current || !recharged.current || closing.current || navigating.current || source.view?.session !== ownerSession) return false
     navigate(l)
@@ -988,7 +989,9 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       const rawBytes = viewportCap(l, window.innerHeight)
       plan = owner?.reloadReservation(rawBytes)
       const retired = Math.max(retiredRendered.current, plan?.retiredTreeMax ?? 0)
-      candidate = await ownerCall('openLocal', { doc: source.doc, gen: source.gen, target, count: firstCount(l), bytes: rawBytes + 2 * retired })
+      candidate = await (tool ? ownerCall('openToolPath', { path: target, count: firstCount(l), bytes: rawBytes + 2 * retired })
+        : ownerCall('openLocal', { doc: source.doc, gen: source.gen, target, count: firstCount(l), bytes: rawBytes + 2 * retired }))
+      if (tool) resolvedPath = candidate.path ?? '' // it came as written: the card names the core's normal form, which it opened
       if (closing.current || currentSession.current !== ownerSession || candidate.path !== resolvedPath) return false
       const key = 'local:' + ownerSession + ':' + candidate.doc
       const result = workspace.beginOpen(key, resolvedPath)
@@ -1005,7 +1008,9 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     } catch (error) {
       if (error instanceof CoreCallError && error.code === 'Frozen') throw error
       setWorkspaceNotice('Cannot open local file · ' + String(error))
-      if (error instanceof CoreCallError && error.code === 'NotFound') throw error // the source lens marks its link unresolved
+      // The source lens marks its link unresolved. A tool-call path's refusal comes only from its open, and openLink
+      // says it, as this card may be a preview or side card that closes with it.
+      if (error instanceof CoreCallError && (error.code === 'NotFound' || tool)) throw error
       return false
     } finally {
       if (candidate && ownerSession === currentSession.current) void core.call('close', { surface: surface.current!, doc: candidate.doc }).catch(() => {})
@@ -1488,7 +1493,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     limits, frozen: frozen !== undefined, notice: message => shared.notice(message), onDisposed: disposedView,
     onFrozen: why => setCard(c => c.kind === 'open' && c.opened === card.opened ? { ...c, frozen: c.frozen ?? why } : c),
     onShowRaw: line => { jumpTo.current = line; onLens('raw') },
-    onOpenLocal: (target, path, gesture) => routeLocal(card.opened, target, path, gesture)
+    onOpenLocal: (target, path, gesture, tool) => routeLocal(card.opened, target, path, gesture, tool)
   } : null
   const body = !host || card.kind !== 'open' ? message
     : 'structured' in shown.body && structuredSource.current
@@ -1849,7 +1854,7 @@ interface LensHostProps {
   onFrozen(why: string): void
   notice(message: string): void
   onShowRaw(line: number): void
-  onOpenLocal(target: string, path: string, gesture: LocalGesture): Promise<boolean>
+  onOpenLocal(target: string, path: string, gesture: LocalGesture, tool?: true): Promise<boolean>
   /** Rendered's link to a program or script (Z79). */
   onExecutable?(href: string, path: string): void
   onDisposed(opened: Opened): void
@@ -1873,7 +1878,7 @@ function LensHost({ core, onFind, session, budget, retained, lens, jumpTo, place
     let view: ShownLens
     if (structured && (mode === 'tree' || mode === 'rows' || mode === 'table' || mode === 'transcript')) {
       const made = new StructuredLens(host.current!, core, opened, structured, mode, { budget, atLine: at, notice, onFrozen: onFrozenHere, onShowRaw: line => handlers.current.onShowRaw(line), onRows: line => onRows?.(line),
-        onOpenLocal: (target, path, gesture) => handlers.current.onOpenLocal(target, path, gesture) })
+        onOpenLocal: (target, path, gesture, tool) => handlers.current.onOpenLocal(target, path, gesture, tool) })
       made.extended(live.current.size) // over a grown card, as Raw below
       made.setLineCount(live.current.lines)
       view = made

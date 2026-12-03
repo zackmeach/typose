@@ -65,7 +65,7 @@
 .transcript-markdown { font:16px/1.6 var(--font-ui); overflow-wrap:anywhere; }
 .transcript-markdown pre { white-space:pre-wrap; background:var(--surface-raised); padding:12px; border-radius:8px; }
 .transcript-markdown code { font-family:var(--font-mono); font-size:.9em; }
-.transcript-markdown a { color:var(--accent); text-decoration:underline; cursor:pointer; }
+.transcript-markdown a, .tree-row a.tree-path { color:var(--accent); text-decoration:underline; cursor:pointer; }
 .transcript-tool { margin:8px 0; padding:4px 0; }
 .transcript-tool-result, .transcript-group { margin:8px 0 8px 16px; border-left:1px solid var(--guide,#434348); padding-left:12px; }
 .transcript-image-placeholder,.transcript-image { color:var(--text2); }

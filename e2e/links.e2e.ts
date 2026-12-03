@@ -1,7 +1,7 @@
 import { type Page, expect } from '@playwright/test'
-import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { FIXTURES, assertNetLog, debugStats, finish, fixture, holdReply, killCore, launch, stubExternal, stubOpenDialog, test, waitRendered } from './app'
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { FIXTURES, type TestHooks, assertNetLog, axe, debugStats, finish, fixture, holdReply, killCore, launch, stubExternal, stubOpenDialog, test, waitRendered } from './app'
 
 
 const waitHeld = (win: Page) => expect.poll(() => win.evaluate(() => typeof (window as unknown as { releaseLink?: () => void }).releaseLink)).toBe('function')
@@ -258,4 +258,90 @@ test('dismissing a pending preview retires the target before showing a queued fi
   await expect(win.getByRole('heading', { name: 'Start', exact: true })).toBeVisible()
   expect(l.pageErrors).toEqual([])
   await finish(l)
+})
+
+/** A Claude Code session in `root`, written at test time, whose `Read` call names `file`. */
+function toolSession(root: string, file: string): string {
+  const session = join(root, 'session.jsonl')
+  writeFileSync(session, [
+    { type: 'user', uuid: 'u1', parentUuid: null, message: { role: 'user', content: 'Read the notes' } },
+    { type: 'assistant', uuid: 'a1', parentUuid: 'u1', message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Read', input: { file_path: file } }] } },
+    { type: 'user', uuid: 'r1', parentUuid: 'a1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'Notes read' }] } }
+  ].map((record) => JSON.stringify(record) + '\n').join(''))
+  return session
+}
+
+test('a tool call path opens through the open folder it lies in, scoped to it, and says why inside none', async () => {
+  test.skip(process.platform !== 'win32', 'folder browsing is currently Windows-only')
+  const root = mkdtempSync(join(FIXTURES, 'tool-path-'))
+  mkdirSync(join(root, 'src'))
+  const file = join(root, 'src', 'notes.md')
+  writeFileSync(file, '# Tool path notes\n')
+  const l = await launch({ hooks: true, file: toolSession(root, file) })
+  try {
+    const { win } = l
+    const card = win.locator('.reader-card').first(), call = card.locator('.transcript-tool[data-tool-id="t1"]')
+    await expect(card.locator('[data-lens="transcript"]')).toBeVisible({ timeout: 30_000 })
+    await expect.poll(async () => (await debugStats(win)).tasks).toBe(0)
+    const before = await debugStats(win)
+    await win.evaluate(() => {
+      const core = (window as unknown as { typoseTest: TestHooks }).typoseTest.core, call = core.call.bind(core)
+      const methods: string[] = (window as unknown as { methods: string[] }).methods = []
+      core.call = (method, params) => { methods.push(method); return call(method, params) }
+    })
+    // Nothing at render: drawing the call's path as a link opens, resolves and probes nothing.
+    await call.locator('> summary').click()
+    const link = call.getByRole('link', { name: file, exact: true })
+    await expect(link).toBeVisible()
+    await expect.poll(async () => (await debugStats(win)).tasks).toBe(0)
+    const drawn = await debugStats(win)
+    expect([drawn.docs, drawn.handles]).toEqual([before.docs, before.handles])
+    const methods = await win.evaluate(() => (window as unknown as { methods: string[] }).methods)
+    for (const method of ['open', 'openLocal', 'openChild', 'openToolPath', 'resolve', 'listFolder']) expect(methods).not.toContain(method)
+    expect(await axe(win)).toEqual([])
+    // Inside no open folder: the refusal states itself, and the reader stays on the session.
+    await link.evaluate((element) => { element.dataset.pin = '1' })
+    await link.click({ modifiers: ['ControlOrMeta'] })
+    await expect(card.locator('.banner')).toContainText('Not inside an open folder · add its folder to open it')
+    await expect(link).toHaveAttribute('title', `Not opened: ${file}`)
+    await expect(card.locator('.card-name')).toHaveText('session.jsonl')
+    // The folder added, the same link, never redrawn, opens the file by keyboard, scoped to that folder.
+    await win.getByRole('button', { name: 'Show sidebar', exact: true }).click()
+    await stubOpenDialog(l.app, root, 'folder-dialog')
+    await win.getByRole('button', { name: /Add folder/ }).click()
+    await expect(win.getByRole('treeitem', { name: basename(root), exact: true })).toBeVisible()
+    await expect(link).toHaveAttribute('data-pin', '1')
+    await link.focus()
+    await win.keyboard.press('ControlOrMeta+Enter')
+    await expect(card.locator('.card-name')).toHaveText('notes.md')
+    await waitRendered(card)
+    await expect(card.getByRole('heading', { name: 'Tool path notes', exact: true })).toBeVisible()
+    await expect(card.locator('.card-parent')).toContainText(`${basename(root)} / src`)
+    expect(l.pageErrors).toEqual([])
+  } finally {
+    await finish(l)
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('off Windows a tool call path is drawn as a link whose click says local file links are not supported', async () => {
+  test.skip(process.platform === 'win32', 'the platform refusal is for systems without the local capability backend')
+  const root = mkdtempSync(join(FIXTURES, 'tool-path-'))
+  const file = join(root, 'notes.md')
+  writeFileSync(file, '# Tool path notes\n')
+  const l = await launch({ hooks: true, file: toolSession(root, file) })
+  try {
+    const { win } = l
+    const card = win.locator('.reader-card').first(), call = card.locator('.transcript-tool[data-tool-id="t1"]')
+    await expect(card.locator('[data-lens="transcript"]')).toBeVisible({ timeout: 30_000 })
+    await call.locator('> summary').click()
+    const link = call.getByRole('link', { name: file, exact: true })
+    await link.click({ modifiers: ['ControlOrMeta'] })
+    await expect(card.locator('.banner')).toContainText('local file links are not supported on this platform')
+    await expect(card.locator('.card-name')).toHaveText('session.jsonl')
+    expect(l.pageErrors).toEqual([])
+  } finally {
+    await finish(l)
+    rmSync(root, { recursive: true, force: true })
+  }
 })

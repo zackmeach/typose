@@ -4,6 +4,7 @@ import type { LocalGesture } from '../reader-window'
 import type { StructuredSource } from './structured-source'
 import { RENDERED_PER_UNIT } from './rendered-charge'
 import type { RenderedImages } from './images'
+import { TEXT_NAMES } from '../card'
 
 const make = (tag: string, text?: string, className?: string): HTMLElement => {
   const element = document.createElement(tag)
@@ -29,8 +30,22 @@ const string = (node?: StructuredNode): string => {
 }
 /** `n` and its noun, singular for one. */
 const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`
+/** A tool call's path (POSIX capability spec §4), by its text alone: absolute, in this system's own form, written as
+ *  the core's literal-path checks take it (no `..`, no `~`, UNC or device form, nor a `\` off Windows), and naming a
+ *  file the folder sidebar opens. For drawing only: the core checks it again at the click, and nothing is opened or
+ *  probed before then. */
+export function toolPath(text: string, windows = navigator.platform.startsWith('Win')): boolean {
+  if (windows ? !/^[a-z]:[\\/]/i.test(text) : !/^\/(?!\/)/.test(text) || text.includes('\\')) return false
+  // oxlint-disable-next-line no-control-regex -- the core refuses these characters in a local path
+  if (/[\u0000-\u001f<>"|?*]/.test(text)) return false
+  const names = text.slice(windows ? 3 : 1).split(windows ? /[\\/]/ : '/')
+  return names.every((name) => name === '' || name === '.' || (name !== '..' && name.length <= 255 && !name.includes(':') &&
+    !/[. ]$/.test(name) && !/^(con|prn|aux|nul|conin\$|conout\$|clock\$|com[0-9¹²³]|lpt[0-9¹²³]) *(\.|$)/i.test(name))) &&
+    TEXT_NAMES.test(names.at(-1)!)
+}
 interface Options {
-  tree(node: StructuredNode, record: number, path?: string): Promise<HTMLElement>
+  /** `link`: for each child of `node`, a link to show in place of its value, if it has one. */
+  tree(node: StructuredNode, record: number, path?: string, link?: (child: StructuredNode) => HTMLElement | undefined): Promise<HTMLElement>
   /** The Tree's notice that `count` more nodes would pass its display limit, if they would. */
   limit(count: number): HTMLElement | undefined
   /** `count` Tree nodes left the page: they no longer count toward the display limits. */
@@ -38,7 +53,9 @@ interface Options {
   select(element: HTMLElement, span: SourceSpan): void
   rows(record?: number): void
   frozen(error: unknown): void
-  openLocal?(target: string, path: string, gesture: LocalGesture): Promise<boolean>
+  /** `tool`: `target` is a tool call's path (`toolPath`), which opens through an open folder. */
+  openLocal?(target: string, path: string, gesture: LocalGesture, tool?: true): Promise<boolean>
+  notice(message: string): void
   reserve(bytes: number): Promise<boolean>
   /** A page's embedded images, each loaded image's allowance charged by `grow`. */
   images(grow: (bytes: number) => Promise<boolean>): RenderedImages
@@ -510,11 +527,35 @@ export class TranscriptView {
       if (!disclosure.open || loaded) return
       loaded = true
       void (async () => {
-        if (tool.input) disclosure.append(await this.options.tree(tool.input, item.record))
+        if (tool.input) disclosure.append(await this.options.tree(tool.input, item.record, undefined, (field) => this.pathLink(field)))
         if (tool.results) await results(0)
       })().catch(this.lost(pane))
     })
     return disclosure
+  }
+  /** A field of a tool call's input whose whole value is a tool-call path: a link that opens it as a Markdown link's
+   *  click opens a local file, and says why when it can't, as a failed Markdown link does. */
+  private pathLink(field: StructuredNode): HTMLElement | undefined {
+    const path = field.kind === 'string' && field.key !== undefined && !field.more ? string(field) : '',
+      open = this.options.openLocal
+    if (!open || !toolPath(path)) return undefined
+    const link = make('a', path, 'text tree-path')
+    link.setAttribute('href', '#')
+    link.addEventListener('click', (event) => {
+      event.preventDefault()
+      const gesture: LocalGesture = { mode: event.shiftKey ? 'side' : event.ctrlKey || event.metaKey ? 'tab' : 'peek', trigger: link }
+      void open(path, path, gesture, true).then(
+        (opened) => { if (!opened) link.title = `Not opened: ${path}` },
+        (error: unknown) => {
+          if (error instanceof CoreCallError && error.code === 'Frozen') return this.options.frozen(error)
+          const missing = error instanceof CoreCallError && error.code === 'NotFound'
+          link.classList.toggle('md-unresolved', missing)
+          link.title = `${missing ? 'Not found' : 'Not opened'}: ${path}`
+          this.options.notice(`Cannot open link · ${error instanceof Error ? error.message : String(error)}`)
+        }
+      )
+    })
+    return link
   }
   private lazyTree(disclosure: HTMLDetailsElement, node: StructuredNode, record: number): void {
     let loaded = false

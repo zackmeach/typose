@@ -425,6 +425,7 @@ interface Lens {
 ### 5.4 The peek and links
 - **Peek:** the peek is a card frame (React) hosting a lens controller. Its header slot is supplied by the content (brief §2.1, §4.5).
 - **Link resolution** follows brief §4.4. It runs **in the core**, which knows the roots and the file system.
+- **Tool-call paths** (brief §5.4) have no source to resolve from: the renderer sends `openToolPath(path)` as written, and the core makes every path check, picks the longest folder root open at the click that holds it, and opens it by walking from that root's handle, scoped to it.
 - **Clicks:** the renderer sends `resolveLink(doc, href)` and gets back one of:
   - `{open: path, anchor}`;
   - `{handoff: kind, path}`;

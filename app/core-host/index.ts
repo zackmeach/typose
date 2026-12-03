@@ -47,6 +47,7 @@ process.parentPort.once('message', (e) => {
     limits: addon.limits,
     openDoc: (path: string) => addon.Doc.open(path),
     captureFolder: (path: string, id: string) => addon.FolderRoot.capture(path, id),
+    openToolPath: (path: string, roots: Core.FolderRoot[]) => addon.Doc.openToolPath(path, roots),
     setEncodingFallback: addon.setEncodingFallback,
     networkPath: addon.networkPath,
     cancelFlag: () => new addon.Cancel(),

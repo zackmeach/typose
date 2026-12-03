@@ -800,6 +800,14 @@ impl Doc {
         Ok(Doc::wrap(raw))
     }
 
+    /// A tool call's absolute path, through the open root it lies in, the longest of `roots` (POSIX capability spec
+    /// §4). The core makes every check of the path.
+    #[napi(factory)]
+    pub fn open_tool_path(path: String, roots: Vec<&FolderRoot>) -> std::result::Result<Doc, Error<Code>> {
+        let roots: Vec<&folder::Folder> = roots.iter().map(|root| root.state.as_ref()).collect();
+        Ok(Doc::wrap(folder::Folder::open_path(&roots, &path).map_err(doc_error)?))
+    }
+
     fn wrap(raw: Raw) -> Doc {
         Doc {
             images: None,
