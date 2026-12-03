@@ -1,6 +1,7 @@
 import { type Page, expect } from '@playwright/test'
 import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { FIXTURES, type TestHooks, assertNetLog, axe, debugStats, finish, fixture, holdReply, killCore, launch, stubExternal, stubOpenDialog, test, waitRendered } from './app'
 
 
@@ -230,6 +231,39 @@ test('retargeting a local ancestor to a junction refuses Reload without reopenin
   } finally {
     await finish(l)
     for (const dir of [root, moved, other]) rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a file:/// link opens only inside an open folder: refused outside every one, opened on the next click once its folder is added', async () => {
+  test.skip(process.platform !== 'win32', 'folder browsing is currently Windows-only')
+  const root = mkdtempSync(join(FIXTURES, 'link-folder-'))
+  mkdirSync(join(root, 'notes'))
+  const target = join(root, 'notes', 'away.md')
+  writeFileSync(target, '# Away notes\n')
+  const href = pathToFileURL(target).href
+  const l = await launch({ file: fixture('absolute-link.md', `# Absolute link\n\n[Away](${href})\n`) })
+  try {
+    const { win } = l
+    await waitRendered(win)
+    const link = win.getByRole('link', { name: 'Away', exact: true })
+    await link.click()
+    await expect(win.locator('.banner')).toContainText('Not inside an open folder · add its folder to open it')
+    await expect(link).toHaveAttribute('title', `Not opened: ${href}`)
+    await expect(win.locator('.card-name')).toHaveText('absolute-link.md')
+    await win.getByRole('button', { name: 'Show sidebar', exact: true }).click()
+    await stubOpenDialog(l.app, root, 'folder-dialog')
+    await win.getByRole('button', { name: /Add folder/ }).click()
+    await expect(win.getByRole('treeitem', { name: basename(root), exact: true })).toBeVisible()
+    // The same link, never redrawn, opens through that folder, scoped to it.
+    await link.click({ modifiers: ['ControlOrMeta'] })
+    await expect(win.locator('.card-name')).toHaveText('away.md')
+    await waitRendered(win)
+    await expect(win.getByRole('heading', { name: 'Away notes', exact: true })).toBeVisible()
+    await expect(win.locator('.card-parent')).toContainText(`${basename(root)} / notes`)
+    expect(l.pageErrors).toEqual([])
+  } finally {
+    await finish(l)
+    rmSync(root, { recursive: true, force: true })
   }
 })
 

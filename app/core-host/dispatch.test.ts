@@ -350,7 +350,7 @@ describe('thin Markdown link resolution', () => {
   it('checks local candidates through the held document without opening the target', async () => {
     for (const [href, target] of [['other.md', 'other.md'], ['../caf%C3%A9.md', '../café.md'], ['file:///C:/a%20b.md', 'C:/a b.md'], ['%252f.md', '%2f.md']]) {
       expect(await call('resolve', { doc: 1, gen: 1, href })).toMatchObject({ result: { kind: 'local', target, path: 'C:\\docs\\linked.md' } })
-      expect(localPath).toHaveBeenLastCalledWith(1, target)
+      expect(localPath).toHaveBeenLastCalledWith(1, target, [])
     }
     for (const spy of [openDoc, page, piece, render, mdPage, headingLine, openLocal, reserveCache]) expect(spy).not.toHaveBeenCalled()
   })
@@ -388,7 +388,7 @@ describe('local image resources', () => {
     expect(await call('prepareImage', { doc: 1, gen: 1, src: 'a%252fb.png' })).toMatchObject({
       result: { ref: imageRef, width: 1, height: 1, encodedBytes: 72, pixelBytes: 4 }
     })
-    expect(prepareImage).toHaveBeenCalledWith(1, 'a%2fb.png', expect.anything())
+    expect(prepareImage).toHaveBeenCalledWith(1, 'a%2fb.png', expect.anything(), [])
     const reply = await call('imageChunk', { doc: 1, gen: 1, ref: imageRef, offset: 0 })
     expect(reply).toMatchObject({ result: new Uint8Array([137, 80, 78, 71]) })
     expect(imageChunk).toHaveBeenCalledWith(1, 1, 0, expect.anything())
@@ -550,7 +550,7 @@ describe('local document navigation', () => {
       result: { doc: 2, gen: 1, localOnly: true, path: 'C:\\docs\\linked.md', reserved: 100, firstPage: { items: [{ next: { session: 7, doc: 2 } }] } }
     })
     expect(openLocal).toHaveBeenCalledOnce()
-    expect(openLocal).toHaveBeenCalledWith(1, 'a%2fb.md') // already decoded: percent is literal
+    expect(openLocal).toHaveBeenCalledWith(1, 'a%2fb.md', []) // already decoded: percent is literal
     expect(openDoc).not.toHaveBeenCalled()
     expect(page).toHaveBeenCalledWith(1, 0, 5, expect.anything())
     expect(startIndex).toHaveBeenCalledOnce()

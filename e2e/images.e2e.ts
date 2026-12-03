@@ -1,8 +1,9 @@
 import { type Page, expect } from '@playwright/test'
-import { writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { crc32 } from 'node:zlib'
-import { type TestHooks, assertNetLog, debugStats, expectReleasedDocuments, finish, fixture, holdReply, launch, test, waitRendered } from './app'
+import { FIXTURES, type TestHooks, assertNetLog, debugStats, expectReleasedDocuments, finish, fixture, holdReply, launch, stubOpenDialog, test, waitRendered } from './app'
 import { imageGif, imageJpeg, imageJpegIcc, imagePng, imagePngPhys, imageWebp } from './image-fixtures'
 import { processMemory } from './memory'
 
@@ -14,11 +15,11 @@ test('three supported local formats render from canonical blobs; WebP, remote, u
   fixture('image-static.png', imagePng(160, 32))
   fixture('image-static.gif', imageGif)
   fixture('image-static.jpg', imageJpeg(128, 32))
-  const webp = fixture('image-static.webp', imageWebp)
+  fixture('image-static.webp', imageWebp)
   fixture('image-bad.png', Buffer.from('not an image'))
   const source = fixture('image-profiles.md', [
     '# Local images', '', '![PNG](image-static.png) ![GIF](image-static.gif) ![JPEG](image-static.jpg)', '',
-    `![WebP](${pathToFileURL(webp).href})`, '',
+    '![WebP](image-static.webp)', '',
     '![Remote](https://example.invalid/image.png) ![Share](file://example.invalid/share/a.png) ![Bad](image-bad.png)', ''
   ].join('\n'))
   const log = test.info().outputPath('images-netlog.json')
@@ -40,6 +41,35 @@ test('three supported local formats render from canonical blobs; WebP, remote, u
   expect(l.pageErrors).toEqual([])
   await finish(l)
   expect(assertNetLog(log)).toContain('PASS')
+})
+
+test('a file:/// image loads only inside an open folder: refused outside every one, shown on Reload once its folder is added', async () => {
+  test.skip(process.platform !== 'win32', 'local capability backend is currently Windows-only')
+  const root = mkdtempSync(join(FIXTURES, 'image-folder-'))
+  const picture = join(root, 'picture.png')
+  writeFileSync(picture, imagePng(64, 32))
+  const l = await launch({ file: fixture('image-absolute.md', `# Absolute image\n\n![Away](${pathToFileURL(picture).href})\n`) })
+  try {
+    const { win } = l
+    await waitRendered(win)
+    const slot = win.locator('.tp-img').filter({ hasText: 'Away' })
+    const refused = 'Away · Not inside an open folder · add its folder to open it'
+    await expect(slot).toHaveText(refused)
+    await win.getByRole('button', { name: 'Show sidebar', exact: true }).click()
+    await stubOpenDialog(l.app, root, 'folder-dialog')
+    await win.getByRole('button', { name: /Add folder/ }).click()
+    await expect(win.getByRole('treeitem', { name: basename(root), exact: true })).toBeVisible()
+    // An image is resolved when its document is drawn, so the drawn one keeps its refusal; Reload draws it again.
+    await expect(slot).toHaveText(refused)
+    await win.keyboard.press('ControlOrMeta+r')
+    const img = win.getByRole('img', { name: 'Away', exact: true })
+    await expect(img).toHaveAttribute('src', /^blob:/)
+    expect(await img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true)
+    expect(l.pageErrors).toEqual([])
+  } finally {
+    await finish(l)
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 /** A PNG whose header declares 4097 × 4097 pixels, over Z43's 16,777,216-pixel cap: refused before any pixel. */

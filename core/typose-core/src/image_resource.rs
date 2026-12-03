@@ -14,6 +14,7 @@ use crate::budget::Reservation;
 use crate::doc::{DocError, Document, FileId, MAX_SAFE, local_error};
 use crate::images::{self, CanonicalImage, ImageError, MAX_SOURCE};
 use crate::local::LocalRoute;
+use crate::local::folder::Folder;
 use crate::store::StoreError;
 
 pub const CHUNK: usize = 256 << 10;
@@ -56,10 +57,17 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn read(source: &Document, generation: u32, target: &str, cancel: &AtomicBool) -> Result<Self, DocError> {
+    fn read(
+        source: &Document,
+        generation: u32,
+        target: &str,
+        roots: &[&Folder],
+        cancel: &AtomicBool,
+    ) -> Result<Self, DocError> {
         cancelled(cancel)?;
-        // Only the held capability, any extension: the codec, not a pathname extension, identifies the format.
-        let route = source.link_path(generation, target)?;
+        // Only the held capability, or for an absolute target the open folder of `roots` it lies in, any extension:
+        // the codec, not a pathname extension, identifies the format.
+        let route = source.link_path(generation, target, roots)?;
         let mut file = route.open().map_err(local_error)?;
         #[cfg(feature = "test-hooks")]
         let handle = crate::hooks::Live::new(&crate::hooks::HANDLES);
@@ -133,14 +141,16 @@ impl Drop for CodecPermit {
     }
 }
 
+/// `roots`: the folders open when the image is resolved, the only ones an absolute target opens in.
 pub fn prepare(
     source: &Document,
     generation: u32,
     target: &str,
+    roots: &[&Folder],
     cancel: &AtomicBool,
 ) -> Result<CanonicalImage, DocError> {
     let permit = CodecPermit::take(cancel)?;
-    let snapshot = Snapshot::read(source, generation, target, cancel)?;
+    let snapshot = Snapshot::read(source, generation, target, roots, cancel)?;
     let image = images::decode(&snapshot.bytes, cancel).map_err(image_error)?;
     snapshot.verify(source, generation, cancel)?;
     drop(snapshot); // original bytes, input charge, target handle and route gone before metadata can leave
@@ -586,7 +596,7 @@ mod tests {
         let source = Document::open(&source_path).unwrap();
         let target = target_path.file_name().unwrap().to_str().unwrap();
         let cancel = AtomicBool::new(false);
-        let mut snapshot = Snapshot::read(&source, 1, target, &cancel).unwrap();
+        let mut snapshot = Snapshot::read(&source, 1, target, &[], &cancel).unwrap();
         std::fs::OpenOptions::new().append(true).open(&target_path).unwrap().write_all(b"trailing").unwrap();
         // Reproduce the old metadata interleaving: bytes sized by the earlier observation, identity taken later.
         snapshot.id = FileId::of_file(&snapshot.file).unwrap();
@@ -594,7 +604,29 @@ mod tests {
         drop(snapshot);
 
         std::fs::OpenOptions::new().write(true).open(&target_path).unwrap().set_len(MAX_SOURCE as u64 + 1).unwrap();
-        assert!(matches!(Snapshot::read(&source, 1, target, &cancel), Err(DocError::Refused(_))));
+        assert!(matches!(Snapshot::read(&source, 1, target, &[], &cancel), Err(DocError::Refused(_))));
+    }
+
+    /// POSIX capability spec §3.9: an image's absolute path is read only inside a folder open when the image is
+    /// resolved, here from a file opened by itself in the same folder.
+    #[cfg(windows)]
+    #[test]
+    fn an_absolute_image_path_is_read_only_inside_an_open_folder() {
+        use crate::store::testutil::temp_file;
+        let source_path = temp_file("image-absolute-source.md", b"# image\n");
+        let target_path = temp_file("image-absolute-target.png", PNG);
+        let source = Document::open(&source_path).unwrap();
+        let target = target_path.to_str().unwrap().replace('\\', "/");
+        let cancel = AtomicBool::new(false);
+        let words = "Not inside an open folder · add its folder to open it";
+        let none =
+            |result: Result<CanonicalImage, DocError>| matches!(result, Err(DocError::Refused(why)) if why == words);
+        assert!(none(prepare(&source, 1, &target, &[], &cancel)));
+        let folder = Folder::capture(&std::env::temp_dir(), "1").unwrap();
+        let image = prepare(&source, 1, &target, &[&folder], &cancel).unwrap();
+        assert_eq!((image.width, image.height), (1, 1));
+        assert!(folder.close());
+        assert!(none(prepare(&source, 1, &target, &[&folder], &cancel)));
     }
 
     // ---- Embedded images (Z43) ----

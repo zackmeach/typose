@@ -126,8 +126,13 @@ impl LocalRoute {
         }
     }
 
-    /// Decoded local paths only: URI/scheme/percent classification belongs to the caller. No filesystem access.
-    pub fn resolve(&self, target: &str) -> Result<Self, LocalError> {
+    /// Decoded local paths only: URI/scheme/percent classification belongs to the caller. No filesystem access. A path
+    /// with a drive is absolute and never resolves under this route's root, whatever its source: it opens only through
+    /// the open folder it lies in, of `roots` (`folder::Folder::link_route`).
+    pub fn resolve(&self, target: &str, roots: &[&folder::Folder]) -> Result<Self, LocalError> {
+        if target.as_bytes().get(1) == Some(&b':') {
+            return folder::Folder::link_route(roots, target);
+        }
         let _work = Reservation::new(WORK_BYTES)?;
         let base = self.path.to_str().expect("captured Unicode path");
         let path = if let Some(folder) = &self.root.folder {
@@ -650,15 +655,16 @@ mod native {
 mod tests {
     use super::*;
 
+    /// A source's relative and rooted targets. Its absolute ones (`c:/else/next.md`) no longer resolve under it:
+    /// `an_absolute_link_opens_only_inside_an_open_folder_from_any_source`.
     #[test]
-    fn relative_rooted_and_same_drive_paths_normalize_lexically() {
+    fn relative_and_rooted_paths_normalize_lexically() {
         let base = r"C:\project\docs\source.md";
         for (target, expected) in [
             ("./next.md", r"C:\project\docs\next.md"),
             ("../other.md", r"C:\project\other.md"),
             (r"nested\..\next.md", r"C:\project\docs\next.md"),
             ("/root.md", r"C:\root.md"),
-            ("c:/else/next.md", r"C:\else\next.md"),
             ("folder/a b.md", r"C:\project\docs\folder\a b.md"),
         ] {
             assert_eq!(normalize(base, b'C', target).unwrap(), expected, "{target}");
@@ -879,13 +885,13 @@ mod tests {
             manual.reload().unwrap();
             assert!(!manual.local_only());
             assert_eq!(manual.folder_scope().unwrap().0, "1");
-            assert_eq!(manual.local_path(2, "/next.txt").unwrap().path(), scratch.0.join("next.txt"));
-            assert!(manual.local_path(2, "../outside.txt").is_err());
-            assert!(manual.local_path(2, "/../outside.txt").is_err());
+            assert_eq!(manual.local_path(2, "/next.txt", &[]).unwrap().path(), scratch.0.join("next.txt"));
+            assert!(manual.local_path(2, "../outside.txt", &[]).is_err());
+            assert!(manual.local_path(2, "/../outside.txt", &[]).is_err());
             let reopened = Raw::open_saved(&saved).unwrap();
             assert!(reopened.document().local_only());
             assert_eq!(reopened.document().folder_scope().unwrap().0, "1");
-            assert!(reopened.document().local_path(1, "../../outside.txt").is_err());
+            assert!(reopened.document().local_path(1, "../../outside.txt", &[]).is_err());
         }
 
         /// What `Folder::open_path` opened: its scope's root and its text, local-only; or its refusal's words.
@@ -1018,7 +1024,7 @@ mod tests {
             for alias in &aliases[1..3] {
                 trace();
                 let words = "local links support only Markdown, TXT, CSV and TSV files";
-                let link = source.open_local(1, alias);
+                let link = source.open_local(1, alias, &[]);
                 assert!(matches!(link, Err(crate::doc::DocError::Refused(why)) if why == words), "{alias}");
                 assert_eq!(trace().last(), Some(alias), "the walk opened {alias}");
             }
@@ -1026,10 +1032,10 @@ mod tests {
             // `HOLIDA~1.PNG` opens.
             let long = &aliases[3];
             assert_eq!(tool(&[&root], &at(long)), Ok(("1".into(), names[3].into())), "{long}");
-            let opened = source.open_local(1, long).unwrap();
+            let opened = source.open_local(1, long, &[]).unwrap();
             assert_eq!(opened.store().read(0, opened.len()).unwrap(), names[3].as_bytes());
             asked();
-            assert!(source.link_path(1, &aliases[4]).unwrap().open().is_ok(), "{}", aliases[4]);
+            assert!(source.link_path(1, &aliases[4], &[]).unwrap().open().is_ok(), "{}", aliases[4]);
             assert_eq!(asked(), 0);
             root.close();
         }
@@ -1056,7 +1062,7 @@ mod tests {
                 asked();
                 assert_eq!(tool(&[&root], &path), Ok(("1".into(), text.into())), "{written}");
                 assert_eq!(asked() > 0, ask, "{written}");
-                let opened = source.open_local(1, written).unwrap();
+                let opened = source.open_local(1, written, &[]).unwrap();
                 assert_eq!(asked() > 0, ask, "{written}");
                 assert_eq!(String::from_utf8(opened.store().read(0, opened.len()).unwrap()).unwrap(), text);
             }
@@ -1076,6 +1082,165 @@ mod tests {
                 assert!(asked() > 0, "{name}");
             }
             root.close();
+        }
+
+        /// What a Markdown link from `source` to `target` opened, with `roots` open at the click: its scope's root (empty
+        /// for none) and its text, local-only; or its refusal's words.
+        fn link(
+            source: &crate::doc::Document,
+            target: &str,
+            roots: &[&folder::Folder],
+        ) -> Result<(String, String), String> {
+            match source.open_local(1, target, roots) {
+                Ok(doc) => {
+                    assert!(doc.local_only());
+                    let text = String::from_utf8(doc.store().read(0, doc.len()).unwrap()).unwrap();
+                    Ok((doc.folder_scope().map_or(String::new(), |scope| scope.0.to_owned()), text))
+                }
+                Err(crate::doc::DocError::Refused(why)) => Err(why),
+                Err(other) => Err(format!("{other:?}")),
+            }
+        }
+
+        /// POSIX capability spec §3.9, decided for every OS: an absolute path in a link opens only inside a folder open
+        /// at the click, the longest that holds it, scoped to it, from a file opened by itself and from a file in a
+        /// folder alike; a file in a folder reaches another open folder too. Relative targets keep the source's route.
+        #[test]
+        fn an_absolute_link_opens_only_inside_an_open_folder_from_any_source() {
+            let scratch = Scratch::new();
+            for dir in ["manual", "a", r"a\inner", "b", "away"] {
+                fs::create_dir(scratch.0.join(dir)).unwrap();
+            }
+            for (name, text) in [
+                (r"manual\source.md", "manual"),
+                (r"a\source.md", "in a"),
+                (r"a\top.md", "top"),
+                (r"a\inner\deep.txt", "deep"),
+                (r"b\other.md", "other"),
+                (r"away\away.md", "away"),
+            ] {
+                fs::write(scratch.0.join(name), text).unwrap();
+            }
+            // As the host passes a `file:///X:/…` link's path.
+            let at = |name: &str| format!("{}/{name}", scratch.0.display()).replace('\\', "/");
+            let none = Err("Not inside an open folder · add its folder to open it".to_owned());
+            let manual = crate::doc::Document::open(&scratch.0.join(r"manual\source.md")).unwrap();
+            // A file opened by itself: an absolute path once named any file on its drive. Inside no folder it is refused
+            // before any walk.
+            trace();
+            assert_eq!(link(&manual, "c:/else/next.md", &[]), none);
+            assert_eq!(link(&manual, &at("b/other.md"), &[]), none);
+            assert!(trace().is_empty(), "a path inside no open folder walks nothing");
+            assert_eq!(link(&manual, "../b/other.md", &[]), Ok((String::new(), "other".into())));
+            let a = folder::Folder::capture(&scratch.0.join("a"), "1").unwrap();
+            let inner = folder::Folder::capture(&scratch.0.join(r"a\inner"), "2").unwrap();
+            let b = folder::Folder::capture(&scratch.0.join("b"), "3").unwrap();
+            let all = [&a, &inner, &b];
+            // Its relative targets keep its drive's route, unscoped; its absolute ones open through the longest folder
+            // they lie in, whatever the folders' order.
+            assert_eq!(link(&manual, "../b/other.md", &all), Ok((String::new(), "other".into())));
+            assert_eq!(link(&manual, &at("b/other.md"), &all), Ok(("3".into(), "other".into())));
+            assert_eq!(link(&manual, &at("a/top.md"), &all), Ok(("1".into(), "top".into())));
+            assert_eq!(link(&manual, &at("a/inner/deep.txt"), &all), Ok(("2".into(), "deep".into())));
+            assert_eq!(link(&manual, &at("a/inner/deep.txt"), &[&inner, &a]), Ok(("2".into(), "deep".into())));
+            assert_eq!(link(&manual, &at("away/away.md"), &all), none);
+            // A file in a folder: another open folder, a nested one, and none outside every open folder.
+            let page = a.list(0, None, false, &|| false).unwrap();
+            let entry = a.open(page.entries.iter().find(|e| e.name == "source.md").unwrap().id).unwrap();
+            let in_a = entry.document();
+            assert_eq!(link(in_a, &at("b/other.md"), &all), Ok(("3".into(), "other".into())));
+            assert_eq!(link(in_a, &at("a/inner/deep.txt"), &all), Ok(("2".into(), "deep".into())));
+            assert_eq!(link(in_a, &at("away/away.md"), &all), none);
+            assert_eq!(link(in_a, &at("b/other.md"), &[&a, &inner]), none);
+            // A folder removed before the click counts no more: the longest still open holds the path, or none does.
+            assert!(inner.close());
+            assert_eq!(link(&manual, &at("a/inner/deep.txt"), &all), Ok(("1".into(), "deep".into())));
+            assert!(a.close());
+            assert_eq!(link(in_a, &at("a/top.md"), &all), none);
+            // A relative target still reaches the source's own folder, which its route holds.
+            assert_eq!(link(in_a, "top.md", &all), Ok(("1".into(), "top".into())));
+            b.close();
+        }
+
+        /// A link's type rule through an absolute path's route: a written name holding `~` has the file it reaches asked
+        /// its own name, which must be a type a link opens too; a plain name is never asked.
+        #[test]
+        fn an_absolute_link_written_with_a_tilde_opens_only_a_file_whose_own_name_a_link_opens() {
+            let scratch = Scratch::new();
+            for name in ["Är~ger.md", "notes.txt", "report.txt_old", "long notes file.md", "source.md"] {
+                fs::write(scratch.0.join(name), name).unwrap();
+            }
+            let root = folder::Folder::capture(&scratch.0, "1").unwrap();
+            let source = crate::doc::Document::open(&scratch.0.join("source.md")).unwrap();
+            let at = |name: &str| format!("{}/{name}", scratch.0.display()).replace('\\', "/");
+            for (written, own, ask) in [("är~ger.md", "Är~ger.md", true), ("NOTES.txt", "notes.txt", false)] {
+                asked();
+                assert_eq!(link(&source, &at(written), &[&root]), Ok(("1".into(), own.into())), "{written}");
+                assert_eq!(asked() > 0, ask, "{written}");
+            }
+            // `REPORT~1.TXT` passes the rule as written, and the walk reaches it; its file's own name doesn't.
+            let (Some(report), Some(long)) =
+                (alias(&scratch.0.join("report.txt_old")), alias(&scratch.0.join("long notes file.md")))
+            else {
+                use std::io::Write;
+                writeln!(io::stderr(), "alias cases not run: the volume of {} makes no 8.3 names", scratch.0.display())
+                    .unwrap();
+                root.close();
+                return;
+            };
+            trace();
+            let words = "local links support only Markdown, TXT, CSV and TSV files";
+            assert_eq!(link(&source, &at(&report), &[&root]), Err(words.into()), "{report}");
+            assert_eq!(trace().last(), Some(&report), "the walk opened {report}");
+            assert_eq!(link(&source, &at(&long), &[&root]), Ok(("1".into(), "long notes file.md".into())), "{long}");
+            root.close();
+        }
+
+        /// A link's or an image's absolute path through an open folder is refused as any route is: a device name, a
+        /// share, another drive, a drive's root, the open folder itself, a reparse point and a folder. An image's read
+        /// (`link_path`, then its open) has no type rule, so its refusal is the route's own.
+        #[test]
+        fn an_absolute_link_or_image_path_refuses_devices_shares_other_drives_reparse_points_and_folders() {
+            let scratch = Scratch::new();
+            let outside = Scratch::new();
+            fs::create_dir(scratch.0.join("dir.md")).unwrap();
+            fs::write(scratch.0.join("source.md"), "source").unwrap();
+            fs::write(outside.0.join("secret.md"), "must not read").unwrap();
+            let junction_path = scratch.0.join("link");
+            junction(&junction_path, &outside.0);
+            let root = folder::Folder::capture(&scratch.0, "1").unwrap();
+            let source = crate::doc::Document::open(&scratch.0.join("source.md")).unwrap();
+            let at = |name: &str| format!("{}/{name}", scratch.0.display()).replace('\\', "/");
+            let image = |target: &str| match source.link_path(1, target, &[&root]) {
+                Ok(route) => route.open().map(drop).map_err(|error| match error {
+                    LocalError::Refused(why) => why.to_owned(),
+                    other => format!("{other:?}"),
+                }),
+                Err(crate::doc::DocError::Refused(why)) => Err(why),
+                Err(other) => Err(format!("{other:?}")),
+            };
+            let drive = scratch.0.to_str().unwrap().as_bytes()[0].to_ascii_uppercase();
+            let none = "Not inside an open folder · add its folder to open it";
+            trace();
+            for (target, words) in [
+                (at("CON.md"), "device names are not supported"),
+                ("//host/share/a.md".to_owned(), "network and device paths are not supported"),
+                (format!("{}:/other.md", if drive == b'Z' { 'Y' } else { 'Z' }), none),
+                (format!("{}:/", drive as char), "a local file is required"),
+                (at(""), none),
+            ] {
+                assert_eq!(link(&source, &target, &[&root]), Err(words.to_owned()), "{target}");
+                assert_eq!(image(&target), Err(words.to_owned()), "{target}");
+            }
+            assert!(trace().is_empty(), "a refusal as written walks nothing");
+            let reparse = "reparse and cloud-backed paths are not supported";
+            assert_eq!(link(&source, &at("link/secret.md"), &[&root]), Err(reparse.into()));
+            assert_eq!(trace().last().map(String::as_str), Some("link"));
+            assert_eq!(image(&at("link/secret.md")), Err(reparse.into()));
+            assert!(link(&source, &at("dir.md"), &[&root]).is_err());
+            assert!(image(&at("dir.md")).is_err());
+            root.close();
+            fs::remove_dir(junction_path).unwrap();
         }
 
         #[test]
@@ -1115,7 +1280,7 @@ mod tests {
             let (_, source, route) = scratch.source();
             let next = scratch.0.join("next.txt");
             fs::write(&next, "next").unwrap();
-            let derived = route.resolve("./next.txt").unwrap();
+            let derived = route.resolve("./next.txt", &[]).unwrap();
             let clone = derived.try_clone().unwrap();
             let root = Arc::downgrade(&route.root);
             assert!(Arc::ptr_eq(&route.root, &derived.root));
@@ -1140,7 +1305,7 @@ mod tests {
             fs::write(&path, "source").unwrap();
             fs::write(dir.join("next.txt"), "original").unwrap();
             let source = File::open(&path).unwrap();
-            let route = LocalRoute::capture(&path, &source).unwrap().resolve("next.txt").unwrap();
+            let route = LocalRoute::capture(&path, &source).unwrap().resolve("next.txt", &[]).unwrap();
             let outside = scratch.0.join("outside");
             fs::create_dir(&outside).unwrap();
             fs::write(outside.join("next.txt"), "must not read").unwrap();
@@ -1174,7 +1339,7 @@ mod tests {
             data.extend([0x17u8; 16]);
             set_reparse(&target, false, &data);
             trace();
-            assert!(matches!(route.resolve("opaque.txt").unwrap().open(), Err(LocalError::Refused(_))));
+            assert!(matches!(route.resolve("opaque.txt", &[]).unwrap().open(), Err(LocalError::Refused(_))));
             assert_eq!(trace().last().map(String::as_str), Some("opaque.txt"));
         }
 
@@ -1186,12 +1351,12 @@ mod tests {
             for target in [r"\\host\share\a", r"\\.\pipe\a", "Z:/other.txt", "a.txt:stream", "C:relative.txt"] {
                 // Choose an actually different drive for this test even when %TEMP% is on Z:.
                 let target = if target == "Z:/other.txt" && route.root.drive == b'Z' { "Y:/other.txt" } else { target };
-                assert!(route.resolve(target).is_err(), "{target}");
+                assert!(route.resolve(target, &[]).is_err(), "{target}");
             }
             assert!(trace().is_empty());
-            assert!(matches!(route.resolve("missing.txt").unwrap().open(), Err(LocalError::Io(_))));
+            assert!(matches!(route.resolve("missing.txt", &[]).unwrap().open(), Err(LocalError::Io(_))));
             fs::create_dir(scratch.0.join("directory")).unwrap();
-            assert!(route.resolve("directory").unwrap().open().is_err());
+            assert!(route.resolve("directory", &[]).unwrap().open().is_err());
         }
     }
 }

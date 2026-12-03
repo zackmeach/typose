@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use crate::budget::{OverBudget, Reservation};
+use crate::local::folder::Folder;
 use crate::local::{LocalError, LocalRoute};
 use crate::store::{ByteStore, CACHE_CHUNKS, NotRegular, SHARE, StoreError, refusal, route_refusal};
 
@@ -455,13 +456,14 @@ impl Document {
         Self::from_local(route.try_clone().map_err(local_error)?, cache_chunks, 1)
     }
 
-    /// Resolve a decoded local target without opening it. Only the source route is checked for mutation.
-    pub fn local_path(&self, generation: u32, target: &str) -> Result<LocalRoute, DocError> {
-        self.link_target(generation, target, true)
+    /// Resolve a decoded local target without opening it. Only the source route is checked for mutation. `roots`, here
+    /// and below: the folders open now, the only ones an absolute target opens in (`LocalRoute::resolve`).
+    pub fn local_path(&self, generation: u32, target: &str, roots: &[&Folder]) -> Result<LocalRoute, DocError> {
+        self.link_target(generation, target, true, roots)
     }
 
-    pub fn open_local(&self, generation: u32, target: &str) -> Result<Document, DocError> {
-        let route = self.link_target(generation, target, true)?;
+    pub fn open_local(&self, generation: u32, target: &str, roots: &[&Folder]) -> Result<Document, DocError> {
+        let route = self.link_target(generation, target, true, roots)?;
         let next = Self::from_local(route, self.cache_chunks, 1).map_err(local_target_error)?;
         self.check_local_source(generation)?;
         Ok(next)
@@ -469,11 +471,17 @@ impl Document {
 
     /// Any extension: the hand-off sheet shows where a program or script is, and an image's codec, not its extension,
     /// identifies its format. Nothing here opens the target.
-    pub fn link_path(&self, generation: u32, target: &str) -> Result<LocalRoute, DocError> {
-        self.link_target(generation, target, false)
+    pub fn link_path(&self, generation: u32, target: &str, roots: &[&Folder]) -> Result<LocalRoute, DocError> {
+        self.link_target(generation, target, false, roots)
     }
 
-    fn link_target(&self, generation: u32, target: &str, supported_only: bool) -> Result<LocalRoute, DocError> {
+    fn link_target(
+        &self,
+        generation: u32,
+        target: &str,
+        supported_only: bool,
+        roots: &[&Folder],
+    ) -> Result<LocalRoute, DocError> {
         if generation != self.generation {
             return Err(DocError::Stale { current: self.generation, asked: generation });
         }
@@ -488,7 +496,7 @@ impl Document {
         let source = self.local.as_ref().ok_or_else(|| {
             DocError::Refused("local files are unavailable for this source; select it manually again".into())
         })?;
-        let route = source.resolve(target).map_err(local_error)?;
+        let route = source.resolve(target, roots).map_err(local_error)?;
         let refusal = "local links support only Markdown, TXT, CSV and TSV files";
         let supported = route.path().to_str().is_some_and(linkable);
         if supported_only && !supported {
@@ -1752,14 +1760,14 @@ mod tests {
         fs::write(scratch.0.join("last.txt"), b"last").unwrap();
         let source = Document::open(&source_path).unwrap();
         assert!(!source.local_only());
-        assert_eq!(source.local_path(1, "missing.txt").unwrap().path(), scratch.0.join("missing.txt"));
-        assert!(matches!(source.open_local(2, "sub/child.md"), Err(DocError::Stale { .. })));
-        assert!(matches!(source.open_local(1, "absent.png"), Err(DocError::Refused(_))));
-        let mut child = source.open_local(1, "sub/child.md").unwrap();
+        assert_eq!(source.local_path(1, "missing.txt", &[]).unwrap().path(), scratch.0.join("missing.txt"));
+        assert!(matches!(source.open_local(2, "sub/child.md", &[]), Err(DocError::Stale { .. })));
+        assert!(matches!(source.open_local(1, "absent.png", &[]), Err(DocError::Refused(_))));
+        let mut child = source.open_local(1, "sub/child.md", &[]).unwrap();
         drop(source);
         assert!(child.local_only());
         assert_eq!(child.read(1, 0, 20).unwrap(), b"# Child");
-        let mut text = child.open_local(1, "../last.txt").unwrap();
+        let mut text = child.open_local(1, "../last.txt", &[]).unwrap();
         assert!(text.local_only());
         text.reload().unwrap();
         assert!(text.local_only());
@@ -1790,7 +1798,7 @@ mod tests {
         fs::write(&source_path, b"# Source").unwrap();
         let target = scratch.0.join("log.txt");
         fs::write(&target, b"one\n").unwrap();
-        let child = Arc::new(Document::open(&source_path).unwrap().open_local(1, "log.txt").unwrap());
+        let child = Arc::new(Document::open(&source_path).unwrap().open_local(1, "log.txt", &[]).unwrap());
         assert!(child.local_only());
         append(&target, b"two\n");
         assert_eq!(child.read(1, 0, 8).unwrap(), b"one\n");
@@ -1821,19 +1829,19 @@ mod tests {
         let mut source = Document::open(&source_path).unwrap();
         source.bind_folder(&root).unwrap();
         for name in ["/data.CSV", "/data.TsV"] {
-            let mut target = source.open_local(1, name).unwrap();
+            let mut target = source.open_local(1, name, &[]).unwrap();
             assert!(target.local_only());
             assert_eq!(target.folder_scope().unwrap().0, "1");
-            assert!(target.open_local(1, "source.md").is_err(), "CSV/TSV does not become a Markdown link source");
+            assert!(target.open_local(1, "source.md", &[]).is_err(), "CSV/TSV does not become a Markdown link source");
             target.reload().unwrap();
             assert!(target.local_only());
             assert_eq!(target.folder_scope().unwrap().0, "1");
         }
         for refused in ["data.csv.exe", "data.tsv:stream", "/../outside.csv", r"\\server\share\data.csv"] {
-            assert!(source.open_local(1, refused).is_err(), "{refused}");
+            assert!(source.open_local(1, refused, &[]).is_err(), "{refused}");
         }
         root.close();
-        let target = source.open_local(1, "/data.CSV").unwrap();
+        let target = source.open_local(1, "/data.CSV", &[]).unwrap();
         assert!(target.local_only());
         assert_eq!(target.folder_scope().unwrap().0, "1");
     }
@@ -1850,14 +1858,14 @@ mod tests {
         fs::write(sub.join(server.name()), b"safe").unwrap();
         let source = Document::open(&source_path).unwrap();
         let target = format!("sub/{}", server.name());
-        let mut derived = source.open_local(1, &target).unwrap();
+        let mut derived = source.open_local(1, &target, &[]).unwrap();
         let held = scratch.0.join("held-target.txt");
         fs::rename(sub.join(server.name()), &held).unwrap();
         let moved = scratch.0.join("moved");
         fs::rename(&sub, &moved).unwrap();
         fs::rename(&held, moved.join(server.name())).unwrap();
         junction(&sub, r"\??\pipe\");
-        assert!(matches!(source.open_local(1, &target), Err(DocError::Refused(_))));
+        assert!(matches!(source.open_local(1, &target, &[]), Err(DocError::Refused(_))));
         assert!(matches!(derived.read(1, 0, 4), Err(DocError::Frozen(_))));
         assert!(matches!(derived.reload(), Err(DocError::Refused(_))));
         assert!(!server.connected());
@@ -1877,8 +1885,8 @@ mod tests {
         assert!(source.local.is_none(), "a reparse route cannot become an automatic local-file capability");
         fs::remove_dir(&link).unwrap();
         junction(&link, r"\??\pipe\");
-        assert!(matches!(source.local_path(1, "target.txt"), Err(DocError::Refused(_))));
-        assert!(matches!(source.open_local(1, "target.txt"), Err(DocError::Refused(_))));
+        assert!(matches!(source.local_path(1, "target.txt", &[]), Err(DocError::Refused(_))));
+        assert!(matches!(source.open_local(1, "target.txt", &[]), Err(DocError::Refused(_))));
         assert!(!server.connected());
     }
 
@@ -1893,7 +1901,7 @@ mod tests {
         fs::write(&source_path, b"# Source").unwrap();
         fs::write(sub.join(server.name()), b"safe").unwrap();
         let source = crate::raw::Raw::open(&source_path).unwrap();
-        let derived = source.open_local(1, &format!("sub/{}", server.name())).unwrap();
+        let derived = source.open_local(1, &format!("sub/{}", server.name()), &[]).unwrap();
         let held = scratch.0.join("held-index.txt");
         fs::rename(sub.join(server.name()), &held).unwrap();
         let moved = scratch.0.join("moved");
@@ -1912,8 +1920,8 @@ mod tests {
         fs::write(&path, b"# Source").unwrap();
         let source = Document::open(&path).unwrap();
         fs::remove_file(&path).unwrap();
-        assert!(matches!(source.local_path(1, "target.txt"), Err(DocError::Refused(_))));
-        assert!(matches!(source.open_local(1, "target.txt"), Err(DocError::Refused(_))));
+        assert!(matches!(source.local_path(1, "target.txt", &[]), Err(DocError::Refused(_))));
+        assert!(matches!(source.open_local(1, "target.txt", &[]), Err(DocError::Refused(_))));
         assert!(!source.local_only());
     }
 
@@ -1930,7 +1938,7 @@ mod tests {
         let source = Document::open(&source_path).unwrap();
         assert!(source.local.is_some());
         assert!(matches!(source.saved_route(1), Err(DocError::Refused(_))));
-        let derived = source.open_local(1, &format!("sub/{}", server.name())).unwrap();
+        let derived = source.open_local(1, &format!("sub/{}", server.name()), &[]).unwrap();
         let _ = derived.freeze("old generation was frozen".into());
         let saved = derived.saved_route(1).unwrap();
         assert!(matches!(derived.saved_route(2), Err(DocError::Stale { .. })));
