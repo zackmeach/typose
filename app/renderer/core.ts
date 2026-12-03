@@ -50,6 +50,8 @@ export const testHooks = {
   aborts: 0,
   /** When the last core death was reported (wall clock, ms), and how many pending calls it rejected. */
   gone: null as { at: number; rejected: number } | null,
+  /** How many calls are awaiting an answer from the core now; reading it sends nothing. */
+  pending: (() => 0) as () => number,
   /** What arrived from another session, or after its core's death, and was dropped: an event or a response. */
   dropped: [] as ('event' | 'response')[],
   /** Plan C1: the mounted Raw lens's page cache: its charged bytes, its cap, and what the core holds reserved. */
@@ -84,6 +86,7 @@ export class CoreClient {
 
   /** Waits for main's first port, then shakes hands. Each later session shakes hands too, and tells `onReady`. */
   connect(): Promise<Hello> {
+    if (__TEST_HOOKS__) testHooks.pending = () => this.pending.size
     this.hello ??= new Promise<Hello>((ok, fail) => {
       this.first = { ok, fail }
       window.addEventListener('message', (e: MessageEvent) => {

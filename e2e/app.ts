@@ -374,6 +374,7 @@ export interface TestHooks {
     maxPendingPages: number
     aborts: number
     gone: { at: number; rejected: number } | null
+    pending: () => number
     dropped: ('event' | 'response')[]
     /** The mounted Rendered lens, when one is. */
     rendered: (() => { units: number; htmlBytes: number; nodes: number; noteUnits: number; reserved: number; rawReserved: number; retiredReserved: number; totalReserved: number; blocks: number; appended: number; copyAll?: boolean }) | null
