@@ -21,7 +21,7 @@ Manual documents keep manual origin. Active roots bind only at the next fresh op
 
 Collapsed unfinished native cursors remain charged until refresh completes/replaces them or the root is removed. A renamed selected root can remain usable through its held handle with its previous display label; rename/missing-root detection is not complete. Locate uses a new explicit capture. Roots are session-only and must be added again after core restart. Ordinary CLI file arrival is unchanged; it does not probe `addRoot` as a classifier.
 
-The allowances above bound owned folder metadata; folder-specific heap churn/GC qualification and maximum-cap stress measurements remain deferred.
+The allowances above bound owned demo metadata; folder-specific heap churn/GC qualification and maximum-cap stress measurements remain deferred.
 
 ## Observed focused checks
 

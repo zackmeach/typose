@@ -230,7 +230,8 @@ test('a .jsonc and an .ndjson file open from the sidebar in their lenses, and qu
     await win.keyboard.press('Escape')
     await activateTreeItem(win, 'settings.jsonc')
     await expect(win.locator('.card-name')).toHaveText('settings.jsonc')
-    await expect(win.getByRole('tab', { name: 'Tree', exact: true })).toBeVisible()
+    await win.getByRole('tab', { name: 'Tree', exact: true }).click()
+    await expect(win.locator('.tree-row').filter({ hasText: 'typose' })).toBeVisible() // parsed as JSONC: the comment and the trailing comma
     await activateTreeItem(win, 'events.ndjson')
     await expect(win.locator('.card-name')).toHaveText('events.ndjson')
     await expect(win.getByRole('tab', { name: 'Rows', exact: true })).toBeVisible()

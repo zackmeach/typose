@@ -338,7 +338,7 @@ mod win {
                 self.scans.retain(|s| s.node != node);
                 if self.scans.len() >= MAX_SCANS {
                     return Err(DocError::Refused(
-                        "limit: 64 pending listings in this folder; remove it and add it again to release them".into(),
+                        "at most 64 listings can be pending per top-level folder; remove the top-level folder and add it again to release them".into(),
                     ));
                 }
                 let id = self.next_scan;
@@ -413,7 +413,7 @@ mod win {
                     id
                 } else {
                     if self.nodes.len() >= MAX_NODES {
-                        return Err(DocError::Refused("limit: 4096 loaded entries in this folder; remove it and add it again to browse a different set".into()));
+                        return Err(DocError::Refused("at most 4096 entries can be loaded per top-level folder; remove the top-level folder and add it again to browse a different set".into()));
                     }
                     self.nodes.push(Node { path, identity: raw.identity, directory, supported, _charge: charge });
                     self.nodes.len() - 1
