@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupContainsItself } from './diagram'
+import { MAX_BLOCKS, MAX_BLOCK_NESTING, blocksPastBound, groupContainsItself } from './diagram'
 
 const n = (id: string, parentId?: string) => ({ id, parentId })
 
@@ -41,5 +41,41 @@ describe('groupContainsItself', () => {
     const chain = Array.from({ length: 10_000 }, (_, i) => n(`s${i}`, i < 9_999 ? `s${i + 1}` : undefined))
     expect(groupContainsItself(chain)).toBe(false)
     expect(groupContainsItself([...chain.slice(0, -1), n('s9999', 's0')])).toBe(true)
+  })
+})
+
+describe('blocksPastBound', () => {
+  type Block = { children?: Block[] }
+  const cells = (count: number): Block[] => Array.from({ length: count }, () => ({}))
+  const group = (children: Block[]): Block => ({ children })
+  const nested = (depth: number) => { let top: Block = {}; for (let i = 0; i < depth; i++) top = group([top]); return [top] }
+  const TOO_MANY = `more than ${MAX_BLOCKS} blocks to lay out`
+
+  it('passes the bound, just under it and an empty diagram, and refuses one block past it', () => {
+    expect(blocksPastBound(cells(MAX_BLOCKS))).toBeUndefined()
+    expect(blocksPastBound(cells(MAX_BLOCKS - 1))).toBeUndefined()
+    expect(blocksPastBound([])).toBeUndefined()
+    expect(blocksPastBound(cells(MAX_BLOCKS + 1))).toBe(TOO_MANY)
+  })
+
+  it('counts the blocks in groups and the groups themselves, and a span as one block', () => {
+    // Two groups, one holding a group and a block that spans a huge number of columns: 4 blocks plus the cells.
+    const span = { widthInColumns: 1e12, children: [] }
+    const rest = MAX_BLOCKS - 4
+    expect(blocksPastBound([group(cells(rest / 2)), group([group(cells(rest / 2)), span])])).toBeUndefined()
+    expect(blocksPastBound([group(cells(rest / 2)), group([group(cells(rest / 2 + 1)), span])])).toBe(TOO_MANY)
+  })
+
+  it(`passes blocks nested ${MAX_BLOCK_NESTING} deep and refuses one level more, wherever it sits`, () => {
+    expect(blocksPastBound(nested(MAX_BLOCK_NESTING))).toBeUndefined()
+    expect(blocksPastBound(nested(MAX_BLOCK_NESTING + 1))).toBe(`blocks nested more than ${MAX_BLOCK_NESTING} deep`)
+    expect(blocksPastBound([{}, group(cells(3)), ...nested(MAX_BLOCK_NESTING + 1)])).toBe(`blocks nested more than ${MAX_BLOCK_NESTING} deep`)
+  })
+
+  it('refuses a list too long to walk by its length alone, at the top and in a group', () => {
+    const huge: Block[] = []
+    huge.length = 2 ** 32 - 1
+    expect(blocksPastBound(huge)).toBe(TOO_MANY)
+    expect(blocksPastBound([{}, group(huge)])).toBe(TOO_MANY)
   })
 })

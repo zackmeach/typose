@@ -203,6 +203,36 @@ test('diagrams with a group that contains itself keep their source and say why, 
   await finish(live)
 })
 
+test('block diagrams past 200 blocks or nested past 10 deep keep their source and say why, and the diagrams after them render', async () => {
+  const nested = (depth: number) => ['block-beta', ...Array.from({ length: depth }, (_, i) => `${'  '.repeat(i + 1)}block:g${i}`),
+    `${'  '.repeat(depth + 1)}x`, ...Array.from({ length: depth }, (_, i) => `${'  '.repeat(depth - i)}end`)]
+  // Each refused diagram comes before one that draws. A `space:N` is N blocks: the first is 1,000,002 blocks, the third
+  // 201 and the fourth 200. The second is Mermaid's own introductory block diagram.
+  const source = ['# Block diagrams', '', ...[
+    ['block-beta', '  columns 3', '  a space:1000000 b'],
+    ['block-beta', 'columns 1', '  db(("DB"))', '  blockArrowId6<["&nbsp;&nbsp;&nbsp;"]>(down)', '  block:ID', '    A', '    B["A wide one in the middle"]',
+      '    C', '  end', '  space', '  D', '  ID --> D', '  C --> D', '  style B fill:#969,stroke:#333,stroke-width:4px'],
+    ['block-beta', '  columns 3', '  a space:199 b'],
+    ['block-beta', '  columns 3', '  a space:198 b'],
+    nested(11),
+    nested(10)
+  ].flatMap(lines => ['```mermaid', ...lines, '```', ''])].join('\n')
+  const live = await launch({ file: fixture('markdown-extras-blocks.md', source), hooks: true })
+  await expect(live.win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 60_000 })
+  // renderDiagram runs one diagram at a time, in order, so the last diagram's frame means every diagram has settled.
+  await expect(live.win.locator('.md-diagram iframe')).toHaveCount(3, { timeout: 60_000 })
+  const diagrams = live.win.locator('.md-diagram')
+  await expect(diagrams).toHaveCount(6)
+  for (const i of [1, 3, 5]) await expect(diagrams.nth(i).locator('iframe')).toHaveAttribute('sandbox', '')
+  for (const [i, reason] of [[0, 'more than 200 blocks to lay out'], [2, 'more than 200 blocks to lay out'], [4, 'blocks nested more than 10 deep']] as const) {
+    await expect(diagrams.nth(i).locator('.problem')).toHaveAttribute('title', `Diagram source kept · ${reason}`)
+    await expect(diagrams.nth(i).locator('pre.diagram-source')).toContainText('block-beta')
+  }
+  expect(await live.win.evaluate(() => document.querySelectorAll('iframe').length)).toBe(3)
+  expect(live.pageErrors).toEqual([])
+  await finish(live)
+})
+
 test('math bombs, oversized formulas and hostile sanitizer input stay bounded and keep the reader responsive', async () => {
   const cell = (i: number) => String.raw`\frac{a_${i}}{b_${i}}`
   const matrix = (n: number) => String.raw`\begin{pmatrix}` + Array.from({ length: n }, () => Array.from({ length: n }, (_, i) => cell(i)).join(' & ')).join(String.raw`\\`) + String.raw`\end{pmatrix}`
