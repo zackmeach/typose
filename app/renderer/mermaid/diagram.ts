@@ -53,6 +53,48 @@ export function groupContainsItself(nodes: readonly { id: string; parentId?: str
   return false
 }
 
+/** The most blocks a block diagram may lay out, counting each cell of a `space:N`, and the deepest a block may nest. */
+export const MAX_BLOCKS = 200
+export const MAX_BLOCK_NESTING = 10
+
+const TOO_MANY = `more than ${MAX_BLOCKS} blocks to lay out`
+
+type Blocks = readonly { children?: Blocks }[]
+
+/**
+ * Whether a block diagram may ask for more than MAX_BLOCKS blocks through its `space:N`s, read from the text alone,
+ * since Mermaid makes the N blocks of a `space:N` while it parses. It errs towards yes. Before Mermaid reads a diagram it
+ * drops every directive and some `;`, which joins the text on either side: so every `;` is dropped here, and a directive
+ * written straight after a letter, digit or colon counts as too many. Then a text with no `block` in it is no block
+ * diagram; in one that is, every `space:N` counts, one in a label too, and an N of more than 6 digits is too many
+ * without being read.
+ */
+export function spacesPastBound(source: string): boolean {
+  const text = source.replaceAll(';', '')
+  if (/[a-z\d:]%%\{/i.test(text)) return true
+  if (!/block/i.test(text)) return false
+  let count = 0
+  for (const [, digits] of text.matchAll(/space:(\d+)/gi)) if (digits.length > 6 || (count += Number(digits)) > MAX_BLOCKS) return true
+  return false
+}
+
+/**
+ * Why Mermaid cannot lay out a block diagram in reasonable time, or undefined, given the blocks its parse produced. It
+ * draws every block once to measure it (by then a `space:N` is N blocks), and sizes a block twice over for each group
+ * around it. Each list counts by its length and the walk stops past a bound, so a huge list is never walked.
+ */
+export function blocksPastBound(blocks: Blocks): string | undefined {
+  let count = 0
+  const lists: [Blocks, number][] = [[blocks, 0]]
+  for (let next = lists.pop(); next; next = lists.pop()) {
+    const [list, nesting] = next
+    if ((count += list.length) > MAX_BLOCKS) return TOO_MANY
+    if (nesting > MAX_BLOCK_NESTING) return `blocks nested more than ${MAX_BLOCK_NESTING} deep`
+    for (const block of list) if (block.children?.length) lists.push([block.children, nesting + 1])
+  }
+  return undefined
+}
+
 /** The source shows until the diagram is ready; a render error shows the source plus a problem marker. */
 export async function renderDiagram(el: HTMLElement, source: string): Promise<void> {
   showSource(el, source)
@@ -64,18 +106,21 @@ export async function renderDiagram(el: HTMLElement, source: string): Promise<vo
     return mermaid
   })
   try {
+    if (spacesPastBound(source)) throw new Error(`Diagram source kept · ${TOO_MANY}`)
     const mermaid = await loading
     // Mermaid cannot lay out a group that contains itself, so its own parse is asked first, for the nodes its layout will
     // place and the group each sits in; a parse error throws here. The first parse is Mermaid's public one, which resets the
     // configuration and applies this source's own directives and front matter, as a render does, so the check reads the
     // diagram under the configuration it will be drawn under. Parse and render share one turn, as in Mermaid's own queue:
-    // a parse resets state a render in flight may read.
+    // a parse resets state a render in flight may read. A block diagram's blocks are counted from the same parse.
     const drawn = turn.then(async () => {
       await mermaid.parse(source)
-      const { db } = await mermaid.mermaidAPI.getDiagramFromText(source)
+      const { db, type } = await mermaid.mermaidAPI.getDiagramFromText(source)
       const layout = db as { getData?: () => { nodes?: { id: string; parentId?: string }[] } }
       const nodes = typeof layout.getData === 'function' ? (await layout.getData())?.nodes ?? [] : []
       if (groupContainsItself(nodes)) throw new Error('Diagram source kept · a group in it contains itself')
+      const past = type === 'block' ? blocksPastBound((db as { getBlocks: () => Blocks }).getBlocks()) : undefined
+      if (past) throw new Error(`Diagram source kept · ${past}`)
       return mermaid.render(`mermaid-${nextId++}`, source)
     })
     turn = drawn.catch(() => {})
