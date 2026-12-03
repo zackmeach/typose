@@ -601,7 +601,7 @@ it('Z95: a JSONL continuation is done only once its last record, still without i
   }
   await expect.poll(() => alive()).toEqual({ jobs: 0, tasks: 0, handles: 0 })
   expect(core.debugStats().ledger.used).toBe(base)
-})
+}, 60_000) // 64 MiB written and scanned: a hosted runner can need more than the 5 s default
 
 it("Z95: a JSONL continuation the budget refuses at its last record isn't done, and Retry goes on", async () => {
   const { used: base, limit } = core.debugStats().ledger
@@ -641,7 +641,7 @@ it('Z95: one JSONL continuation goes at a time: a start while one goes starts no
   }
   await expect.poll(() => alive()).toEqual({ jobs: 0, tasks: 0, handles: 0 })
   expect(core.debugStats().ledger.used).toBe(base)
-})
+}, 60_000) // 64 MiB written and scanned: a hosted runner can need more than the 5 s default
 
 // libuv's default pool has as many threads as there are page slots (`budget.rs`), so a fifth refresh would wait for a
 // thread whether or not it takes a slot. A node process of its own gets a bigger pool: libuv reads the size when its
