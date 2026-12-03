@@ -45,6 +45,10 @@ Releases are to be signed from 0.2.0. See the [code signing policy](docs/code-si
 - In Rendered Markdown, HTML comments and most HTML tags, such as `<div>` or `<p align="center">`, show as literal text.
 - WebP images, and images over 8 MiB, show a placeholder instead of the picture.
 - Task-list checkboxes (`- [x]`, `- [ ]`) are drawn in faint grey, so done and not-done items are hard to tell apart.
+- Some Mermaid diagrams show their source, not a drawing:
+  - A diagram of any kind with `%%{` written straight after a letter, digit or colon. Its problem marker's tooltip says "Diagram source kept · more than 200 blocks to lay out".
+  - A diagram of any kind with "block" anywhere in its text, once its `space:` numbers add up to more than 200, those inside labels included. The tooltip gives the same reason.
+  - A kanban diagram with a card whose id is its column's, or two columns each holding a card with the other's id. The tooltip says "Diagram source kept · a group in it contains itself".
 - Links:
   - `[[Wiki links]]` show as broken and do nothing.
   - `![[...]]` embeds work only for an image file at that exact path; other embeds show a placeholder.
@@ -60,7 +64,8 @@ Releases are to be signed from 0.2.0. See the [code signing policy](docs/code-si
 - If Reopen closed tab, Back, or opening a file from a folder fails (for example because that file was deleted) just as a YAML file's Tree is being prepared, the YAML file's Tree tab can stay at "Preparing Tree…". Reload the YAML file (Ctrl+R), or select another file's tab, then the YAML file's tab again.
 - If Reopen closed tab, Back, or opening a link or a file from a folder fails just as a Markdown file's images or diagrams, or a transcript's items, are loading, some images can say "Memory budget is full", a diagram or formula can stay as its source text, and transcript items can say the memory budget is exceeded, though memory isn't short. Select another file's tab, then this one again.
 - A file another program is still writing is followed only while it grows at its end. Raw, and a JSONL file's Rows, Table and Transcript, follow it; Grid, Tree and Rendered keep what they built and say "File grew · Refresh". Following stops with "Changed on disk · Reload (Ctrl+R)" when the file is cut shorter, deleted, replaced by another file at its path (as when a log is rotated), rewritten at its old end, or given a new modified time at the same size; press Ctrl+R to read it again. When the memory budget can't hold the growth, the card keeps what it had and says "Can't follow · memory budget is full · Retry". On Windows, a file on a network share (a UNC path, a mapped network drive, or a link to either) isn't checked on the timer: it grows only when Typose next reads from it, for example as you scroll. A file that opened as "Empty file" stays so; press Ctrl+R once it has lines.
-- In a JSONL file's Table, a record opened with Inspect record closes when the file grows, if Table is on its last page or the new records add columns.
+- In a JSONL file's Rows, an expanded last row closes when the file grows, and keyboard focus inside its details is lost.
+- In a JSONL file's Table, a record opened with Inspect record closes when the file grows, if Table is on its last page or the new records add columns, and keyboard focus inside the record moves to its row.
 - The status line keeps its last message on every tab until another message replaces it, and doesn't say which file it is about.
 - When an image or a link's target is missing, the message includes the system's own error text, such as "io: The system cannot find the file specified. (os error 2)".
 - In Raw, a file whose lines are very long runs of emoji can freeze the window when it first opens: 1.8 seconds on a Core i7-12700K for a test file of 40 lines, each about 30,000 UTF-16 units of emoji, and longer on a slower PC.
@@ -68,6 +73,7 @@ Releases are to be signed from 0.2.0. See the [code signing policy](docs/code-si
   - Printed Markdown leaves out images and task checkboxes. Mermaid diagrams do print.
   - A document printed with Microsoft Print to PDF has no selectable text and is large: 2,000 lines of plain text made a 34-page, 17.7 MB PDF.
   - A print job over 1,000 pages is refused.
+  - A file that has grown since Grid, Tree or Rendered laid it out isn't printed from them until you press Refresh: printing fails with "Print failed · the file grew since this was laid out · Refresh, then print". From Raw, Rows, Table or Transcript, printing fails with "Print failed · the file grew since this was laid out · try again" if the file grew since Typose last checked it.
 
 [`CHANGELOG.md`](CHANGELOG.md) lists what each release changed.
 
