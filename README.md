@@ -58,7 +58,7 @@ Releases are to be signed from 0.2.0. See the [code signing policy](docs/code-si
   - Links to PDFs and other files Typose can't show don't open them in their own app; Typose says it can't open them.
   - A link opens only a Markdown, `.txt`, CSV or TSV file. A link to a `.json`, `.jsonl`, `.yaml` or `.log` file doesn't open it, though Typose can show those files; the message includes "local links support only Markdown, TXT, CSV and TSV files". Open that file from the folder or with Open file… instead.
 - Quick open searches only the first 3,500 files and subfolders of each open folder (1,500 each when 16 folders are open), so files deep in a large folder may not appear.
-- You can open at most 16 folders, and the sidebar loads at most 4,096 entries of a folder. The messages for both call it a "demo limit".
+- You can open at most 16 folders, and the sidebar loads at most 4,096 entries of a folder. Past either limit the sidebar says so, and what to do: remove a folder, or remove the folder and add it again.
 - HTML files open as source text, not as web pages.
 - Each Ctrl+scroll step zooms by 10%, however small the movement, so a touchpad pinch jumps quickly between 50% and 200%.
 - If Reopen closed tab, Back, or opening a file from a folder fails (for example because that file was deleted) just as a YAML file's Tree is being prepared, the YAML file's Tree tab can stay at "Preparing Tree…". Reload the YAML file (Ctrl+R), or select another file's tab, then the YAML file's tab again.

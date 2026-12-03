@@ -1170,7 +1170,7 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
       if (typeof p.path !== 'string' || p.path.length === 0 || p.path.length > 32_767 || p.path.includes('\0'))
         throw new Refusal('InvalidParams', 'choose a folder path of at most 32,767 characters', 'path')
       if (!addon.captureFolder) throw new Refusal('Unsupported', 'folder browsing is unavailable in this core')
-      if (roots.size >= 16) throw new Refusal('Refused', 'demo limit: remove a root before adding more than 16 folders')
+      if (roots.size >= 16) throw new Refusal('Refused', 'limit: 16 folders; remove one before adding another')
       const peak = Math.max(rootPeak, roots.size + 1)
       // Path + label may be full UTF-16, alongside the Map entry and wrapper metadata/copies.
       const bytes = 3 * ((64 << 10) + (2 * 32_767 + 2 * 255 + (16 << 10)) * peak)

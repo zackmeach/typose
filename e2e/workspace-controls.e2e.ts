@@ -283,7 +283,7 @@ test('quick open walks lazily with its own root, so it never spends the sidebar 
   await live.win.keyboard.press('Escape')
   await live.win.getByRole('treeitem', { name: 'd15', exact: true }).click()
   await expect(live.win.getByRole('treeitem', { name: 'f000.txt', exact: true })).toBeVisible()
-  await expect(live.win.getByText(/refused|demo limit/i)).toHaveCount(0)
+  await expect(live.win.getByText(/refused|limit: /i)).toHaveCount(0)
   expect(live.pageErrors).toEqual([])
   expect(await finish(live)).toEqual({ code: 0, signal: null })
 })
