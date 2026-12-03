@@ -1,6 +1,7 @@
 // Plan PR 3 on the packaged, fused build (`npm run package` first): its fuses, what ships in its asar, driving it
 // over CDP, the measurement hook's refusal, and the NetLog.
 import { expect } from '@playwright/test'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -20,6 +21,35 @@ test('no test-hooks code ships: the asar holds none of its names, and the addon 
   expect(binary.includes('coreVersion')).toBe(true) // the search works: an export's name is there
   for (const name of ['debugStats', 'setReadDelay', 'savedStats', 'savedRouteBytes']) expect(binary.includes(name), name).toBe(false)
   expect(existsSync(join(addon, 'hooks'))).toBe(false)
+})
+
+// Vitest runs the core host's TypeScript, so only its built file shows which input checks the bundler kept. This drives
+// that file, the one main forks and the asar ships, with an unpaired UTF-16 surrogate at each check that refuses one.
+test('the built core host refuses an unpaired surrogate in a link target, a fragment and a Find query', () => {
+  const main = join(__dirname, '../app/out/main')
+  const host = join(main, /"\.\/(chunks\/[^"]+\.js)"/.exec(readFileSync(join(main, 'index.js'), 'utf8'))![1])
+  expect(readFileSync(PACKAGED.asar).includes(readFileSync(host))).toBe(true)
+  const valid = 'run😀.bat'
+  const unpaired = ['run\uD800.bat', 'run\uDC00.bat', 'run\uDC00\uD800.bat', 'run.bat\uD800'] // high, low, reversed, trailing high
+  // A footnote for each input as the addon receives it, each unpaired unit a U+FFFD: only the check keeps a fragment
+  // from reaching one.
+  const notes = [valid, ...unpaired].map((input) => `[^${input.replace(/\p{Cs}/gu, '\uFFFD')}]`)
+  const file = fixture('built-core-host.md', `Notes ${notes.join(' ')}\n\n${notes.map((note) => `${note}: note`).join('\n\n')}\n`)
+  const run = spawnSync(process.execPath, [join(__dirname, 'built-core-host.mjs'), host, file, JSON.stringify([valid, ...unpaired])],
+    { encoding: 'utf8', timeout: 60_000 })
+  expect(run.status, run.stderr).toBe(0)
+  const [control, ...replies] = JSON.parse(run.stdout)
+  expect(control.fragment).toMatchObject({ result: { kind: 'heading' } }) // a valid pair passes both checks
+  expect(control.find).toHaveProperty('result.ref')
+  for (const [i, reply] of replies.entries()) expect(reply, JSON.stringify(unpaired[i])).toMatchObject({
+    openLocal: { error: { code: 'InvalidParams', field: 'target' } },
+    resolve: { result: { kind: 'inert' } },
+    fragment: { result: { kind: 'inert' } },
+    prepareImage: { error: { code: 'Refused', message: 'only supported local image paths can be opened' } },
+    handoffHref: { error: 'href must be a link to a program or script' },
+    handoffSrc: { error: 'src must be a local image path' },
+    find: { error: { code: 'InvalidParams', field: 'query' } }
+  })
 })
 
 // Spec §7.1: napi-rs's generated loader (typose-node/index.js, unpacked beside the asar) would load whatever

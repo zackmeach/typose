@@ -51,7 +51,7 @@ import {
   type StructuredRef
 } from '../shared/protocol'
 import { isRecord, isValid } from './numbers'
-import { boundedLink, decodedLocalTarget, localTarget } from './local-target'
+import { boundedLink, decodedLocalTarget, localTarget, unpairedSurrogate } from './local-target'
 import { isExecutable } from '../shared/handoff'
 import { structuredChildren, structuredColumns, structuredInfo, structuredRows, transcriptPage, transcriptText, transcriptTools } from './structured-validation'
 import { findNumber, findProgress, sourceHit, sourceHits, csvFindHit, csvFindHits } from './find-validation'
@@ -491,7 +491,7 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
   const findQuery = (p: Params): string => {
     if (typeof p.query !== 'string' || p.query.length < 1 || p.query.length > 512)
       throw new Refusal('InvalidParams', 'query must contain 1–512 valid UTF-16 units', 'query')
-    try { encodeURIComponent(p.query) } catch { throw new Refusal('InvalidParams', 'query contains an unpaired surrogate', 'query') }
+    if (unpairedSurrogate.test(p.query)) throw new Refusal('InvalidParams', 'query contains an unpaired surrogate', 'query')
     if (typeof p.matchCase !== 'boolean') throw new Refusal('InvalidParams', 'matchCase must be boolean', 'matchCase')
     return p.query
   }
@@ -1588,7 +1588,7 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
         let fragment: string
         try {
           fragment = decodeURIComponent(p.href.slice(1))
-          encodeURIComponent(fragment) // rejects an unpaired UTF-16 surrogate, including an unescaped one
+          if (unpairedSurrogate.test(fragment)) return { kind: 'inert' } // an unescaped one: an escaped one fails the decode
         } catch { return { kind: 'inert' } }
         // oxlint-disable-next-line no-control-regex -- Percent-decoded control characters are refused too.
         if (/[\u0000-\u001f\u007f-\u009f]/.test(fragment)) return { kind: 'inert' }

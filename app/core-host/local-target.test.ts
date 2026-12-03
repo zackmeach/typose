@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boundedLink, decodedLocalTarget, localTarget } from './local-target'
+import { boundedLink, decodedLocalTarget, localTarget, unpairedSurrogate } from './local-target'
 
 describe('local link syntax, before any native call', () => {
   it('decodes relative paths and Windows file URLs exactly once', () => {
@@ -34,6 +34,23 @@ describe('local link syntax, before any native call', () => {
     expect(localTarget('x'.repeat(32_769))).toBeNull()
     expect(localTarget('é'.repeat(16_385))).toBeNull()
     expect(localTarget('x'.repeat(32_768))).toHaveLength(32_768)
+  })
+
+  it('finds an unpaired surrogate exactly where encodeURIComponent throws, and refuses a target holding one', () => {
+    const throws = (value: string) => { try { encodeURIComponent(value); return false } catch { return true } }
+    for (const [value, unpaired] of [
+      ['a😀b', false], ['a\uD800b', true], ['a\uDC00b', true], ['a\uDC00\uD800b', true], ['ab\uD800', true],
+      ['', false], ['😀語é'.repeat(8_000), false]
+    ] as const) {
+      expect(unpairedSurrogate.test(value), JSON.stringify(value)).toBe(unpaired)
+      expect(throws(value), JSON.stringify(value)).toBe(unpaired)
+    }
+    for (const target of ['a\uD800.md', 'a\uDC00.md', 'a\uDC00\uD800.md', 'a.md\uD800']) {
+      expect(decodedLocalTarget(target), JSON.stringify(target)).toBe(false)
+      expect(localTarget(target), JSON.stringify(target)).toBeNull()
+    }
+    expect(decodedLocalTarget('a😀.md')).toBe(true)
+    expect(localTarget('a😀.md')).toBe('a😀.md')
   })
 
   it('validates already-decoded open targets without decoding literal percent a second time', () => {
