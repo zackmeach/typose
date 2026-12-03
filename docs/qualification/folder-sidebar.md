@@ -12,7 +12,7 @@ Folder-derived documents and saved locations retain only their selected root sco
 
 Manual documents keep manual origin. Active roots bind only at the next fresh open or Reload, choosing the deepest candidate and proving membership against the held file identity. Existing mounted documents are not retrofitted when a root is added. A bound manual document preserves its scope after removal and Reload. Binding during Reload completes before replacing/freezing the previous generation.
 
-## Explicit demo limits and accounting
+## Explicit limits and accounting
 
 - At most 16 roots per host, 4096 loaded node records and 64 unfinished directory scans per root. The record count includes retired identities retained so old references cannot retarget replacements. Reaching a cap gives a visible refusal; remove/re-add the root to reclaim browsing state.
 - A page returns at most 128 entries and 64 KiB of UTF-8 name bytes, scanning at most 512 records, including hidden/blocked records. An empty page may still have a continuation. There is no recursive scan, pre-count, full-directory sort, or watcher.

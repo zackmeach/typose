@@ -207,3 +207,37 @@ test('folder refresh discovers new files, resize stays bounded, and removal reta
     try { if (l) await finish(l) } finally { rmSync(root, { recursive: true, force: true }) }
   }
 })
+
+test('a .jsonc and an .ndjson file open from the sidebar in their lenses, and quick open lists them with their badges', async () => {
+  test.skip(process.platform !== 'win32', 'local capability backend is currently Windows-only')
+  mkdirSync(FIXTURES, { recursive: true })
+  const root = mkdtempSync(join(FIXTURES, 'folder-json-kinds-'))
+  writeFileSync(join(root, 'settings.jsonc'), '// a comment\n{ "name": "typose", }\n')
+  writeFileSync(join(root, 'events.ndjson'), '{"id":1}\n{"id":2}\n')
+  let l: Awaited<ReturnType<typeof launch>> | undefined
+  try {
+    const live = await launch({ hooks: true })
+    l = live
+    const { win } = live
+    await showSidebar(win)
+    await stubOpenDialog(live.app, root, 'folder-dialog')
+    await win.getByRole('button', { name: /Add folder/ }).click()
+    await expect(win.getByRole('treeitem', { name: 'settings.jsonc', exact: true })).toBeVisible()
+    await win.keyboard.press('ControlOrMeta+O')
+    const quick = win.getByRole('dialog', { name: 'Quick open' })
+    await expect(quick.getByRole('option', { name: /settings\.jsonc/ })).toContainText('JSON')
+    await expect(quick.getByRole('option', { name: /events\.ndjson/ })).toContainText('JSONL')
+    await win.keyboard.press('Escape')
+    await activateTreeItem(win, 'settings.jsonc')
+    await expect(win.locator('.card-name')).toHaveText('settings.jsonc')
+    await win.getByRole('tab', { name: 'Tree', exact: true }).click()
+    await expect(win.locator('.tree-row').filter({ hasText: 'typose' })).toBeVisible() // parsed as JSONC: the comment and the trailing comma
+    await activateTreeItem(win, 'events.ndjson')
+    await expect(win.locator('.card-name')).toHaveText('events.ndjson')
+    await expect(win.getByRole('tab', { name: 'Rows', exact: true })).toBeVisible()
+    await expect(win.getByRole('dialog')).toHaveCount(0)
+    expect(live.pageErrors).toEqual([])
+  } finally {
+    try { if (l) await finish(l) } finally { rmSync(root, { recursive: true, force: true }) }
+  }
+})

@@ -219,8 +219,9 @@ mod win {
     fn supported(name: &str) -> bool {
         let ext = name.rsplit('.').next().unwrap_or("");
         [
-            "md", "markdown", "txt", "csv", "tsv", "json", "jsonl", "log", "yaml", "yml", "toml", "ini", "cfg", "xml",
-            "html", "css", "js", "ts", "py", "rs", "c", "h", "cpp", "hpp", "java", "sh", "ps1", "sql",
+            "md", "markdown", "txt", "csv", "tsv", "json", "jsonc", "jsonl", "ndjson", "log", "yaml", "yml", "toml",
+            "ini", "cfg", "xml", "html", "css", "js", "ts", "py", "rs", "c", "h", "cpp", "hpp", "java", "sh", "ps1",
+            "sql",
         ]
         .iter()
         .any(|x| ext.eq_ignore_ascii_case(x))
@@ -381,7 +382,7 @@ mod win {
                 self.scans.retain(|s| s.node != node);
                 if self.scans.len() >= MAX_SCANS {
                     return Err(DocError::Refused(
-                        "demo limit: remove and add this root again to release its 64 pending listings".into(),
+                        "at most 64 listings can be pending per top-level folder; remove the top-level folder and add it again to release them".into(),
                     ));
                 }
                 let id = self.next_scan;
@@ -456,7 +457,7 @@ mod win {
                     id
                 } else {
                     if self.nodes.len() >= MAX_NODES {
-                        return Err(DocError::Refused("demo limit: this root has 4096 loaded entries; remove and add it to browse a different set".into()));
+                        return Err(DocError::Refused("at most 4096 entries can be loaded per top-level folder; remove the top-level folder and add it again to browse a different set".into()));
                     }
                     self.nodes.push(Node { path, identity: raw.identity, directory, supported, _charge: charge });
                     self.nodes.len() - 1
@@ -542,5 +543,14 @@ mod win {
                 tag: info.ReparsePointTag,
             }))
         }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn supported_takes_the_json_and_jsonl_families() {
+        for name in ["a.json", "a.JSONC", "a.jsonl", "a.ndjson", "a.NDJSON"] {
+            assert!(supported(name), "{name}");
+        }
+        assert!(!supported("a.exe"));
     }
 }
