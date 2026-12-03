@@ -217,7 +217,7 @@ mod win {
     }
 
     fn supported(name: &str) -> bool {
-        let ext = name.rsplit('.').next().unwrap_or("");
+        let Some((_, ext)) = name.rsplit_once('.') else { return false };
         [
             "md", "markdown", "txt", "csv", "tsv", "json", "jsonc", "jsonl", "ndjson", "log", "yaml", "yml", "toml",
             "ini", "cfg", "xml", "html", "css", "js", "ts", "py", "rs", "c", "h", "cpp", "hpp", "java", "sh", "ps1",
@@ -552,5 +552,14 @@ mod win {
             assert!(supported(name), "{name}");
         }
         assert!(!supported("a.exe"));
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_name_with_no_dot_is_not_a_supported_type() {
+        for name in ["md", "SH", "txt", ""] {
+            assert!(!supported(name), "{name}");
+        }
+        assert!(supported("a.md") && supported("notes.SH"));
     }
 }
