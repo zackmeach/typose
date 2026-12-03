@@ -212,15 +212,6 @@ mod win {
         .any(|x| ext.eq_ignore_ascii_case(x))
     }
 
-    #[cfg(test)]
-    #[test]
-    fn supported_takes_the_json_and_jsonl_families() {
-        for name in ["a.json", "a.JSONC", "a.jsonl", "a.ndjson", "a.NDJSON"] {
-            assert!(supported(name), "{name}");
-        }
-        assert!(!supported("a.exe"));
-    }
-
     impl Tree {
         pub(super) fn capture(path: &Path, id: &str) -> Result<Self, LocalError> {
             let _work = Reservation::new(WORK_BYTES)?;
@@ -508,5 +499,14 @@ mod win {
                 tag: info.ReparsePointTag,
             }))
         }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn supported_takes_the_json_and_jsonl_families() {
+        for name in ["a.json", "a.JSONC", "a.jsonl", "a.ndjson", "a.NDJSON"] {
+            assert!(supported(name), "{name}");
+        }
+        assert!(!supported("a.exe"));
     }
 }
