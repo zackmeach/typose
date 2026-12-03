@@ -50,13 +50,15 @@ test('the fuses read back as spec §7.1 lists them', () => {
     EnableNodeOptionsEnvironmentVariable: wire[2],
     EnableNodeCliInspectArguments: wire[3],
     EnableEmbeddedAsarIntegrityValidation: wire[4],
-    OnlyLoadAppFromAsar: wire[5]
+    OnlyLoadAppFromAsar: wire[5],
+    GrantFileProtocolExtraPrivileges: wire[7]
   }).toEqual({
     RunAsNode: off,
     EnableNodeOptionsEnvironmentVariable: off,
     EnableNodeCliInspectArguments: off,
     EnableEmbeddedAsarIntegrityValidation: on,
-    OnlyLoadAppFromAsar: on
+    OnlyLoadAppFromAsar: on,
+    GrantFileProtocolExtraPrivileges: off
   })
 })
 

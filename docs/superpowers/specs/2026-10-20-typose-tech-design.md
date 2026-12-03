@@ -481,7 +481,7 @@ Nothing can expose DOM that doesn't exist (§14, D5). The design:
 
   Mermaid's sandbox mode renders into an iframe with a `data:` source, so the CSP allows `frame-src data:` and nothing else. The hostile-fixture gate (Spike C) confirms that the frame can't make requests or navigate the app.
 - **Navigation:** `will-navigate` and `setWindowOpenHandler` deny everything. Links go through §5.4.
-- **Electron fuses:** `RunAsNode` off, `EnableNodeOptionsEnvironmentVariable` off, `EnableNodeCliInspectArguments` off, `OnlyLoadAppFromAsar` on, `EmbeddedAsarIntegrityValidation` on.
+- **Electron fuses:** `RunAsNode` off, `EnableNodeOptionsEnvironmentVariable` off, `EnableNodeCliInspectArguments` off, `OnlyLoadAppFromAsar` on, `EmbeddedAsarIntegrityValidation` on, `GrantFileProtocolExtraPrivileges` off.
 - **Chromium age without an updater:** ship releases **within one Electron major of current stable**. A Chromium security release that affects the renderer triggers a patch release (§12.3).
 
 ### 7.2 Hand-off
