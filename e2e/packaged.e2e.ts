@@ -25,7 +25,7 @@ test('no test-hooks code ships: the asar holds none of its names, and the addon 
 
 // Vitest runs the core host's TypeScript, so only its built file shows which input checks the bundler kept. This drives
 // that file, the one main forks and the asar ships, with an unpaired UTF-16 surrogate at each check that refuses one.
-test('the built core host refuses an unpaired surrogate in a link target, a fragment and a Find query', () => {
+test('the built core host refuses an unpaired surrogate in a link target, a fragment, a Find query and an open, folder or share path', () => {
   const main = join(__dirname, '../app/out/main')
   const host = join(main, /"\.\/(chunks\/[^"]+\.js)"/.exec(readFileSync(join(main, 'index.js'), 'utf8'))![1])
   expect(readFileSync(PACKAGED.asar).includes(readFileSync(host))).toBe(true)
@@ -41,6 +41,7 @@ test('the built core host refuses an unpaired surrogate in a link target, a frag
   const [control, ...replies] = JSON.parse(run.stdout)
   expect(control.fragment).toMatchObject({ result: { kind: 'heading' } }) // a valid pair passes both checks
   expect(control.find).toHaveProperty('result.ref')
+  for (const name of ['openPath', 'addRoot', 'networkPath']) expect(control[name], name).not.toMatchObject({ error: { code: 'InvalidParams' } })
   for (const [i, reply] of replies.entries()) expect(reply, JSON.stringify(unpaired[i])).toMatchObject({
     openLocal: { error: { code: 'InvalidParams', field: 'target' } },
     resolve: { result: { kind: 'inert' } },
@@ -48,7 +49,10 @@ test('the built core host refuses an unpaired surrogate in a link target, a frag
     prepareImage: { error: { code: 'Refused', message: 'only supported local image paths can be opened' } },
     handoffHref: { error: 'href must be a link to a program or script' },
     handoffSrc: { error: 'src must be a local image path' },
-    find: { error: { code: 'InvalidParams', field: 'query' } }
+    find: { error: { code: 'InvalidParams', field: 'query' } },
+    openPath: { error: { code: 'InvalidParams', field: 'path' } },
+    addRoot: { error: { code: 'InvalidParams', field: 'path' } },
+    networkPath: { error: { code: 'InvalidParams', field: 'path' } }
   })
 })
 

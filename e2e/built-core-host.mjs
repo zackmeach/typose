@@ -3,6 +3,7 @@
 // TypeScript, so only a run like this sees what the bundler kept.
 // node built-core-host.mjs <chunk> <Markdown file> <JSON list of inputs>
 // It opens and renders the file, then sends each input to every input check: the reply from each, as JSON.
+// A path input is a relative name, so a valid one is refused by nothing here but the file system.
 import { EventEmitter } from 'node:events'
 import { createRequire } from 'node:module'
 
@@ -30,7 +31,10 @@ for (const input of JSON.parse(inputs)) replies.push({
   prepareImage: await call('prepareImage', { doc, gen, src: input }),
   handoffHref: await handoff({ session: 1, doc, gen, href: input }),
   handoffSrc: await handoff({ session: 1, doc, gen, src: input }),
-  find: await call('sourceFindStart', { view, query: input, matchCase: false })
+  find: await call('sourceFindStart', { view, query: input, matchCase: false }),
+  openPath: await call('open', { surface, path: input, count: 1, bytes: 0 }),
+  addRoot: await call('addRoot', { path: input }),
+  networkPath: await call('networkPath', { path: input })
 })
 // JSON escapes an unpaired surrogate (\ud800), so the replies cross the pipe intact.
 process.stdout.write(JSON.stringify(replies))
