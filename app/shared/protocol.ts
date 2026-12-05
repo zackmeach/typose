@@ -159,7 +159,8 @@ export type CsvLocated = { kind: 'pending' } | { kind: 'located'; dataRow: numbe
 export interface FolderRef { session: number; root: string; node: string }
 export interface FolderRoot { ref: FolderRef; label: string; path: string; identity?: string }
 export interface FolderEntry { ref: FolderRef; name: string; kind: 'directory' | 'file' | 'unsupported'; hidden: boolean }
-export interface FolderPage { entries: FolderEntry[]; cursor?: string }
+/** `skipped`: the names this page passed over because Typose can't show them (not Unicode, or refused as a name); absent from an older core. */
+export interface FolderPage { entries: FolderEntry[]; cursor?: string; skipped?: number }
 
 /** Session-only authority: display paths and caller flags can never reconstruct this ticket. */
 export interface SavedTicket { session: number; id: string }

@@ -630,6 +630,7 @@ pub struct FolderEntry {
 pub struct FolderPage {
     pub entries: Vec<FolderEntry>,
     pub cursor: Option<u32>,
+    pub skipped: u32,
 }
 #[napi(object)]
 pub struct FolderContext {
@@ -755,6 +756,7 @@ impl Task for ListFolder {
                 .map(|e| FolderEntry { id: e.id, name: e.name, kind: e.kind.into(), hidden: e.hidden })
                 .collect(),
             cursor: p.cursor,
+            skipped: p.skipped,
         })
     }
 }

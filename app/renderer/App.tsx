@@ -11,7 +11,7 @@ import { ReaderCard } from './ReaderCard'
 import { WorkspaceStore, WorkspaceMetadataQueue, type WorkspaceTab, sameSession } from './workspace'
 import { WorkspaceBudget } from './workspace-budget'
 import { FolderSidebar } from './folder-sidebar'
-import { entryView, folderNode, foldersCharge, nodePath, rootView, updateFolder, type RootView } from './folders'
+import { entryView, folderNode, foldersCharge, nodePath, rootView, skippedAfter, updateFolder, type RootView } from './folders'
 import { handOff, useHandOffNotice } from './handoff'
 import type { ClosedLocation, LocalGesture, ReaderGroup, ReaderHandle, ReaderWindow } from './reader-window'
 import './split-cards.css'
@@ -206,7 +206,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
       if (captured && savedRoot.identity && captured.identity !== savedRoot.identity) {
         await core.call('removeRoot', { root: captured.id, session: captured.ref.session })
         setFolders(folders.current.map(root => root.id === captured.id ? { ...root, identity: savedRoot.identity, unavailable: true,
-          node: { ...root.node, expanded: false, children: undefined, error: 'Folder changed · select it again using Locate…' } } : root))
+          node: { ...root.node, expanded: false, children: undefined, skipped: undefined, error: 'Folder changed · select it again using Locate…' } } : root))
       } else if (!captured) {
         const id = 'missing-' + folders.current.length
         setFolders([...folders.current, { id, path, identity: savedRoot.identity, ref: { session: 0, root: id, node: '0' }, unavailable: true,
@@ -350,7 +350,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
       hello.current = null
       folderRequests.current.clear()
       // A network placeholder was never opened, so it has no access to lose and keeps its own message.
-      setFolders(folders.current.map(root => root.network ? root : ({ ...root, unavailable: true, node: { ...root.node, expanded: false, loading: false, children: undefined, cursor: undefined, error: 'Core restarted · Locate the folder again to restore access' } })))
+      setFolders(folders.current.map(root => root.network ? root : ({ ...root, unavailable: true, node: { ...root.node, expanded: false, loading: false, children: undefined, cursor: undefined, skipped: undefined, error: 'Core restarted · Locate the folder again to restore access' } })))
       workspacePeak.current = Math.max(workspacePeak.current, workspaceBudget.current?.snapshot().peakBytes ?? 0)
       workspaceBudget.current?.invalidate()
       workspaceBudget.current = null
@@ -474,7 +474,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
           return existing && entry.kind === 'directory' ? { ...existing, ...entryView(entry) } : entryView(entry)
         })
         return { ...before, children: more ? [...(before.children ?? []), ...entries] : entries,
-          cursor: page.cursor, hasMore: !!page.cursor, error: undefined }
+          cursor: page.cursor, hasMore: !!page.cursor, error: undefined, skipped: skippedAfter(before, page, more) }
       }))
     } catch (e) {
       if (valid()) {

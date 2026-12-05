@@ -1219,8 +1219,11 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
         const page = await root.native.list(Number(ref.node), p.cursor === undefined ? undefined : Number(p.cursor), p.hidden === true, entry.cancel)
         if (entry.cancelled) throw new Refusal('Cancelled', 'the folder listing was cancelled')
         if (roots.get(ref.root) !== root) throw new Refusal('Stale', 'the folder was removed while listing')
+        const skipped: unknown = page.skipped
+        if (skipped !== undefined && !isValid(skipped, 0, Number.MAX_SAFE_INTEGER)) throw new Refusal('Internal', 'the core returned an invalid folder skip count')
         return { entries: page.entries.map((e) => ({ ref: { session, root: ref.root, node: String(e.id) }, name: e.name,
-          kind: e.kind as 'directory' | 'file' | 'unsupported', hidden: e.hidden })), ...(page.cursor === undefined || page.cursor === null ? {} : { cursor: String(page.cursor) }) }
+          kind: e.kind as 'directory' | 'file' | 'unsupported', hidden: e.hidden })), ...(page.cursor === undefined || page.cursor === null ? {} : { cursor: String(page.cursor) }),
+          ...(skipped === undefined ? {} : { skipped }) }
       } finally { if (reads.get(req) === entry) reads.delete(req) }
     },
     openChild: (p, req): Promise<Opened> => {

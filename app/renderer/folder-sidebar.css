@@ -138,7 +138,8 @@
   color: var(--text2);
 }
 .folder-error,
-.folder-loading {
+.folder-loading,
+.folder-skipped {
   margin: 4px 8px 8px 24px;
   color: var(--text2);
   overflow-wrap: anywhere;

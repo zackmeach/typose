@@ -862,6 +862,65 @@ mod tests {
             assert!(folder.open(id).is_err());
         }
 
+        /// A page's names, in name order: the test does not rely on the file system's.
+        fn names(page: &folder::Page) -> Vec<&str> {
+            let mut names: Vec<&str> = page.entries.iter().map(|e| e.name.as_str()).collect();
+            names.sort();
+            names
+        }
+
+        #[test]
+        fn a_name_that_is_not_unicode_is_skipped_and_counted_and_the_listing_ends() {
+            use std::os::windows::ffi::OsStringExt;
+            let scratch = Scratch::new();
+            fs::write(scratch.0.join("a.txt"), "a").unwrap();
+            let name = std::ffi::OsString::from_wide(&[0x6d, 0xd800, 0x2e, 0x74, 0x78, 0x74]); // "m", a lone high surrogate, ".txt"
+            fs::write(scratch.0.join(name), "m").unwrap();
+            fs::write(scratch.0.join("z.txt"), "z").unwrap();
+            let folder = folder::Folder::capture(&scratch.0, "1").unwrap();
+            // The second listing restarts the scan over the same record.
+            for _ in 0..2 {
+                let page = folder.list(0, None, false, &|| false).unwrap();
+                assert_eq!(names(&page), ["a.txt", "z.txt"]);
+                assert_eq!(page.skipped, 1);
+                assert!(page.cursor.is_none());
+            }
+        }
+
+        #[test]
+        fn a_folder_of_names_that_are_not_unicode_is_skipped_512_records_a_page() {
+            use std::os::windows::ffi::OsStringExt;
+            let scratch = Scratch::new();
+            for n in 0..600u16 {
+                let name = std::ffi::OsString::from_wide(&[0xd800, 0x41 + n / 26, 0x41 + n % 26]);
+                fs::write(scratch.0.join(name), "").unwrap();
+            }
+            let folder = folder::Folder::capture(&scratch.0, "1").unwrap();
+            let first = folder.list(0, None, false, &|| false).unwrap();
+            assert!(first.entries.is_empty() && first.cursor.is_some() && (510..=512).contains(&first.skipped));
+            let rest = folder.list(0, first.cursor, false, &|| false).unwrap();
+            assert!(rest.entries.is_empty() && rest.cursor.is_none());
+            assert_eq!(first.skipped + rest.skipped, 600);
+        }
+
+        /// A `\\?\` path writes names Win32 would trim or route to a device. NTFS refuses every name `bounded` refuses.
+        #[test]
+        fn a_name_component_refuses_is_counted_and_the_rest_of_the_page_is_intact() {
+            let scratch = Scratch::new();
+            let verbatim = fs::canonicalize(&scratch.0).unwrap();
+            for name in ["a.txt", "aux.txt", "trailing.", "trailing ", ".hidden.txt", "z.txt"] {
+                fs::write(verbatim.join(name), name).unwrap();
+            }
+            let folder = folder::Folder::capture(&scratch.0, "1").unwrap();
+            // A name hidden while hidden files are off is not counted.
+            for (hidden, shown) in [(false, &["a.txt", "z.txt"][..]), (true, &[".hidden.txt", "a.txt", "z.txt"][..])] {
+                let page = folder.list(0, None, hidden, &|| false).unwrap();
+                assert_eq!(names(&page), shown);
+                assert_eq!(page.skipped, 3);
+                assert!(page.cursor.is_none());
+            }
+        }
+
         #[test]
         fn folder_remove_retains_derived_and_manual_reload_scope_without_widening() {
             use crate::doc::Document;
