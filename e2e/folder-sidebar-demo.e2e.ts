@@ -208,6 +208,37 @@ test('folder refresh discovers new files, resize stays bounded, and removal reta
   }
 })
 
+test('a folder says how many names it can’t show, and a refresh counts them again', async () => {
+  test.skip(process.platform !== 'win32', 'local capability backend is currently Windows-only')
+  mkdirSync(FIXTURES, { recursive: true })
+  const root = mkdtempSync(join(FIXTURES, 'folder-skipped-'))
+  // A \\?\ path writes a name Win32 would route to a device (aux) or trim (a trailing dot); the core skips both.
+  const verbatim = (name: string) => writeFileSync('\\\\?\\' + join(root, name), name)
+  writeFileSync(join(root, 'notes.md'), '# Notes\n')
+  verbatim('aux.txt')
+  let l: Awaited<ReturnType<typeof launch>> | undefined
+  try {
+    const live = await launch({ hooks: true })
+    l = live
+    const { win } = live
+    await showSidebar(win)
+    await stubOpenDialog(live.app, root, 'folder-dialog')
+    await win.getByRole('button', { name: /Add folder/ }).click()
+    const tree = win.getByRole('tree', { name: 'Files' })
+    await expect(tree.getByRole('treeitem', { name: 'notes.md', exact: true })).toBeVisible()
+    await expect(tree.getByText("1 name Typose can't show is hidden", { exact: true })).toBeVisible()
+    expect(await axe(win)).toEqual(['serious label-content-name-mismatch: .folder-root']) // as in the refresh test above
+
+    verbatim('trailing.')
+    await win.getByRole('button', { name: `Refresh ${basename(root)}` }).click()
+    await expect(tree.getByText("2 names Typose can't show are hidden", { exact: true })).toBeVisible()
+    await expect(tree.getByRole('treeitem')).toHaveCount(2) // the root and notes.md
+    expect(live.pageErrors).toEqual([])
+  } finally {
+    try { if (l) await finish(l) } finally { rmSync(root, { recursive: true, force: true }) }
+  }
+})
+
 test('a .jsonc and an .ndjson file open from the sidebar in their lenses, and quick open lists them with their badges', async () => {
   test.skip(process.platform !== 'win32', 'local capability backend is currently Windows-only')
   mkdirSync(FIXTURES, { recursive: true })

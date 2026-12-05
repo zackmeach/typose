@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } fr
 import { Button, Menu, MenuItem, MenuTrigger, Popover, Separator } from 'react-aria-components'
 import { FileIcon } from './file-icon'
 import { type HandoffKind, OPEN_WITH, SHOW_IN_FOLDER } from './handoff'
-import { showable } from './folders'
+import { showable, skippedLine } from './folders'
 import { Icon } from './icons'
 import './folder-sidebar.css'
 
@@ -15,6 +15,8 @@ export interface FolderNodeView {
   error?: string
   children?: readonly FolderNodeView[]
   hasMore?: boolean
+  /** Names its loaded pages passed over that Typose can't show. */
+  skipped?: number
 }
 
 export interface FolderRootView {
@@ -155,6 +157,7 @@ export function FolderSidebar(props: FolderSidebarProps) {
       </div> : null}
       {node.expanded ? <div role="group">
         {node.children?.map(child => nodeView(root, child, level + 1, node.id))}
+        {node.skipped ? <div className="folder-skipped" role="status">{skippedLine(node.skipped)}</div> : null}
         {node.loading ? <div className="folder-loading" role="status">Loading…</div> : null}
         {node.hasMore ? <Button className="folder-more" isDisabled={node.loading} onPress={() => props.onMore(root.id, node.id)}>Load more in {node.name}</Button> : null}
       </div> : null}

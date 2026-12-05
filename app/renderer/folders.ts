@@ -1,4 +1,4 @@
-import type { FolderEntry, FolderRef, FolderRoot } from '../shared/protocol'
+import type { FolderEntry, FolderPage, FolderRef, FolderRoot } from '../shared/protocol'
 import type { FolderNodeView, FolderRootView } from './folder-sidebar'
 
 export interface FolderNode extends Omit<FolderNodeView, 'children'> {
@@ -15,6 +15,12 @@ export interface RootView extends Omit<FolderRootView, 'node'> {
 export const rootView = (root: FolderRoot): RootView => ({ id: root.ref.root, ref: root.ref, path: root.path, identity: root.identity,
   node: { id: root.ref.node, ref: root.ref, name: root.label, kind: 'directory', expanded: true } })
 export const entryView = (entry: FolderEntry): FolderNode => ({ id: entry.ref.node, ref: entry.ref, name: entry.name, kind: entry.kind })
+
+/** A folder's skipped names over its loaded pages: Load more adds its page's, a refresh starts again from its first. */
+export const skippedAfter = (before: FolderNode, page: FolderPage, more: boolean): number => (more ? before.skipped ?? 0 : 0) + (page.skipped ?? 0)
+/** The line after a folder's last loaded child while its listing has skipped names. */
+export const skippedLine = (count: number): string =>
+  count === 1 ? "1 name Typose can't show is hidden" : `${count.toLocaleString('en')} names Typose can't show are hidden`
 
 export function folderNode(root: RootView, id: string): FolderNode | undefined {
   const find = (node: FolderNode): FolderNode | undefined => node.id === id ? node : node.children?.map(find).find(Boolean)
@@ -51,7 +57,8 @@ export function updateFolder(roots: readonly RootView[], root: string, node: str
 export function foldersCharge(roots: readonly RootView[]): number {
   let bytes = 0
   const charge = (node: FolderNode) => {
-    bytes += 16_384 + 128 * (node.name.length + node.ref.root.length + node.ref.node.length + (node.cursor?.length ?? 0) + (node.error?.length ?? 0))
+    bytes += 16_384 + 128 * (node.name.length + node.ref.root.length + node.ref.node.length + (node.cursor?.length ?? 0) + (node.error?.length ?? 0) +
+      (node.skipped ? skippedLine(node.skipped).length : 0))
     node.children?.forEach(charge)
   }
   for (const root of roots) { bytes += 128 * root.path.length; charge(root.node) }

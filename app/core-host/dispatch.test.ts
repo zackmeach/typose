@@ -281,6 +281,24 @@ it('open, addRoot and networkPath refuse a path with an unpaired surrogate and a
   expect(networkPath).toHaveBeenCalledWith(valid)
 })
 
+it('listFolder passes on the count of names a page skipped, absent from an older core, and refuses a bad one', async () => {
+  let skipped: unknown
+  const list = vi.fn(async () => ({ entries: [{ id: 1, name: 'a.txt', kind: 'file', hidden: false }], ...(skipped === undefined ? {} : { skipped }) }))
+  const native = makeDispatcher({ ...addon, captureFolder: () => ({ label: 'x', path: 'C:\\x', list, close: vi.fn() }) } as unknown as Addon, 7, () => {})
+  const added = await native({ id: nextId++, method: 'addRoot', params: { path: 'C:\\x' } })
+  if (!('result' in added)) throw Error(JSON.stringify(added))
+  const listed = () => native({ id: nextId++, method: 'listFolder', params: { folder: (added.result as { ref: unknown }).ref } })
+  skipped = 3
+  expect(await listed()).toMatchObject({ result: { entries: [{ name: 'a.txt' }], skipped: 3 } })
+  skipped = undefined
+  const older = await listed()
+  expect(older).toMatchObject({ result: { entries: [{ name: 'a.txt' }] } })
+  expect((older as { result: object }).result).not.toHaveProperty('skipped')
+  for (skipped of HOSTILE.filter((v) => v !== undefined && !isValid(v, 0, Number.MAX_SAFE_INTEGER)))
+    expect(await listed(), String(skipped)).toMatchObject({ error: { code: 'Internal' } })
+  expect(list).toHaveBeenCalledTimes(10)
+})
+
 describe('rendered Markdown (plan: Rendered Markdown slice §2.1)', () => {
   it("open and reload report the file's format, as the core decides it", async () => {
     const d = doc as unknown as { format: string }

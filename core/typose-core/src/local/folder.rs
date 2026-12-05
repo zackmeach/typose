@@ -22,6 +22,8 @@ pub struct Entry {
 pub struct Page {
     pub entries: Vec<Entry>,
     pub cursor: Option<u32>,
+    /// Names this page passed over: not Unicode, or refused by `component` or `bounded`. At most the page's 512 records.
+    pub skipped: u32,
 }
 
 pub struct Folder {
@@ -427,7 +429,8 @@ mod win {
         fn page(&mut self, index: usize, cancelled: &dyn Fn() -> bool) -> Result<Page, DocError> {
             let mut entries = Vec::with_capacity(PAGE_ITEMS);
             let mut bytes = 0;
-            // Hidden/blocked records also consume this bounded scan quantum. Empty pages can have a cursor.
+            let mut skipped = 0;
+            // Hidden/blocked/skipped records also consume this bounded scan quantum. Empty pages can have a cursor.
             for _ in 0..512 {
                 if cancelled() {
                     return Err(DocError::Cancelled);
@@ -437,12 +440,17 @@ mod win {
                 }
                 let scan = &mut self.scans[index];
                 let Some(raw) = scan.next().map_err(error)? else {
-                    return Ok(Page { entries, cursor: None });
+                    return Ok(Page { entries, cursor: None, skipped });
+                };
+                let Some(raw) = raw else {
+                    skipped += 1;
+                    continue;
                 };
                 if raw.name == "." || raw.name == ".." {
                     continue;
                 }
                 if component(&raw.name).is_err() || bounded(&raw.name).is_err() {
+                    skipped += 1;
                     continue;
                 }
                 let hidden = raw.name.starts_with('.') || raw.attrs & FILE_ATTRIBUTE_HIDDEN != 0;
@@ -492,7 +500,7 @@ mod win {
                     hidden,
                 });
             }
-            Ok(Page { entries, cursor: Some(self.scans[index].id) })
+            Ok(Page { entries, cursor: Some(self.scans[index].id), skipped })
         }
     }
 
@@ -503,7 +511,8 @@ mod win {
         tag: u32,
     }
     impl Scan {
-        fn next(&mut self) -> Result<Option<Record>, LocalError> {
+        /// The next record; `Some(None)` for one whose name is not Unicode, which is read past and passed over.
+        fn next(&mut self) -> Result<Option<Option<Record>>, LocalError> {
             if self.offset.is_none() {
                 let class = if self.restart { FileIdExtdDirectoryRestartInfo } else { FileIdExtdDirectoryInfo };
                 let ok = unsafe {
@@ -542,7 +551,7 @@ mod win {
                     len / 2,
                 )
             };
-            let name = String::from_utf16(units).map_err(|_| LocalError::Refused("directory name is not Unicode"))?;
+            let name = String::from_utf16(units).ok();
             self.offset = if info.NextEntryOffset == 0 {
                 None
             } else {
@@ -552,12 +561,12 @@ mod win {
                 }
                 Some(offset + next)
             };
-            Ok(Some(Record {
+            Ok(Some(name.map(|name| Record {
                 name,
                 identity: info.FileId.Identifier,
                 attrs: info.FileAttributes,
                 tag: info.ReparsePointTag,
-            }))
+            })))
         }
     }
 
