@@ -15,7 +15,7 @@ use crate::doc::{DocError, Document, FileId, MAX_SAFE, local_error};
 use crate::images::{self, CanonicalImage, ImageError, MAX_SOURCE};
 use crate::local::LocalRoute;
 use crate::local::folder::Folder;
-use crate::store::StoreError;
+use crate::store::{StoreError, plain_io};
 
 pub const CHUNK: usize = 256 << 10;
 /// The most source bytes an embedded image's span may cover: `MAX_SOURCE` as padded base64, plus 64 bytes for a
@@ -87,7 +87,7 @@ impl Snapshot {
             cancelled(cancel)?;
             #[cfg(feature = "test-hooks")]
             crate::hooks::read_delay();
-            file.read_exact(chunk).map_err(|error| DocError::Refused(format!("local image read failed: {error}")))?;
+            file.read_exact(chunk).map_err(|error| DocError::Refused(format!("local image read failed: {}", plain_io(&error))))?;
         }
         let snapshot = Self {
             route,

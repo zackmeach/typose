@@ -80,6 +80,18 @@ pub struct ByteStore {
     _handle: crate::hooks::Live,
 }
 
+/// An I/O error in plain words, by its kind; the only thing taken from the system is its numeric code.
+pub(crate) fn plain_io(e: &io::Error) -> String {
+    match e.kind() {
+        io::ErrorKind::NotFound => "file not found".into(),
+        io::ErrorKind::PermissionDenied => "permission denied".into(),
+        _ => match e.raw_os_error() {
+            Some(code) => format!("the file could not be read (system code {code})"),
+            None => "the file could not be read".into(),
+        },
+    }
+}
+
 impl From<io::Error> for StoreError {
     fn from(e: io::Error) -> Self {
         StoreError::Io(e)
@@ -89,7 +101,7 @@ impl From<io::Error> for StoreError {
 impl std::fmt::Display for StoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            StoreError::Io(e) => write!(f, "io: {e}"),
+            StoreError::Io(e) => f.write_str(&plain_io(e)),
             StoreError::Changed { chunk } => write!(f, "changed on disk (chunk {chunk})"),
             StoreError::Cancelled => f.write_str("cancelled"),
         }
@@ -888,6 +900,17 @@ mod tests {
     use super::testutil::temp_file;
     use super::*;
     use std::io::{Seek, SeekFrom, Write};
+
+    #[test]
+    fn plain_io_speaks_by_kind() {
+        assert_eq!(plain_io(&io::Error::from(io::ErrorKind::NotFound)), "file not found");
+        assert_eq!(plain_io(&io::Error::from(io::ErrorKind::PermissionDenied)), "permission denied");
+        assert_eq!(plain_io(&io::Error::from(io::ErrorKind::TimedOut)), "the file could not be read");
+        let code = if cfg!(windows) { 1117 } else { 5 }; // an I/O device error: neither not found nor denied
+        let coded = plain_io(&io::Error::from_raw_os_error(code));
+        assert_eq!(coded, format!("the file could not be read (system code {code})"));
+        assert!(!coded.contains("os error"));
+    }
 
     fn pattern(len: usize) -> Vec<u8> {
         (0..len).map(|i| (i % 251) as u8).collect()

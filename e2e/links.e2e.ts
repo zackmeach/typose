@@ -47,6 +47,33 @@ test('external links hand off once, while unsafe and missing targets keep the re
   expect(assertNetLog(log)).toContain('PASS')
 })
 
+test('a link notice stays with its tab: absent on another tab, back on return, gone after the tab reloads', async () => {
+  test.skip(process.platform !== 'win32', 'local capability backend is currently Windows-only')
+  const a = fixture('notice-tab-a.md', ['# Notice A', '', '[Config](link-config.toml)', ''].join('\n'))
+  const b = fixture('notice-tab-b.md', '# Notice B\n')
+  const l = await launch({ file: [a, b] })
+  const { win } = l
+  const tab = (name: string) => win.getByRole('tab', { name, exact: true })
+  await waitRendered(win)
+  await tab('notice-tab-a.md').click()
+  await waitRendered(win)
+  await win.getByRole('link', { name: 'Config', exact: true }).click()
+  await expect(win.locator('.banner')).toContainText('local links support only Markdown, TXT, CSV and TSV files')
+  await tab('notice-tab-b.md').click()
+  await expect(win.locator('.card-name')).toHaveText('notice-tab-b.md')
+  await expect(win.locator('.banner')).toHaveCount(0)
+  await tab('notice-tab-a.md').click()
+  await expect(win.locator('.card-name')).toHaveText('notice-tab-a.md')
+  await expect(win.locator('.banner')).toContainText('local links support only Markdown, TXT, CSV and TSV files')
+  // Reload in the Raw lens opens the tab again; Rendered refreshes in place.
+  await win.getByRole('tab', { name: 'Raw', exact: true }).click()
+  await expect(win.locator('.banner')).toContainText('local links support only Markdown, TXT, CSV and TSV files')
+  await win.keyboard.press('ControlOrMeta+r')
+  await expect(win.locator('.banner')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
 test('percent-encoded heading targets and mixed-case footnotes scroll and focus their destination', async () => {
   const file = fixture('jump-links.md', [
     '# Top', '', '[Heading](#caf%C3%A9)', '', 'A note[^NOTE].', '',

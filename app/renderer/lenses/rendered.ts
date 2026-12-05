@@ -44,6 +44,8 @@ function unresolved(a: HTMLElement, target: string): void {
   a.title = `Not found: ${target}`
 }
 
+const WIKI_LINKS = "Typose doesn't follow wiki links yet"
+
 export interface RenderedOptions {
   /** Where to put the view, as a source line (the lens switch, Reload). */
   atLine?: number
@@ -574,7 +576,8 @@ export class RenderedLens {
 
   private async follow(a: HTMLAnchorElement, gesture: LocalGesture): Promise<void> {
     const href = a.getAttribute('data-href')
-    if (!href || this.stopped || this.paused || href.startsWith('typose-wiki:')) return
+    if (!href || this.stopped || this.paused) return
+    if (href.startsWith('typose-wiki:')) return this.options.notice(WIKI_LINKS)
     const generation = this.linkGeneration
     const interaction = this.interaction
     try {
@@ -744,7 +747,7 @@ export class RenderedLens {
       for (const image of el.querySelectorAll<HTMLElement>('.tp-img')) this.images.add(image)
       for (const a of el.querySelectorAll('a')) {
         const dest = a.getAttribute('data-href')
-        if (dest?.startsWith('typose-wiki:')) unresolved(a, dest.slice(12)) // nothing resolves wiki links yet
+        if (dest?.startsWith('typose-wiki:')) { unresolved(a, ''); a.title = WIKI_LINKS } // nothing follows wiki links yet
         else if (dest) a.title = dest // the tooltip shows the target (plan §2.4); the href stays "#"
         if (!(a.textContent ?? '').trim()) a.setAttribute('aria-label', dest || 'Link')
       }

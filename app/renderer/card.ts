@@ -78,7 +78,7 @@ export type Action = 'Open file…' | 'Locate…' | 'Retry' | 'Reload' | 'Close'
 
 /** Names whose files Typose reads as text, so a NUL in one means a misnamed file (Z79's binary board). The folder
  *  sidebar's list (`local/folder.rs`'s `supported`), which a tool-call path link draws from too. */
-export const TEXT_NAMES = /\.(md|markdown|txt|csv|tsv|json|jsonl|yaml|yml|log|toml|ini|cfg|xml|html|css|js|ts|py|rs|c|h|cpp|hpp|java|sh|ps1|sql)$/i
+export const TEXT_NAMES = /\.(md|markdown|txt|csv|tsv|json|jsonl|yaml|yml|log|toml|ini|cfg|xml|html|css|js|ts|py|rs|c|h|cpp|hpp|java|sh|ps1|sql|jsonc|ndjson)$/i
 
 /** Display needs scalar identity, never the selected controller's first page or memory lease. */
 export type DisplayCard = Exclude<Card, { kind: 'open' }> | (Omit<Extract<Card, { kind: 'open' }>, 'opened'> & {
