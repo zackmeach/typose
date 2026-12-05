@@ -65,7 +65,8 @@ test('a link notice stays with its tab: absent on another tab, back on return, g
   await tab('notice-tab-a.md').click()
   await expect(win.locator('.card-name')).toHaveText('notice-tab-a.md')
   await expect(win.locator('.banner')).toContainText('local links support only Markdown, TXT, CSV and TSV files')
-  // Reload in the Raw lens opens the tab again; Rendered refreshes in place.
+  // Right after the tab is re-selected its card is still opening, and Reload does nothing until it is open: the Raw
+  // click waits for that.
   await win.getByRole('tab', { name: 'Raw', exact: true }).click()
   await expect(win.locator('.banner')).toContainText('local links support only Markdown, TXT, CSV and TSV files')
   await win.keyboard.press('ControlOrMeta+r')

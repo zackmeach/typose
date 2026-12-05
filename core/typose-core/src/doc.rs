@@ -634,9 +634,9 @@ impl Document {
             Ok(None) => {}
             Ok(Some(SHARE)) if self.share => {}
             Ok(Some(why)) => return Err(self.freeze(format!("changed on disk: now {why}"))),
-            Err(e) => return Err(self.freeze(format!("unavailable: {e}"))),
+            Err(e) => return Err(self.freeze(format!("unavailable: {}", plain_io(&e)))),
         }
-        FileId::of(&self.path).map_err(|e| self.freeze(format!("unavailable: {e}")))
+        FileId::of(&self.path).map_err(|e| self.freeze(format!("unavailable: {}", plain_io(&e))))
     }
 
     /// The file at the path, or along the local route, walked to as `check` walks to it, against the identity and
@@ -1708,6 +1708,14 @@ mod tests {
         let refused = rx.recv_timeout(std::time::Duration::from_secs(5));
         fs::remove_file(&path).unwrap();
         assert_eq!(refused, Ok(true), "a FIFO must be refused, not opened (an open blocks)");
+    }
+
+    #[test]
+    fn a_file_gone_from_its_path_freezes_in_plain_words() {
+        let path = temp_file("gone-plain", b"abc\n");
+        let doc = Document::open(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert!(matches!(doc.read(1, 0, 4), Err(DocError::Frozen(why)) if why == "unavailable: file not found"));
     }
 
     #[test]

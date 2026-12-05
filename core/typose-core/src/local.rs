@@ -26,7 +26,7 @@ impl std::fmt::Display for LocalError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Refused(why) => f.write_str(why),
-            Self::Io(e) => e.fmt(f),
+            Self::Io(e) => f.write_str(&crate::store::plain_io(e)),
             Self::Memory(e) => e.fmt(f),
         }
     }

@@ -87,7 +87,8 @@ impl Snapshot {
             cancelled(cancel)?;
             #[cfg(feature = "test-hooks")]
             crate::hooks::read_delay();
-            file.read_exact(chunk).map_err(|error| DocError::Refused(format!("local image read failed: {}", plain_io(&error))))?;
+            file.read_exact(chunk)
+                .map_err(|error| DocError::Refused(format!("local image read failed: {}", plain_io(&error))))?;
         }
         let snapshot = Self {
             route,
