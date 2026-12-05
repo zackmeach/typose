@@ -12,7 +12,7 @@ use std::time::SystemTime;
 use crate::budget::{OverBudget, Reservation};
 use crate::local::folder::Folder;
 use crate::local::{LocalError, LocalRoute};
-use crate::store::{ByteStore, CACHE_CHUNKS, NotRegular, SHARE, StoreError, refusal, route_refusal};
+use crate::store::{ByteStore, CACHE_CHUNKS, NotRegular, SHARE, StoreError, plain_io, refusal, route_refusal};
 
 thread_local! {
     /// The document whose identity check `Document::batch` holds to the end of its page, on this thread.
@@ -106,7 +106,7 @@ pub enum DocError {
 impl std::fmt::Display for DocError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            DocError::Io(e) => write!(f, "io: {e}"),
+            DocError::Io(e) => f.write_str(&plain_io(e)),
             DocError::Stale { current, asked } => write!(f, "stale span (generation {asked}, now {current})"),
             DocError::Frozen(why) => write!(f, "frozen: {why}"),
             DocError::Refused(why) => write!(f, "refused: {why}"),
@@ -406,7 +406,7 @@ impl Document {
     pub(crate) fn fail(&self, e: StoreError) -> DocError {
         match e {
             StoreError::Changed { chunk } => self.freeze(format!("changed on disk (chunk {chunk})")),
-            StoreError::Io(e) => self.freeze(format!("read failed: {e}")),
+            StoreError::Io(e) => self.freeze(format!("read failed: {}", plain_io(&e))),
             StoreError::Cancelled => DocError::Cancelled,
         }
     }
@@ -634,9 +634,9 @@ impl Document {
             Ok(None) => {}
             Ok(Some(SHARE)) if self.share => {}
             Ok(Some(why)) => return Err(self.freeze(format!("changed on disk: now {why}"))),
-            Err(e) => return Err(self.freeze(format!("unavailable: {e}"))),
+            Err(e) => return Err(self.freeze(format!("unavailable: {}", plain_io(&e)))),
         }
-        FileId::of(&self.path).map_err(|e| self.freeze(format!("unavailable: {e}")))
+        FileId::of(&self.path).map_err(|e| self.freeze(format!("unavailable: {}", plain_io(&e))))
     }
 
     /// The file at the path, or along the local route, walked to as `check` walks to it, against the identity and
@@ -1708,6 +1708,14 @@ mod tests {
         let refused = rx.recv_timeout(std::time::Duration::from_secs(5));
         fs::remove_file(&path).unwrap();
         assert_eq!(refused, Ok(true), "a FIFO must be refused, not opened (an open blocks)");
+    }
+
+    #[test]
+    fn a_file_gone_from_its_path_freezes_in_plain_words() {
+        let path = temp_file("gone-plain", b"abc\n");
+        let doc = Document::open(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert!(matches!(doc.read(1, 0, 4), Err(DocError::Frozen(why)) if why == "unavailable: file not found"));
     }
 
     #[test]

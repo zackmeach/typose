@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type FormEvent, type ReactNode, type RefObject, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { FocusScope } from 'react-aria'
 import { Button, Dialog, DialogTrigger, Heading, Menu, MenuItem, MenuTrigger, Modal, ModalOverlay, Popover, Tab, TabList, TabPanel, Tabs } from 'react-aria-components'
 import { MAX_PRINT_PAGES, type CapturedLocation, type CsvInfo, type CsvOptions, type HandoffSubject, type Hello, type Limits, type MdBuild, type Methods, type Opened, type SurfaceRef, type ViewRef } from '../shared/protocol'
@@ -94,7 +94,15 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
   const startShown = snapshot.tabs.length ? start : undefined // a card with no file shows Start already
   const [card, setCardState] = useState<Card>({ kind: 'connecting' })
   const [limits, setLimits] = useState<Limits | null>(null)
-  const [workspaceNotice, setWorkspaceNotice] = useState('')
+  // The card's notice belongs to the tab selected when it was set: it shows only there, and that tab's next open clears it.
+  const [cardNotice, setCardNotice] = useState<{ tab: TabId | null; text: string; lens?: true }>({ tab: null, text: '' })
+  const setWorkspaceNotice = useCallback((text: string) => setCardNotice({ tab: workspace.getSnapshot().selected ?? null, text }), [workspace])
+  // A lens's notice fills an empty slot, another tab's notice or an earlier lens notice; it never replaces this tab's own.
+  const setLensNotice = useCallback((text: string) => setCardNotice(n => {
+    const tab = workspace.getSnapshot().selected ?? null
+    return n.text && n.tab === tab && !n.lens ? n : { tab, text, lens: true }
+  }), [workspace])
+  const workspaceNotice = cardNotice.tab === (snapshot.selected ?? null) ? cardNotice.text : ''
   const handOffNotice = useHandOffNotice(setWorkspaceNotice)
   const closed = shared.closed
   const navigating = useRef(false)
@@ -776,7 +784,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       if (current?.card.kind !== 'open' || current.card.opened.doc !== opened.doc || current.card.opened.gen !== opened.gen) {
         void core.call('deactivateActivation', { surface: surface.current!, activationId }).catch(() => false); return
       }
-      show(id, opened, current, rawBytes, undefined, retired)
+      show(id, opened, current, rawBytes, undefined, retired, true)
     } catch (e) {
       if (!workspace.selected(selection) || e instanceof CoreCallError && e.code === 'CoreGone') return
       if (e instanceof CoreCallError && e.code === 'Memory') activationFailed.current.add(id)
@@ -850,7 +858,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       if (previous) closeNative(previous)
       const tab = workspace.tab(ticket.tab)!
       if (workspace.selected(selection)) show(ticket.tab, opened, tab, rawBytes, undefined, retired)
-      else if (workspace.getSnapshot().selected === ticket.tab) void selectTab(ticket.tab)
+      else if (workspace.getSnapshot().selected === ticket.tab) { clearNotice(ticket.tab); void selectTab(ticket.tab) }
       else deactivateInactive({ session: ticket.session, doc: opened.doc, gen: opened.gen, view: opened.view })
     } catch (e) {
       if (!workspace.current(ticket) || e instanceof CoreCallError && e.code === 'CoreGone') return
@@ -1153,7 +1161,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         indexed: opened.indexed, atLine, lens: 'raw', csvOptions: source.csvOptions }
       if (!workspace.complete(ticket, tab.key, next)) { deactivateInactive({ session: ticket.session, ...opened }); return } // borrowed document, release only its unpublished view
       if (workspace.selected(selection)) show(id, opened, workspace.tab(id)!, rawBytes, plan)
-      else if (workspace.getSnapshot().selected === id) void selectTab(id)
+      else if (workspace.getSnapshot().selected === id) { clearNotice(id); void selectTab(id) }
       else deactivateInactive({ session: ticket.session, doc: opened.doc, gen: opened.gen, view: opened.view })
     } catch (e) {
       if (!workspace.current(ticket) || e instanceof CoreCallError && e.code === 'CoreGone') return
@@ -1186,8 +1194,12 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     }
   }
 
-  function show(id: TabId, opened: Opened, tab: WorkspaceTab, rawBytes: number, plan?: ReloadReservation, retired = retiredRendered.current): void {
+  /** That tab's notice, and one with no tab, go at the tab's next open. */
+  function clearNotice(id: TabId): void { setCardNotice(n => n.tab === id || n.tab === null ? { tab: null, text: '' } : n) }
+
+  function show(id: TabId, opened: Opened, tab: WorkspaceTab, rawBytes: number, plan?: ReloadReservation, retired = retiredRendered.current, reactivated = false): void {
     activationFailed.current.delete(id)
+    if (!reactivated) clearNotice(id)
     discardRendered()
     const previous = budget.current
     if (!previous || previous.session !== currentSession.current || previous.doc !== opened.doc || !plan || !previous.adopt(opened.gen, opened.reserved, plan, opened.view)) {
@@ -1284,6 +1296,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     navigating.current = true
     setNavigationBusy(true)
     const ownerSession = currentSession.current
+    let note = '' // said once the tab is gone, for the tab then selected
     let captured: CapturedLocation | undefined
     try {
       const l = latest.current.limits
@@ -1299,10 +1312,10 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
             } })
             captured = undefined
           }
-        } else setWorkspaceNotice('Tab closed · memory budget could not retain Reopen history')
-      } else if (abandonPendingHistory) setWorkspaceNotice('Tab closed · Reopen history was not retained while pending work was cancelled')
+        } else note = 'Tab closed · memory budget could not retain Reopen history'
+      } else if (abandonPendingHistory) note = 'Tab closed · Reopen history was not retained while pending work was cancelled'
     } catch (e) {
-      setWorkspaceNotice('Tab closed · cannot retain Reopen history: ' + (e instanceof Error ? e.message : String(e)))
+      note = 'Tab closed · cannot retain Reopen history: ' + (e instanceof Error ? e.message : String(e))
     } finally {
       if (captured) shared.releaseLocation(captured)
       pendingHistoryBytes.current = 0
@@ -1312,7 +1325,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     const selected = workspace.getSnapshot().selected === id
     if (selected) leave()
     const removed = workspace.close(id)
-    if (!removed) return
+    if (!removed) { if (note) setWorkspaceNotice(note); return }
     // Other cards and recently closed locations still own the shared window reservation/metadata queue.
     activationFailed.current.delete(id)
     closeNative(removed)
@@ -1322,6 +1335,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       display(null, { kind: 'empty' })
       if (next) void selectTab(next)
     }
+    if (note) setWorkspaceNotice(note)
     // UI removal commits before a zero workspace share can be released; a held precharge cannot block this.
     releaseEmptyWorkspace()
     window.requestAnimationFrame(() => {
@@ -1490,7 +1504,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
   const host: Omit<LensHostProps, 'mode'> | null = fontLayoutReady && card.kind === 'open' && limits ? {
     core, onFind: setFindController, session, budget: budgetFor(card.opened), retained: rendered, lens, jumpTo, place, hadFocus,
     restoreFocus, atLine: card.atLine, opened: card.opened, name: fileName(card.path), size: card.size ?? card.opened.size, lines: card.lines, indexed: card.indexed,
-    limits, frozen: frozen !== undefined, notice: message => shared.notice(message), onDisposed: disposedView,
+    limits, frozen: frozen !== undefined, notice: setLensNotice, onDisposed: disposedView,
     onFrozen: why => setCard(c => c.kind === 'open' && c.opened === card.opened ? { ...c, frozen: c.frozen ?? why } : c),
     onShowRaw: line => { jumpTo.current = line; onLens('raw') },
     onOpenLocal: (target, path, gesture, tool) => routeLocal(card.opened, target, path, gesture, tool)
@@ -1652,6 +1666,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       copy: copyAction,
       print: printAction,
       handOff: cardHandOff,
+      notice: setWorkspaceNotice,
       switchLens: () => {
         const c = latest.current.card
         if (c.kind !== 'open') return

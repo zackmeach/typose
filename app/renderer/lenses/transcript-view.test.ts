@@ -25,6 +25,7 @@ it("a tool call's path is a link by its text alone: absolute in this system's fo
     'C:\\work\\dir.\\a.md', 'C:\\work\\NUL.md', 'C:\\work\\com1.txt', 'file:///C:/work/a.md'])
     expect(toolPath(path, true), path).toBe(false)
   expect(toolPath('/home/z/work/a.md', false)).toBe(true)
+  for (const path of ['C:\\work\\a.jsonc', 'C:\\work\\run.NDJSON']) expect(toolPath(path, true), path).toBe(true)
   for (const path of ['C:\\work\\a.md', 'C:/work/a.md', '//host/share/a.md', '/home/z/../a.md', '/home/z/a\\b.md', '~/a.md', 'home/a.md'])
     expect(toolPath(path, false), path).toBe(false)
 })

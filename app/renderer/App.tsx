@@ -553,7 +553,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
     try {
       if (gesture.mode === 'peek') {
         if (previewRef.current) {
-          if (previewRef.current.id !== cardId) { setWorkspaceNotice('Close the current preview before opening another'); return false }
+          if (previewRef.current.id !== cardId) { handles.current.get(cardId)?.notice('Close the current preview before opening another'); return false }
           return await handles.current.get(cardId)?.navigateLocal(source, target, path, tool) ?? false
         }
         pendingSplit.current = 32 * 16_384 + (8 << 20)
@@ -580,7 +580,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
     } catch (error) {
       if (freshPreview) previewCloseRequested.current = true
       if (error instanceof CoreCallError && (error.code === 'Frozen' || error.code === 'NotFound')) throw error
-      setWorkspaceNotice('Cannot open local link · ' + String(error))
+      handles.current.get(sourceId)?.notice('Cannot open local link · ' + String(error))
       return false
     } finally {
       pendingSplit.current = 0

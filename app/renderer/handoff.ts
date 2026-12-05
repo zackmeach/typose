@@ -1,11 +1,11 @@
-import { type Dispatch, type SetStateAction, useCallback } from 'react'
+import { useCallback } from 'react'
 import type { HandoffSubject } from '../shared/protocol'
 export { OPEN_WITH, SHOW_IN_FOLDER } from './menu'
 
 export type HandoffKind = 'copy' | 'show' | 'open'
 
 /** What to do with a hand-off's message: `setNotice` shows it. Only a failure has one, and it stays. */
-export function useHandOffNotice(setNotice: Dispatch<SetStateAction<string>>): (message: string) => void {
+export function useHandOffNotice(setNotice: (message: string) => void): (message: string) => void {
   return useCallback((message: string) => { if (message) setNotice(message) }, [setNotice])
 }
 

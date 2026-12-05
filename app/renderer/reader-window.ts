@@ -29,6 +29,8 @@ export interface ReaderHandle {
   print(): void
   switchLens(): void
   handOff(kind: 'copy' | 'show' | 'open'): void
+  /** A notice for the tab selected now: it shows on that tab only. */
+  notice(text: string): void
   captureSession(): Promise<SessionCard | null>
   restoreSession(card: SessionCard): Promise<void>
   capture(): Promise<SavedLocation | null>

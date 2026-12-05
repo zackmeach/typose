@@ -134,8 +134,10 @@ test('offline Markdown extras render securely and offscreen math/diagrams reach 
   // A wiki link has nothing to resolve it; a missing heading or local file is known once following it fails.
   const link = (name: string) => live.win.getByRole('link', { name, exact: true })
   await expect(link('Team roster')).toHaveClass(/md-unresolved/)
-  await expect(link('Team roster')).toHaveAttribute('title', 'Not found: Team roster')
+  await expect(link('Team roster')).toHaveAttribute('title', "Typose doesn't follow wiki links yet")
   expect(await link('Team roster').evaluate(a => getComputedStyle(a).textDecorationStyle)).toBe('dashed')
+  await link('Team roster').click()
+  await expect(live.win.locator('.banner')).toHaveText("Typose doesn't follow wiki links yet")
   await link('Gone').click()
   await expect(link('Gone')).toHaveAttribute('title', 'Not found: #no-such-heading')
   await expect(link('Gone')).toHaveClass(/md-unresolved/)
