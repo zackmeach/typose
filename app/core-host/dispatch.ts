@@ -1171,8 +1171,8 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
       return true
     },
     addRoot: (p): FolderRoot => {
-      if (typeof p.path !== 'string' || p.path.length === 0 || p.path.length > 32_767 || p.path.includes('\0'))
-        throw new Refusal('InvalidParams', 'choose a folder path of at most 32,767 characters', 'path')
+      if (typeof p.path !== 'string' || p.path.length === 0 || p.path.length > 32_767 || p.path.includes('\0') || unpairedSurrogate.test(p.path))
+        throw new Refusal('InvalidParams', 'choose a folder path of at most 32,767 characters, without an unpaired surrogate', 'path')
       if (!addon.captureFolder) throw new Refusal('Unsupported', 'folder browsing is unavailable in this core')
       if (roots.size >= 16) throw new Refusal('Refused', 'at most 16 folders can be open; remove one before adding another')
       const peak = Math.max(rootPeak, roots.size + 1)
@@ -1366,15 +1366,15 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
       })
     },
     networkPath: (p): boolean => {
-      if (typeof p.path !== 'string' || p.path.length === 0 || p.path.length > 32_767 || p.path.includes('\0'))
-        throw new Refusal('InvalidParams', 'path must be a non-empty string of at most 32,767 characters, without NUL', 'path')
+      if (typeof p.path !== 'string' || p.path.length === 0 || p.path.length > 32_767 || p.path.includes('\0') || unpairedSurrogate.test(p.path))
+        throw new Refusal('InvalidParams', 'path must be a non-empty string of at most 32,767 characters, without NUL or an unpaired surrogate', 'path')
       // Without the native test, only the UNC form is known to be a share.
       return addon.networkPath ? addon.networkPath(p.path) : /^[\\/]{2}/.test(p.path)
     },
     open: async (p, req): Promise<Opened> => {
       const [count, bytes] = [int(p, 'count'), int(p, 'bytes')]
-      if (typeof p.path !== 'string' || p.path.length === 0 || p.path.length > 32_767 || p.path.includes('\0'))
-        throw new Refusal('InvalidParams', 'path must be a non-empty string of at most 32,767 characters, without NUL', 'path')
+      if (typeof p.path !== 'string' || p.path.length === 0 || p.path.length > 32_767 || p.path.includes('\0') || unpairedSurrogate.test(p.path))
+        throw new Refusal('InvalidParams', 'path must be a non-empty string of at most 32,767 characters, without NUL or an unpaired surrogate', 'path')
       const surface = requestSurface(p)
       reclaimInactive()
       const pending = take(req, bytes, surface)

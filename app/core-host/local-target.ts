@@ -8,7 +8,7 @@ export const boundedLink = (value: unknown): value is string =>
 /** An unpaired UTF-16 surrogate: with the `u` flag, a valid pair is one code point and never matches. */
 export const unpairedSurrogate = /\p{Cs}/u
 
-/** A decoded path, never a URI. Native code repeats these checks and enforces the source's local capability. */
+/** A decoded path, never a URI. Native code repeats these checks, except for an unpaired surrogate: the addon receives it as U+FFFD, so only this check refuses it. Native code also enforces the source's local capability. */
 export function decodedLocalTarget(target: string, allowRooted = false): boolean {
   if (!boundedLink(target) || target.length === 0 || /[<>"|?*]/.test(target)) return false
   const rooted = /^[\\/]/.test(target)

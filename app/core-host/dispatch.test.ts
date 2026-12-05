@@ -262,6 +262,25 @@ it('a lens other than raw, a bad path and an unknown document are typed errors',
   expect(openDoc).not.toHaveBeenCalled()
 })
 
+it('open, addRoot and networkPath refuse a path with an unpaired surrogate and accept a valid pair', async () => {
+  const captureFolder = vi.fn(() => ({ label: 'x', path: 'C:\\x', root: '1' }))
+  const networkPath = vi.fn(() => false)
+  const native = makeDispatcher({ ...addon, captureFolder, networkPath } as unknown as Addon, 7, () => {})
+  const send = (method: string, path: string) => native({ id: nextId++, method, params: { path, count: 1, bytes: 0 } })
+  for (const path of UNPAIRED) for (const method of ['open', 'addRoot', 'networkPath'])
+    expect(await send(method, path), `${method} ${JSON.stringify(path)}`).toMatchObject({ error: { code: 'InvalidParams', field: 'path' } })
+  expect(openDoc).not.toHaveBeenCalled()
+  expect(captureFolder).not.toHaveBeenCalled()
+  expect(networkPath).not.toHaveBeenCalled()
+  const valid = 'run\u{1F600}.md'
+  expect(await send('open', valid)).toHaveProperty('result')
+  expect(await send('addRoot', valid)).toHaveProperty('result')
+  expect(await send('networkPath', valid)).toEqual(expect.objectContaining({ result: false }))
+  expect(openDoc).toHaveBeenCalledWith(valid)
+  expect(captureFolder).toHaveBeenCalledWith(valid, expect.any(String))
+  expect(networkPath).toHaveBeenCalledWith(valid)
+})
+
 describe('rendered Markdown (plan: Rendered Markdown slice §2.1)', () => {
   it("open and reload report the file's format, as the core decides it", async () => {
     const d = doc as unknown as { format: string }
