@@ -157,7 +157,7 @@ export function FolderSidebar(props: FolderSidebarProps) {
       </div> : null}
       {node.expanded ? <div role="group">
         {node.children?.map(child => nodeView(root, child, level + 1, node.id))}
-        {node.skipped ? <div className="folder-skipped" role="status">{skippedLine(node.skipped)}</div> : null}
+        {node.skipped ? <div className="folder-skipped" role="status" style={{ marginLeft: 8 + level * 16 }}>{skippedLine(node.skipped)}</div> : null}
         {node.loading ? <div className="folder-loading" role="status">Loading…</div> : null}
         {node.hasMore ? <Button className="folder-more" isDisabled={node.loading} onPress={() => props.onMore(root.id, node.id)}>Load more in {node.name}</Button> : null}
       </div> : null}
