@@ -987,9 +987,12 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
   async function openDerived(source: Opened, target: string, resolvedPath: string, tool?: true): Promise<boolean> {
     const l = latest.current.limits, ownerSession = currentSession.current
     if (!l || !surface.current || !recharged.current || closing.current || navigating.current || source.view?.session !== ownerSession) return false
-    // Like a manual open of a file already in a tab: select it, open nothing. Only this card's tabs are searched. A tool path's
-    // resolved form is known only after its open, so it is never matched here.
-    const existing = tool ? undefined : workspace.getSnapshot().tabs.find(tab => tab.path === resolvedPath)
+    // Like a manual open of a file already in a tab: select it, open nothing. Only this card's tabs are searched, and only
+    // tabs that are open or that a manual open would find: a restart leaves a link's tab a dead 'reselect:' or gone card.
+    // A tool path's resolved form is known only after its open, and a non-Markdown source (a transcript) passes its own
+    // path, so neither is matched here.
+    const existing = tool || source.format !== 'markdown' ? undefined : workspace.getSnapshot().tabs.find(tab =>
+      tab.path === resolvedPath && (tab.card.kind === 'open' || tab.key === manualKey(tab.path)))
     if (existing) { void selectTab(existing.id); return true }
     navigate(l)
     let candidate: Opened | undefined

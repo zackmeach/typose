@@ -2,7 +2,7 @@ import { expect } from '@playwright/test'
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { FIXTURES, type TestHooks, debugStats, finish, fixture, launch, runCommand, sparseFixture, stubOpenDialog, test, waitOpen } from './app'
+import { FIXTURES, type TestHooks, debugStats, finish, fixture, launch, runCommand, sparseFixture, stubOpenDialog, test, waitOpen, waitRendered } from './app'
 import { emptySession } from '../app/shared/session'
 
 test('actual restart preserves cards, selected tabs, lenses and anchors, and keeps missing locations visible', async () => {
@@ -153,6 +153,25 @@ test('native-derived capture remains a reselect record across an actual restart'
   const resumed = await launch({ userData: live.userData })
   await expect(resumed.win.getByText('The source must be selected again after restart', { exact: false })).toBeVisible({ timeout: 30_000 })
   await expect(resumed.win.getByRole('heading', { name: 'Native derived target' })).toHaveCount(0)
+  expect(resumed.pageErrors).toEqual([])
+  expect(await finish(resumed)).toEqual({ code: 0, signal: null })
+})
+
+test('after a restart, Ctrl+click on a link whose old tab is a dead reselect tab opens the file live', async () => {
+  test.skip(process.platform !== 'win32', 'local capability backend is currently Windows-only')
+  fixture('session-dead-tab-target.md', '# Dead tab target\n')
+  const source = fixture('session-dead-tab-source.md', '# Dead tab source\n\n[Target](session-dead-tab-target.md)\n')
+  const live = await launch({ file: source })
+  await expect(live.win.getByRole('link', { name: 'Target', exact: true })).toBeVisible({ timeout: 30_000 })
+  await live.win.getByRole('link', { name: 'Target', exact: true }).click({ modifiers: ['Control'] })
+  await expect(live.win.getByRole('heading', { name: 'Dead tab target' })).toBeVisible()
+  expect(await finish(live, true)).toEqual({ code: 0, signal: null })
+  const resumed = await launch({ userData: live.userData })
+  await expect(resumed.win.getByText('The source must be selected again after restart', { exact: false })).toBeVisible({ timeout: 30_000 })
+  await resumed.win.getByRole('tab', { name: 'session-dead-tab-source.md', exact: true }).click()
+  await waitRendered(resumed.win)
+  await resumed.win.getByRole('link', { name: 'Target', exact: true }).click({ modifiers: ['Control'] })
+  await expect(resumed.win.getByRole('heading', { name: 'Dead tab target' })).toBeVisible()
   expect(resumed.pageErrors).toEqual([])
   expect(await finish(resumed)).toEqual({ code: 0, signal: null })
 })
