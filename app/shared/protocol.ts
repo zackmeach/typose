@@ -361,6 +361,12 @@ export const MAX_DROP = 256
  *  `MAX_DROP` items, this many, and opens none. */
 export interface DroppedPaths { files: string[]; folders: string[]; refused: string[]; tooMany?: number }
 
+/** The most memory a diagram's drawing process may reach before main stops it (main/draw.ts). The page pays it while a
+ *  draw is in flight. */
+export const DRAW_MEMORY = 512 << 20
+/** A draw's answer: the `src` of the frame Mermaid drew, for the page to check, or why the source is kept. */
+export type DrawResult = { ok: true; src: string } | { ok: false; problem: string }
+
 /** What the preload forwards from main to the page, with `window.postMessage` to its own origin. */
 export type MainMessage = { type: 'core-port'; session: number } | { type: 'core-gone'; session: number }
 
@@ -405,6 +411,8 @@ export interface TyposeApi {
   writeClipboardText(text: string, token: string): Promise<boolean>
   /** Opens the OS print dialog for a bounded, plain-text document built after the user chooses a range. */
   printDocument(title: string, blocks: PrintNode[], pages: number, confirmed: boolean): Promise<PrintDocumentResult>
+  /** Mermaid draws `source` in main's drawing process, in a container `width` px wide. */
+  drawDiagram(source: string, width: number): Promise<DrawResult>
   /** A startup mark at a wall-clock time (ms); main records it only under the TYPOSE_MARKS hook (plan C8). */
   mark(name: StartupMark, t: number): void
   /** Called once, when main has shown the window; main only tells the page under the TYPOSE_MARKS hook (plan C8). */

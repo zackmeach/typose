@@ -11,7 +11,7 @@ const slider = (win: Page) => win.getByRole('slider', { name: 'Width' })
 test('the Width slider moves the reading column as it slides, saves once the slide ends, and the width survives a relaunch', async () => {
   const source = ['# Reading width', '', ...Array.from({ length: 4 }, (_, i) => [`## Part ${i + 1}`, '', 'Invented words for a column that wraps at any width. '.repeat(12), '']).flat()].join('\n')
   const live = await launch({ file: fixture('reading-width.md', source) })
-  await live.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 900))
+  await (await live.app.browserWindow(live.win)).evaluate(w => w.setSize(1400, 900))
   await expect(live.win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 30_000 })
   const column = live.win.locator('.md-column')
   const measure = () => column.evaluate(el => Number.parseFloat(getComputedStyle(el).maxWidth))
@@ -54,7 +54,7 @@ test('Raw caps wrapped text at the reading width, centred, wraps again when it c
   const text = Array.from({ length: 1500 }, (_, i) => `${String(i + 1).padStart(9, '0')} ${words}`).join('\n') + 'THE END\n'
   const live = await launch({ file: fixture('reading-width.txt', text) })
   const { win } = live
-  await live.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 900))
+  await (await live.app.browserWindow(live.win)).evaluate(w => w.setSize(1400, 900))
   await waitOpen(win)
   await waitIndexed(win)
   await expect(slider(win)).toBeHidden() // Wrap lines is off: no cap, no slider

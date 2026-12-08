@@ -26,13 +26,12 @@ async function placed() {
   const l = await launch()
   const { app, win } = l
   await expect(win.getByRole('button', { name: /^Open file…/ })).toBeVisible()
-  await app.evaluate(({ BrowserWindow, screen }) => {
-    const w = BrowserWindow.getAllWindows()[0]
+  await app.evaluate(({ screen }, w) => {
     const area = screen.getPrimaryDisplay().workArea
     w.setBounds({ x: area.x + 40, y: area.y + 40, width: 900, height: 600 })
     w.setAlwaysOnTop(true)
-  })
-  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible())).toBe(true)
+  }, await app.browserWindow(win))
+  await expect.poll(async () => (await app.browserWindow(win)).evaluate(w => w.isVisible())).toBe(true)
   await expect.poll(() => win.evaluate(() => innerWidth)).toBe(900)
   const overlay = await win.evaluate(() => (navigator as unknown as { windowControlsOverlay: { getTitlebarAreaRect(): DOMRect } }).windowControlsOverlay.getTitlebarAreaRect().toJSON() as DOMRect)
   const button = (900 - overlay.x - overlay.width) / 3
@@ -51,7 +50,7 @@ async function placed() {
   return { l, overlay, points }
 }
 
-const maximized = (l: Launched) => l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMaximized())
+const maximized = async (l: Launched) => (await l.app.browserWindow(l.win)).evaluate(w => w.isMaximized())
 
 test('Windows: the bar is the window’s caption except its controls, the caption buttons are WCO’s, and a double click on the bar maximizes', async () => {
   test.skip(process.platform !== 'win32', 'WCO is the Windows title bar (spec §9)')
@@ -89,7 +88,7 @@ test('Windows, real input: dragging the bar moves the window, and double-clickin
   // Real input goes to whatever is under the cursor; win-input.ps1 checks again before every press.
   const reach = await reaches(app, p.bar)
   test.skip(!reach.reached, `real input can't reach the window: ${reach.under} is over its bar`)
-  const bounds = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds())
+  const bounds = async () => (await app.browserWindow(l.win)).evaluate(w => w.getBounds())
   const before = await bounds()
   await realMouse(app, 'drag', [p.bar, { x: p.bar.x + 60, y: p.bar.y + 40 }])
   const after = await bounds()
@@ -111,7 +110,7 @@ test('macOS: the traffic lights are centred in the 40 px bar, which has no menu 
   const { app, win } = l
   await waitOpen(win)
   // AppKit's window buttons are 14 px tall: centred in 40 px, they start 13 px down. Spike A placed them there.
-  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getWindowButtonPosition())).toEqual({ x: 14, y: (40 - 14) / 2 })
+  expect(await (await app.browserWindow(win)).evaluate(w => w.getWindowButtonPosition())).toEqual({ x: 14, y: (40 - 14) / 2 })
   expect((await win.locator('.titlebar').boundingBox())!.height).toBe(40)
   await expect(win.getByRole('menubar')).toHaveCount(0)
   await expect(win.getByRole('button', { name: 'Start page', exact: true })).toHaveCount(0)
@@ -166,7 +165,7 @@ test('Electron’s default menu is gone: Force Reload and its other accelerators
   await win.evaluate(() => Object.assign(window, { pageLifetime: 'the first page' }))
   // With the OS's focus and the bar allowed to show, a live menu's accelerators answer: the control below shows it.
   await osFocus(l)
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setMenuBarVisibility(true))
+  await (await app.browserWindow(win)).evaluate(w => w.setMenuBarVisibility(true))
   // Positive control: here and now, a menu's accelerator is reached. A throwaway menu counts Force Reload's key; then,
   // gone again as main leaves it, the same key and the default menu's others do nothing.
   const presses = () => app.evaluate(() => (globalThis as { controlPresses?: number }).controlPresses ?? 0)
@@ -185,10 +184,7 @@ test('Electron’s default menu is gone: Force Reload and its other accelerators
   expect(await presses()).toBe(1)
   expect(await lifetime(l)).toBe('the first page')
   expect(
-    await app.evaluate(({ BrowserWindow }) => {
-      const w = BrowserWindow.getAllWindows()[0]
-      return { devTools: w.webContents.isDevToolsOpened(), zoom: w.webContents.getZoomFactor(), fullScreen: w.isFullScreen() }
-    })
+    await (await app.browserWindow(win)).evaluate(w => ({ devTools: w.webContents.isDevToolsOpened(), zoom: w.webContents.getZoomFactor(), fullScreen: w.isFullScreen() }))
   ).toEqual({ devTools: false, zoom: 1, fullScreen: false })
   // Select All and Copy use the document source, including text outside the mounted viewport.
   const copied = await recordClipboard(app)
@@ -324,7 +320,7 @@ test('in the smallest window the menu names neither wrap nor shrink, and the tit
   const sizes = () => win.getByRole('menubar').getByRole('menuitem').evaluateAll((els) => els.map((el) => [el.getBoundingClientRect().width, el.getBoundingClientRect().height]))
   const wide = await sizes()
   // Brief §9's minimum window.
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(720, 480)) // Linux's frame is outside it
+  await (await app.browserWindow(win)).evaluate(w => w.setContentSize(720, 480)) // Linux's frame is outside it
   await expect.poll(() => win.evaluate(() => innerWidth)).toBe(720)
   expect(await sizes()).toEqual(wide)
   const title = win.locator('.titlebar .title')

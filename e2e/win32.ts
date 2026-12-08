@@ -26,8 +26,9 @@ export interface UiaNode {
 /** Every node of `tree`, depth first. */
 export const uiaNodes = (tree: UiaNode): UiaNode[] => [tree, ...(tree.children ?? []).flatMap(uiaNodes)]
 
-const handle = (app: ElectronApplication): Promise<string> =>
-  app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getNativeWindowHandle().readBigUInt64LE(0).toString())
+// The app window: launch's page is the app's first window (main's drawing window comes later, on a diagram).
+const handle = async (app: ElectronApplication): Promise<string> =>
+  (await app.browserWindow(await app.firstWindow())).evaluate(w => w.getNativeWindowHandle().readBigUInt64LE(0).toString())
 
 /** The window's UI Automation tree, as Narrator reads it. */
 export async function uiaTree(app: ElectronApplication): Promise<UiaNode> {
@@ -35,13 +36,12 @@ export async function uiaTree(app: ElectronApplication): Promise<UiaNode> {
 }
 
 /** Physical screen points, as `x,y;x,y`, for points in the page. */
-const onScreen = (app: ElectronApplication, points: Point[]): Promise<string> =>
-  app.evaluate(({ BrowserWindow, screen }, points) => {
-    const w = BrowserWindow.getAllWindows()[0]
+const onScreen = async (app: ElectronApplication, points: Point[]): Promise<string> =>
+  app.evaluate(({ screen }, { w, points }) => {
     const zoom = w.webContents.getZoomFactor()
     const c = w.getContentBounds()
     return points.map((p) => screen.dipToScreenPoint({ x: Math.round(c.x + p.x * zoom), y: Math.round(c.y + p.y * zoom) })).map((p) => `${p.x},${p.y}`).join(';')
-  }, points)
+  }, { w: await app.browserWindow(await app.firstWindow()), points })
 
 /** Windows' hit-test answers (WM_NCHITTEST). */
 export const HT = { CLIENT: 1, CAPTION: 2, MINBUTTON: 8, MAXBUTTON: 9, CLOSE: 20 }

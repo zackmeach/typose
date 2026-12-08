@@ -201,7 +201,7 @@ test('a second-instance open while Settings shows closes it and shows the opened
   const settings = win.getByRole('dialog', { name: 'Settings', exact: true })
   await expect(settings).toBeVisible()
   // main's second-instance handler sends exactly this for a path named on a later command line.
-  await app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), second)
+  await (await app.browserWindow(win)).evaluate((w, path) => w.webContents.send('open-path', path), second)
   await expect(settings).toHaveCount(0)
   await expect(win.getByRole('tab', { name: 'open-paths-settings-b.txt' })).toHaveAttribute('aria-selected', 'true')
   await win.keyboard.press('ControlOrMeta+K')
@@ -392,7 +392,7 @@ test('Raw wraps a 10,000-character line and CJK to the card when Wrap lines is o
   await win.keyboard.press('Escape')
 
   // A narrower window wraps again, narrower.
-  await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 700))
+  await (await l.app.browserWindow(l.win)).evaluate(w => w.setSize(900, 700))
   await goTo(2)
   await expect.poll(async () => (await texts(1))[0]?.length).toBeLessThan(whole)
   await expect.poll(overflow).toBeLessThanOrEqual(0)

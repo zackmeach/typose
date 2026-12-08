@@ -210,7 +210,7 @@ test('the bridge refuses paths Typose never held, other sessions’ documents, a
   const calls = await shellCalls(l.app)
   if (!windows) {
     await expect(win.getByRole('tab')).toHaveCount(1) // the page is listening once the launch's file has a tab
-    await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), device)
+    await (await l.app.browserWindow(l.win)).evaluate((w, path) => w.webContents.send('open-path', path), device)
   }
   await expect(win.getByRole('tab')).toHaveCount(2)
   // Each call carries a real click's gesture, so what refuses it is the subject.

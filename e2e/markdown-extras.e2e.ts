@@ -1,7 +1,8 @@
 import { type Page, expect } from '@playwright/test'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { HOSTILE_HTML, HOSTILE_MERMAID, HOSTILE_TEX, MATH_BOMB, MATH_BOMB_3 } from '../app/renderer/math/hostile'
-import { FIXTURES, type Launched, type TestHooks, assertNetLog, finish, fixture, launch, quiet, test, waitIndexed } from './app'
+import { APP_DIR, FIXTURES, type Launched, type TestHooks, assertNetLog, finish, fixture, launch, quiet, test, waitIndexed } from './app'
 import { processMemory } from './memory'
 
 /**
@@ -102,16 +103,16 @@ test('offline Markdown extras render securely and offscreen math/diagrams reach 
   await live.win.locator('.md-outline summary').click()
   await expect(live.win.getByRole('navigation', { name: 'Document outline' }).getByRole('button', { name: 'Offscreen math' })).toBeVisible()
   await live.win.locator('.md-outline summary').click()
-  await live.app.evaluate(({ BrowserWindow }) => {
+  await (await live.app.browserWindow(live.win)).evaluate(w => {
     const state = globalThis as unknown as { richPrint?: { math: number; namespace: string | null; images: number; external: number; text: string } }
-    const proto = Object.getPrototypeOf(BrowserWindow.getAllWindows()[0].webContents)
+    const proto = Object.getPrototypeOf(w.webContents)
     const original = proto.printToPDF
     proto.printToPDF = async function (options: unknown) {
       state.richPrint = await this.executeJavaScript(`({math:document.querySelectorAll('math').length,namespace:document.querySelector('math')?.namespaceURI,images:document.images.length,external:document.querySelectorAll('[href],[src^="http"],iframe,script').length,text:document.body.textContent})`)
       return original.call(this, options)
     }
   })
-  await live.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('command', 'print'))
+  await (await live.app.browserWindow(live.win)).evaluate(w => w.webContents.send('command', 'print'))
   const sheet = live.win.getByRole('dialog', { name: 'Print markdown-extras.md' })
   await sheet.getByRole('radio', { name: 'All' }).check()
   await sheet.getByRole('button', { name: 'Continue to print…' }).click()
@@ -168,6 +169,39 @@ test('every hostile Mermaid diagram type and hostile TeX settle in script-less f
   expect(frames.length).toBeGreaterThan(0)
   expect(frames.every(Boolean)).toBe(true)
   expect(live.win.url()).toContain('typose://')
+  expect(live.pageErrors).toEqual([])
+  await finish(live)
+  expect(assertNetLog(netlog)).toContain('PASS: no Chromium network-stack activity')
+})
+
+test('a diagram that never finishes drawing is stopped at its time or memory, its process ends, the window answers meanwhile, and the next diagram draws', async () => {
+  // The test-hooks build's two draws that never end (mermaid/draw.ts): one spins, one keeps 160 MiB more each second.
+  const holds = (out: string, name: string) => readdirSync(join(APP_DIR, out), { recursive: true, withFileTypes: true })
+    .some(entry => entry.isFile() && readFileSync(join(entry.parentPath, entry.name)).includes(name))
+  for (const name of ['typose-test-draw-spin', 'typose-test-draw-grow']) {
+    expect(holds('out-hooks', name), name).toBe(true) // the search works
+    expect(holds('out', name), name).toBe(false)
+  }
+  const source = ['# Stops', '', ...['typose-test-draw-spin', 'typose-test-draw-grow', 'flowchart LR\n  A --> B'].flatMap(diagram => ['```mermaid', diagram, '```', ''])].join('\n')
+  const netlog = join(FIXTURES, 'markdown-extras-stops.netlog.json')
+  const live = await launch({ file: fixture('markdown-extras-stops.md', source), netlog, hooks: true })
+  const stop = await responsiveness(live.win)
+  await expect(live.win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 60_000 })
+  const diagrams = live.win.locator('.md-diagram')
+  await expect(diagrams.nth(0).locator('.problem')).toHaveAttribute('title', 'Diagram source kept · stopped after 5 s', { timeout: 30_000 })
+  await expect(diagrams.nth(1).locator('.problem')).toHaveAttribute('title', 'Diagram source kept · stopped at 512 MiB', { timeout: 30_000 })
+  await expect(diagrams.nth(2).locator('iframe')).toHaveAttribute('sandbox', '', { timeout: 30_000 })
+  const { worstRoundTrip } = await stop()
+  console.log(`stopped draws: worst eval round-trip ${worstRoundTrip} ms`)
+  if (quiet('win32', 'linux')) expect(worstRoundTrip).toBeLessThan(1000) // see the math-bombs test
+  // Each stop ended a process of its own, not the app window's, and that process is gone.
+  const stops = await live.app.evaluate(() => (globalThis as unknown as { typoseDrawStops: { reason: string; pid: number }[] }).typoseDrawStops)
+  expect(stops.map(({ reason }) => reason)).toEqual(['time', 'memory'])
+  const appPid = await (await live.app.browserWindow(live.win)).evaluate(w => w.webContents.getOSProcessId())
+  for (const { pid } of stops) {
+    expect(pid).not.toBe(appPid)
+    expect(() => process.kill(pid, 0)).toThrow()
+  }
   expect(live.pageErrors).toEqual([])
   await finish(live)
   expect(assertNetLog(netlog)).toContain('PASS: no Chromium network-stack activity')

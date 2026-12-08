@@ -645,7 +645,7 @@ test('a Transcript page’s images are charged to it and released when it’s re
     URL.createObjectURL = object => { const url = create(object); state.blobs.add(url); return url }
     URL.revokeObjectURL = url => { state.blobs.delete(url); revoke(url) }
   })
-  await live.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), file)
+  await (await live.app.browserWindow(live.win)).evaluate((w, path) => w.webContents.send('open-path', path), file)
   const card = win.getByRole('region', { name: 'Reader card 1' }), image = card.locator('.transcript-image[data-loaded] > img')
   // What the renderer holds reserved for its one document's view, and its live Blob URLs.
   const held = async () => (await debugStats(win)).surfaces!.bytes
@@ -723,7 +723,7 @@ test('a page shown while the page it replaced still holds the core’s two image
     }
   })
   const prepares = () => win.evaluate(() => (window as unknown as { prepares: number }).prepares)
-  await live.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), file)
+  await (await live.app.browserWindow(live.win)).evaluate((w, path) => w.webContents.send('open-path', path), file)
   const card = win.getByRole('region', { name: 'Reader card 1' })
   await expect(card.getByText('1–20 of 21', { exact: true })).toBeVisible({ timeout: 30_000 })
   await expect.poll(() => win.evaluate(() => (window as unknown as { held: unknown[] }).held.length)).toBe(2)
@@ -766,7 +766,7 @@ test('a page shown again after another tab waits for the loads it left holding t
     }
   })
   const prepares = () => win.evaluate(() => (window as unknown as { prepares: number }).prepares)
-  const open = (path: string) => live.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), path)
+  const open = async (path: string) => (await live.app.browserWindow(live.win)).evaluate((w, path) => w.webContents.send('open-path', path), path)
   const tab = (name: string) => win.locator('.file-pill', { has: win.locator('.file-tab-name', { hasText: name }) })
   const card = win.getByRole('region', { name: 'Reader card 1' })
   await open(other)

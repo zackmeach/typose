@@ -68,10 +68,9 @@ export const test = base.extend<{ finishLaunches: void }>({
           await l.win.screenshot({ path: testInfo.outputPath(`failure-${at}.png`), timeout: 5000 }).catch(() => {})
           const probe = l.win.evaluate(() => ({ inner: [innerWidth, innerHeight], screen: [screen.width, screen.height], ratio: devicePixelRatio, focus: document.hasFocus() }))
           const page = await Promise.race([probe, new Promise<string>((ok) => setTimeout(() => ok('timed out after 5 s'), 5000))]).catch((e: unknown) => String(e))
-          const main = await l.app.evaluate(({ BrowserWindow, screen }) => {
-            const w = BrowserWindow.getAllWindows()[0]
+          const main = await l.app.browserWindow(l.win).then(handle => l.app.evaluate(({ screen }, w) => {
             return { bounds: w?.getBounds(), content: w?.getContentBounds(), focused: w?.isFocused(), workArea: screen.getPrimaryDisplay().workArea, scale: screen.getPrimaryDisplay().scaleFactor }
-          }).catch((e: unknown) => String(e))
+          }, handle)).catch((e: unknown) => String(e))
           writeFileSync(testInfo.outputPath(`failure-${at}.json`), JSON.stringify({ page, main }, null, 2))
         }
       }
@@ -107,6 +106,8 @@ export async function launch(opts: { file?: string | string[]; userData?: string
     else proc.once('exit', (code, signal) => ok({ code, signal }))
   })
   const pid = await app.evaluate(() => process.pid)
+  // The app window is the first: main makes its drawing window (app/main/draw.ts) only once this page asks for a diagram.
+  // Main-side code finds it through `app.browserWindow(win)`, never by its place in `BrowserWindow.getAllWindows()`.
   const win = await app.firstWindow().catch(async (e: unknown) => {
     // Killed, so it can't hold up the worker's teardown, as twice in main-macos run 40067408502; and its evidence kept.
     // Only while it runs: once it has exited, its pid may be another process's.
@@ -195,11 +196,11 @@ export function dumps(userData: string): string[] {
  * UIA's keyboard focus, need it to be able to fail (PR 7's review).
  */
 export async function osFocus(l: Launched): Promise<void> {
-  await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus())
+  const appWindow = await l.app.browserWindow(l.win)
+  await appWindow.evaluate(w => w.focus())
   await expect
     .poll(() =>
-      l.app.evaluate(({ BrowserWindow }) => {
-        const w = BrowserWindow.getAllWindows()[0]
+      appWindow.evaluate(w => {
         return w.isFocused() && w.webContents.isFocused()
       })
     )
@@ -208,10 +209,10 @@ export async function osFocus(l: Launched): Promise<void> {
 
 /** A key as the OS delivers it, through the page and then a menu's accelerators. Playwright's keyboard goes through
  *  CDP, which never reaches the accelerators. */
-export const pressAsOS = (l: Launched, keyCode: string, modifiers: ('control' | 'meta' | 'shift')[]) =>
-  l.app.evaluate(
-    ({ BrowserWindow }, { keyCode, modifiers }) => {
-      const contents = BrowserWindow.getAllWindows()[0].webContents
+export const pressAsOS = async (l: Launched, keyCode: string, modifiers: ('control' | 'meta' | 'shift')[]) =>
+  (await l.app.browserWindow(l.win)).evaluate(
+    (w, { keyCode, modifiers }) => {
+      const contents = w.webContents
       for (const type of ['keyDown', 'char', 'keyUp'] as const)
         if (type !== 'char' || keyCode.length === 1) contents.sendInputEvent({ type, keyCode: type === 'char' ? keyCode.toLowerCase() : keyCode, modifiers })
     },
@@ -398,7 +399,7 @@ export async function expectReleasedDocuments(win: Page): Promise<void> {
   if (!owner) throw new Error('Expected an owned Electron window')
   // Some probes initiate Close through a synchronous input hook. Wait until its history entry is published.
   await expect(win.locator('.file-tab')).toHaveCount(0)
-  await owner.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('command', 'clear-closed'))
+  await (await owner.app.browserWindow(win)).evaluate(w => w.webContents.send('command', 'clear-closed'))
   await expect.poll(async () => {
     const stats = await debugStats(win, { gc: true })
     return { docs: stats.docs, jobs: stats.jobs, tasks: stats.tasks, handles: stats.handles, saved: stats.saved.tickets,

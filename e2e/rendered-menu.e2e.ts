@@ -428,7 +428,7 @@ test('Print pressed while a save draws waits for it: the save keeps its charge w
   await saved('printed.png', async () => {
     await saveDiagram()
     await expect.poll(async () => (await samples()).at(-1)?.charge).toBeGreaterThan(0)
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('command', 'print'))
+    await (await app.browserWindow(win)).evaluate(w => w.webContents.send('command', 'print'))
     const sheet = card.getByRole('dialog', { name: 'Print rendered-menu-chain-print.md' })
     await sheet.getByRole('button', { name: 'Continue to print…' }).click()
     // It waits, and says it is preparing, while the save still draws.

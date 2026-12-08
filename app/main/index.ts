@@ -1,5 +1,5 @@
 import { BrowserWindow, Menu, MessageChannelMain, app, clipboard, crashReporter, dialog, ipcMain, protocol, screen, session, shell, systemPreferences, utilityProcess } from 'electron'
-import type { IpcMainInvokeEvent, MenuItemConstructorOptions, WebContents } from 'electron'
+import type { IpcMainInvokeEvent, MenuItemConstructorOptions, Session, WebContents } from 'electron'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
 import { readFile, stat, writeFile } from 'node:fs/promises'
@@ -19,6 +19,7 @@ import { COMMANDS, MENUS } from '../shared/commands'
 import { addonTarget } from '../shared/addon-target'
 import { MAX_PRINT_PDF_BYTES, physicalPageCount, validatePrintDocument } from './print-validation'
 import { printWithDialog, spoolKeeper } from './print-dialog'
+import { DRAW_PARTITION, drawJobs } from './draw'
 
 const mainStart = Date.now() // plan C8's first startup mark: read now, written once the hook is set up below
 
@@ -40,6 +41,9 @@ const fontDelay = __TEST_HOOKS__ ? envWhole('TYPOSE_TEST_DELAY_FONTS', process.e
 const readDelay = __TEST_HOOKS__ ? envWhole('TYPOSE_TEST_READ_DELAY', process.env.TYPOSE_TEST_READ_DELAY, 'ms') : 0
 // Plan C1's budget override, for the test-hooks addon: the ledger's limit in bytes, in place of a quarter of RAM.
 const budget = __TEST_HOOKS__ ? envWhole('TYPOSE_TEST_BUDGET', process.env.TYPOSE_TEST_BUDGET, 'bytes') : 0
+// The test-hooks build records each stop of a draw (draw.ts) for e2e: `globalThis.typoseDrawStops`.
+const drawStops: { reason: 'time' | 'memory'; pid: number }[] = []
+if (__TEST_HOOKS__) (globalThis as { typoseDrawStops?: typeof drawStops }).typoseDrawStops = drawStops
 let titlebarPainted: () => void = () => {}
 
 // No proxy resolution at all: with Windows' "Automatically detect settings" on, Chromium otherwise runs WPAD
@@ -94,10 +98,19 @@ app.on('open-file', (event, path) => {
   deliver(path)
 })
 
-function serveApp(): void {
+/**
+ * Every session a page loads in, the app page's and the drawing page's (draw.ts), gets the same: the spellchecker off,
+ * the app's scheme with its CSP header, the network guard and the permission handlers.
+ */
+function harden(ses: Session, appWindow: () => BrowserWindow): void {
+  // Chromium's hunspell (Linux, and Windows for languages it lacks) loads its dictionaries even with spellcheck off,
+  // and downloads a missing one through a loader the network guard never sees. Point those downloads at our own
+  // scheme, where nothing serves them, before any window exists (spec §7.3).
+  ses.setSpellCheckerDictionaryDownloadURL(`${ORIGIN}/no-dictionaries/`)
+  ses.setSpellCheckerEnabled(false)
   const rendererDir = join(__dirname, '../renderer')
   // Read with fs, not net.fetch: net.fetch(file:) would itself be cancelled by the network guard below.
-  protocol.handle('typose', async (req) => {
+  ses.protocol.handle('typose', async (req) => {
     const file = join(rendererDir, decodeURIComponent(new URL(req.url).pathname))
     if (!file.startsWith(rendererDir + sep)) return new Response('bad path', { status: 400 })
     try {
@@ -108,9 +121,19 @@ function serveApp(): void {
       return new Response('not found', { status: 404 })
     }
   })
-  session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+  ses.webRequest.onBeforeRequest((details, callback) => {
     callback({ cancel: !ALLOWED.test(details.url) })
   })
+  // Electron grants every permission unless a handler says otherwise. Typose refuses them all, in every window and
+  // frame, but the one its page uses: Copy path's navigator.clipboard.writeText and Rendered's Copy image's
+  // navigator.clipboard.write, from the app page (C4's check). Main's own clipboard, dialogs, shell and full screen take no
+  // permission.
+  const allowed = (contents: WebContents | null, permission: string, mainFrame: boolean) => permission === 'clipboard-sanitized-write' &&
+    mainFrame && !!contents && !contents.isDestroyed() && fromMainApp(appWindow(), { sender: contents, senderFrame: contents.mainFrame })
+  ses.setPermissionRequestHandler((contents, permission, callback, details) => callback(allowed(contents, permission, details.isMainFrame)))
+  ses.setPermissionCheckHandler((contents, permission, _origin, details) => allowed(contents, permission, details.isMainFrame))
+  ses.setDevicePermissionHandler(() => false)
+  ses.setDisplayMediaRequestHandler((_request, callback) => callback(null))
 }
 
 /** Plan C7: the core host is respawned at most once in this long. */
@@ -280,23 +303,38 @@ function handle(win: BrowserWindow, channel: string, fn: (...args: unknown[]) =>
 void app.whenReady().then(() => {
   log('ready') // with did-finish-load below, how far a launch whose window never came got (plan C9)
   mark?.('ready')
-  // Chromium's hunspell (Linux, and Windows for languages it lacks) loads its dictionaries even with spellcheck off,
-  // and downloads a missing one through a loader the network guard never sees. Point those downloads at our own
-  // scheme, where nothing serves them, before any window exists (spec §7.3).
-  session.defaultSession.setSpellCheckerDictionaryDownloadURL(`${ORIGIN}/no-dictionaries/`)
-  session.defaultSession.setSpellCheckerEnabled(false)
-  serveApp()
+  for (const ses of [session.defaultSession, session.fromPartition(DRAW_PARTITION)]) harden(ses, () => win)
   const win = createWindow()
-  // Electron grants every permission unless a handler says otherwise. Typose refuses them all, in every window and
-  // frame, but the one its page uses: Copy path's navigator.clipboard.writeText and Rendered's Copy image's
-  // navigator.clipboard.write, from the app page (C4's check). Main's own clipboard, dialogs, shell and full screen take no
-  // permission.
-  const allowed = (contents: WebContents | null, permission: string, mainFrame: boolean) => permission === 'clipboard-sanitized-write' &&
-    mainFrame && !!contents && !contents.isDestroyed() && fromMainApp(win, { sender: contents, senderFrame: contents.mainFrame })
-  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => callback(allowed(contents, permission, details.isMainFrame)))
-  session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => allowed(contents, permission, details.isMainFrame))
-  session.defaultSession.setDevicePermissionHandler(() => false)
-  session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => callback(null))
+  // Diagrams draw in a hidden window of their own (draw.ts), made on the first diagram and closed with this window: a
+  // live one would keep window-all-closed from firing.
+  const drawing = drawJobs({
+    spawn: () => {
+      // On this window's display, whose width C4 lays out to; the job gives Gantt its container's width.
+      const { x, y } = screen.getDisplayMatching(win.getBounds()).workArea
+      const w = new BrowserWindow({ show: false, x, y, webPreferences: { partition: DRAW_PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false } })
+      w.webContents.on('will-navigate', e => e.preventDefault())
+      w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+      let ended = false
+      const gone = new Promise<void>(ok => w.webContents.once('render-process-gone', () => { ended = true; ok() }))
+      return {
+        loaded: w.loadURL(`${ORIGIN}/draw.html`),
+        gone,
+        pid: () => ended || w.isDestroyed() ? undefined : w.webContents.getOSProcessId(),
+        draw: (source64, width) => w.webContents.executeJavaScript(`typoseDraw(${JSON.stringify(source64)}, ${width})`),
+        close: () => { if (!w.isDestroyed()) w.destroy() }
+      }
+    },
+    appPid: () => win.isDestroyed() ? undefined : win.webContents.getOSProcessId(),
+    memory: pid => {
+      const memory = app.getAppMetrics().find(metric => metric.pid === pid)?.memory
+      return memory && 1024 * (process.platform === 'win32' ? memory.privateBytes ?? memory.workingSetSize : memory.workingSetSize)
+    },
+    // SIGKILL, which a POSIX renderer can't catch; on Windows every signal terminates.
+    kill: pid => process.kill(pid, 'SIGKILL'),
+    stopped: __TEST_HOOKS__ ? stop => { drawStops.push(stop) } : undefined
+  })
+  win.on('closed', () => drawing.close())
+  handle(win, 'draw-diagram', (source, width) => drawing.draw(source, width), 2)
   const codec = require(`typose-node/${__TEST_HOOKS__ ? 'hooks/' : ''}typose-node.${addonTarget(process.platform, process.arch)}.node`) as TomlCodec
   const configStore = new ConfigStore(app.getPath('userData'), codec)
   if (sessionStore.snapshot().window?.maximized) win.maximize()

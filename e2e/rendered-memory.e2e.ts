@@ -112,7 +112,7 @@ for (const sampleCase of CASES)
         } catch (e) { sampleError = e }
       })()
       stage = 'initial mount'
-      await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), made.path)
+      await (await l.app.browserWindow(l.win)).evaluate((w, path) => w.webContents.send('open-path', path), made.path)
       await ready()
       const initial = (await stats())!
       expect(initial, 'reserved before anything appends').not.toBeNull()
@@ -201,7 +201,7 @@ for (const sampleCase of CASES)
       if (alternate) {
         stage = 'alternating scripts'
         for (const path of [alternate.path, made.path, alternate.path, made.path]) {
-          await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), path)
+          await (await l.app.browserWindow(l.win)).evaluate((w, path) => w.webContents.send('open-path', path), path)
           await expect(win.locator('.card-name')).toHaveText(path.split(/[\\/]/).pop()!)
           await ready()
           await closeInactive(win)
@@ -212,14 +212,14 @@ for (const sampleCase of CASES)
         }
       }
       stage = 'small Markdown replacement'
-      await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), smallMarkdown)
+      await (await l.app.browserWindow(l.win)).evaluate((w, path) => w.webContents.send('open-path', path), smallMarkdown)
       await expect(win.locator('.card-name')).toHaveText(`memory-small-${slug}.md`)
       await ready()
       await closeInactive(win)
       expect((await stats())!.retiredReserved).toBe(Math.max(2 * final.reserved, final.retiredReserved))
       await stableSample()
       stage = 'text replacement'
-      await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), text)
+      await (await l.app.browserWindow(l.win)).evaluate((w, path) => w.webContents.send('open-path', path), text)
       await expect(win.locator('.card-name')).toHaveText(`memory-text-${slug}.txt`)
       await waitOpen(win)
       await waitIndexed(win)
@@ -234,7 +234,7 @@ for (const sampleCase of CASES)
       await expect(win.getByRole('button', { name: /^Open file…/ })).toBeVisible()
       await expectReleasedDocuments(win)
       stage = 'reopen after Close'
-      await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), smallMarkdown)
+      await (await l.app.browserWindow(l.win)).evaluate((w, path) => w.webContents.send('open-path', path), smallMarkdown)
       await expect(win.locator('.card-name')).toHaveText(`memory-small-${slug}.md`)
       await ready()
       // The settled reopened view is judged; no private-byte bound is asserted while the card is empty.

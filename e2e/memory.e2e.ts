@@ -17,14 +17,13 @@ const cacheStats = (win: Page) => win.evaluate(() => (window as unknown as Hooke
 const ascii64k = () => fixture('ascii-64k.txt', Array.from({ length: 400 }, () => 'a'.repeat(70_000)).join('\n') + '\n')
 
 /** Sets the window's size; returns its content size and the screen's work area, which may hold it smaller. */
-const resize = (l: Launched, width: number, height: number) =>
+const resize = async (l: Launched, width: number, height: number) =>
   l.app.evaluate(
-    ({ BrowserWindow, screen }, [width, height]) => {
-      const w = BrowserWindow.getAllWindows()[0]
+    ({ screen }, { w, width, height }) => {
       w.setSize(width, height)
       return { content: w.getContentSize(), screen: screen.getPrimaryDisplay().workAreaSize }
     },
-    [width, height] as const
+    { w: await l.app.browserWindow(l.win), width, height }
   )
 
 const cp = (c: number) => String.fromCodePoint(c)
@@ -97,7 +96,7 @@ async function layoutGate(s: (typeof SCRIPTS)[number]): Promise<void> {
       })
     else base = await collected()
     // As a second launch would open it (spec §8.1): no dialog.
-    await app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), path)
+    await (await app.browserWindow(win)).evaluate((w, path) => w.webContents.send('open-path', path), path)
     /** Raw at `gen` holds its reservation for its height, as the core does, and every mounted row has its text. */
     const settled = async (gen: string) => {
       await expect(win.locator('.raw-host')).toHaveAttribute('data-gen', gen, { timeout: 30_000 })

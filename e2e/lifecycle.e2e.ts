@@ -27,7 +27,7 @@ test('dump discovery traverses directories, skips directory entries and does not
 test('a window close is a clean quit sequence, exit 0', async () => {
   const l = await launch({ file: file() })
   await waitOpen(l.win)
-  await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
+  await (await l.app.browserWindow(l.win)).evaluate(w => w.close())
   expect(await l.exited).toEqual({ code: 0, signal: null })
   const log = events(l.userData)
   const [before, will, quit] = ['before-quit', 'will-quit', 'quit'].map((e) => log.indexOf(e))
@@ -42,7 +42,7 @@ test('a window close is a clean quit sequence, exit 0', async () => {
 test('forcefullyCrashRenderer() logs render-process-gone with crashed (killed on macOS)', async () => {
   const l = await launch({ file: file() })
   await waitOpen(l.win)
-  await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer())
+  await (await l.app.browserWindow(l.win)).evaluate(w => w.webContents.forcefullyCrashRenderer())
   // Electron reports the forced crash as killed on macOS (main-macos run 39977019396), crashed on Windows and Linux.
   const reason = process.platform === 'darwin' ? 'killed' : 'crashed'
   await expect.poll(() => lifecycle(l.userData).find((r) => r.event === 'render-process-gone')).toMatchObject({ reason })

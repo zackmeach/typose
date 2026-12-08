@@ -139,8 +139,7 @@ test('long breadcrumbs preserve the filename and working lens controls through n
   await expect(win.locator('.card-parent')).toHaveText(parent + ' / ')
   await expect(win.locator('.card-header .open-button')).toHaveCount(0)
   for (const zoom of [1, 2, 0.5]) {
-    await app.evaluate(({ BrowserWindow }, zoom) => {
-      const window = BrowserWindow.getAllWindows()[0]
+    await (await app.browserWindow(win)).evaluate((window, zoom) => {
       window.setSize(720, 800)
       window.webContents.setZoomFactor(zoom)
     }, zoom)

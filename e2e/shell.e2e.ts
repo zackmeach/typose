@@ -6,11 +6,12 @@ import { finish, killCore, launch, lifecycle, osFocus, recordClipboard, test } f
  * Resolves once the error page holds the main frame.
  */
 async function toErrorPage(app: ElectronApplication): Promise<void> {
-  await app.evaluate(async ({ BrowserWindow, session }) => {
+  const appWindow = await app.browserWindow(await app.firstWindow()) // launch's page: main's drawing window comes later, on a diagram
+  await app.evaluate(async ({ session }, w) => {
     session.defaultSession.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !/^(typose|data|blob|devtools):/.test(d.url) || d.url.startsWith('typose://app/index.html') }))
-    await BrowserWindow.getAllWindows()[0].webContents.loadURL('typose://app/index.html').catch(() => {})
-  })
-  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.mainFrame.origin)).toBe('null')
+    await w.webContents.loadURL('typose://app/index.html').catch(() => {})
+  }, appWindow)
+  await expect.poll(() => appWindow.evaluate(w => w.webContents.mainFrame.origin)).toBe('null')
 }
 
 test('the app runs from typose:// and cannot reach the network', async () => {
@@ -66,14 +67,14 @@ test("IPC from Chromium's error page in the app page's place is refused, though 
   expect(await win.evaluate(() => (window as unknown as { typose: { loadSession(): Promise<unknown> } }).typose.loadSession().then(() => 'answered', (e: Error) => e.message)))
     .toBe('answered')
   await toErrorPage(app)
-  const frame = () => app.evaluate(async ({ BrowserWindow }) => {
-    const contents = BrowserWindow.getAllWindows()[0].webContents
+  const frame = async () => (await app.browserWindow(win)).evaluate(async w => {
+    const contents = w.webContents
     return { url: contents.mainFrame.url, origin: contents.mainFrame.origin, page: await contents.executeJavaScript('location.href'), bridge: await contents.executeJavaScript('typeof window.typose') }
   })
   await expect.poll(frame).toEqual({ url: 'typose://app/index.html', origin: 'null', page: 'chrome-error://chromewebdata/', bridge: 'object' })
   // A channel through `handle`, one handled on its own, and one sent: the invoke after the send answers once main has read both.
-  const sent = await app.evaluate(async ({ BrowserWindow }) => {
-    const contents = BrowserWindow.getAllWindows()[0].webContents
+  const sent = await (await app.browserWindow(win)).evaluate(async w => {
+    const contents = w.webContents
     const zoom = contents.getZoomFactor()
     const loadSession = await contents.executeJavaScript('window.typose.loadSession().then(() => "answered", e => e.message)')
     const chromeTheme = await contents.executeJavaScript('window.typose.zoom("in"), window.typose.setChromeTheme(true, "#000000", "#ffffff")')
@@ -90,8 +91,8 @@ test("a respawned core's port is handed to the app page, never to Chromium's err
     const l = await launch()
     const { app, win } = l
     await expect(win.getByRole('button', { name: /^Open file…/ })).toBeVisible()
-    await app.evaluate(({ BrowserWindow }) => {
-      const contents = BrowserWindow.getAllWindows()[0].webContents
+    await (await app.browserWindow(win)).evaluate(w => {
+      const contents = w.webContents
       const posted: { via: string; channel: string; url: string; origin: string }[] = []
       ;(globalThis as unknown as { posted: typeof posted }).posted = posted
       for (const [via, target] of [['webContents', contents], ['frame', contents.mainFrame]] as const) {
@@ -147,7 +148,7 @@ test('the page is refused every permission, asked or checked, but the clipboard 
   // Chromium's error page in the app page's place is refused the clipboard write too, though its frame's URL reads as the
   // app page's. It isn't a secure context, so it has no navigator.clipboard, and the check is all it can ask.
   await toErrorPage(app)
-  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.executeJavaScript("navigator.permissions.query({ name: 'clipboard-write' }).then((s) => s.state)")))
+  expect(await (await app.browserWindow(win)).evaluate(w => w.webContents.executeJavaScript("navigator.permissions.query({ name: 'clipboard-write' }).then((s) => s.state)")))
     .toBe('denied')
   await finish(l)
 })

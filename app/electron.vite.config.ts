@@ -19,7 +19,8 @@ export default defineConfig(({ mode }) => {
       define,
       // Fonts stay files: an inlined data: font (KaTeX's smallest) is refused by the CSP, which has no font-src.
       build: { ...outDir('renderer'), assetsInlineLimit: (file: string) => /\.(woff2?|ttf)$/.test(file) ? false : undefined,
-        rolldownOptions: { input: resolve(__dirname, 'renderer/index.html') } },
+        // The app page, and the page main draws diagrams in (main/draw.ts).
+        rolldownOptions: { input: { index: resolve(__dirname, 'renderer/index.html'), draw: resolve(__dirname, 'renderer/draw.html') } } },
       plugins: [react()]
     }
   }

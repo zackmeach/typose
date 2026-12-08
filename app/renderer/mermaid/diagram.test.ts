@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_BLOCKS, MAX_BLOCK_NESTING, blocksPastBound, groupContainsItself, spacesPastBound } from './diagram'
+import { MAX_BLOCKS, MAX_BLOCK_NESTING, blocksPastBound, groupContainsItself, spacesPastBound } from './draw'
 
 const n = (id: string, parentId?: string) => ({ id, parentId })
 

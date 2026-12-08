@@ -5,8 +5,8 @@ import { rmSync } from 'node:fs'
 import { type Launched, debugStats, expectInfo, fixture, launch, test, waitOpen, waitRendered } from './app'
 
 const ROWS = Array.from({ length: 60 }, (_, i) => JSON.stringify({ ts: '2026-11-01T09:00:00.000Z', type: 'info', msg: `entry ${i + 1}` })).join('\n') + '\n'
-const send = (l: Launched, channel: 'open-path' | 'command', value: string) =>
-  l.app.evaluate(({ BrowserWindow }, { channel, value }) => BrowserWindow.getAllWindows()[0].webContents.send(channel, value), { channel, value })
+const send = async (l: Launched, channel: 'open-path' | 'command', value: string) =>
+  (await l.app.browserWindow(l.win)).evaluate((w, { channel, value }) => w.webContents.send(channel, value), { channel, value })
 /** Holds the page core client's first `method` reply, or its error (or, with `request`, the request before the core
  *  sees it), until `release(win, name)`. Test-hooks build only. */
 const hold = (win: Page, method: string, name: string, request = false) => win.evaluate(({ method, name, request }) => {

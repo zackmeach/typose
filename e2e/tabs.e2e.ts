@@ -6,7 +6,7 @@ import { FIXTURES, type TestHooks, axe, debugStats, expectReleasedDocuments, fin
 import { processMemory } from './memory'
 import { workspaceCharge } from '../app/renderer/workspace-budget'
 
-const open = (l: Awaited<ReturnType<typeof launch>>, path: string) => l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), path)
+const open = async (l: Awaited<ReturnType<typeof launch>>, path: string) => (await l.app.browserWindow(l.win)).evaluate((w, path) => w.webContents.send('open-path', path), path)
 const tab = (win: Page, name: string) => win.getByRole('tab', { name, exact: true })
 
 async function documentAndWorkspaceCache(win: Page): Promise<number> {
