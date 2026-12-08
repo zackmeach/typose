@@ -24,6 +24,10 @@ export function decodedLocalTarget(target: string, allowRooted = false): boolean
   )
 }
 
+/** A link's path part: its href up to the first literal `#`, before any decoding. The fragment, a heading in another
+ *  file, is not used: nothing jumps to it yet. */
+export const withoutFragment = (href: string): string => href.split('#', 1)[0]
+
 /** Decode exactly once. A local href has no query or fragment; same-document fragments resolve separately. */
 export function localTarget(href: string, allowRooted = false): string | null {
   if (!boundedLink(href) || href.includes('?') || href.includes('#')) return null

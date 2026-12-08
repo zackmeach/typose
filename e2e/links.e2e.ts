@@ -38,7 +38,7 @@ test('external links hand off once, while unsafe and missing targets keep the re
   await expect(win.getByRole('link', { name: 'Local', exact: true })).toHaveAttribute('title', process.platform === 'win32' ? 'Not found: other.md' : 'Not opened: other.md')
   if (process.platform === 'win32') {
     await win.getByRole('link', { name: 'Config', exact: true }).click()
-    await expect(win.locator('.banner')).toContainText('local links support only Markdown, TXT, CSV and TSV files')
+    await expect(win.getByRole('link', { name: 'Config', exact: true })).toHaveAttribute('title', 'Not found: link-config.toml')
   }
   expect(await calls()).toHaveLength(3)
   await expect(win.locator('.card-name')).toHaveText('links.md')
@@ -58,17 +58,17 @@ test('a link notice stays with its tab: absent on another tab, back on return, g
   await tab('notice-tab-a.md').click()
   await waitRendered(win)
   await win.getByRole('link', { name: 'Config', exact: true }).click()
-  await expect(win.locator('.banner')).toContainText('local links support only Markdown, TXT, CSV and TSV files')
+  await expect(win.locator('.banner')).toContainText('Cannot open link · file not found')
   await tab('notice-tab-b.md').click()
   await expect(win.locator('.card-name')).toHaveText('notice-tab-b.md')
   await expect(win.locator('.banner')).toHaveCount(0)
   await tab('notice-tab-a.md').click()
   await expect(win.locator('.card-name')).toHaveText('notice-tab-a.md')
-  await expect(win.locator('.banner')).toContainText('local links support only Markdown, TXT, CSV and TSV files')
+  await expect(win.locator('.banner')).toContainText('Cannot open link · file not found')
   // Right after the tab is re-selected its card is still opening, and Reload does nothing until it is open: the Raw
   // click waits for that.
   await win.getByRole('tab', { name: 'Raw', exact: true }).click()
-  await expect(win.locator('.banner')).toContainText('local links support only Markdown, TXT, CSV and TSV files')
+  await expect(win.locator('.banner')).toContainText('Cannot open link · file not found')
   await win.keyboard.press('ControlOrMeta+r')
   await expect(win.locator('.banner')).toHaveCount(0)
   expect(l.pageErrors).toEqual([])

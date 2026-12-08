@@ -51,7 +51,7 @@ import {
   type StructuredRef
 } from '../shared/protocol'
 import { isRecord, isValid } from './numbers'
-import { boundedLink, decodedLocalTarget, localTarget, unpairedSurrogate } from './local-target'
+import { boundedLink, decodedLocalTarget, localTarget, unpairedSurrogate, withoutFragment } from './local-target'
 import { isExecutable } from '../shared/handoff'
 import { structuredChildren, structuredColumns, structuredInfo, structuredRows, transcriptPage, transcriptText, transcriptTools } from './structured-validation'
 import { findNumber, findProgress, sourceHit, sourceHits, csvFindHit, csvFindHits } from './find-validation'
@@ -1621,12 +1621,16 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
         const line = doc.headingLine(gen, fragment)
         return line == null ? { kind: 'inert' } : { kind: 'heading', line }
       }
-      const target = localTarget(p.href, !!doc.folder)
+      const target = localTarget(withoutFragment(p.href), !!doc.folder)
       if (target !== null) {
         try {
-          // A link never launches a program or script (Z79): the page shows where it is instead.
-          if (isExecutable(target)) return { kind: 'executable', target, path: doc.linkPath(gen, target, p.href, openRoots()) }
-          return { kind: 'local', target, path: doc.localPath(gen, target, openRoots()) }
+          // The core opens the types a folder entry opens, a script among them as text, and refuses any other. A link to
+          // one of those has the hand-off sheet, its path from linkPath, which takes only a link of this build: a link
+          // never launches a program or script (Z79). Any other refusal of the route, linkPath makes again.
+          try { return { kind: 'local', target, path: doc.localPath(gen, target, openRoots()) } }
+          catch (e) { if (codeOf(e) !== 'Refused') throw e }
+          const path = doc.linkPath(gen, target, p.href, openRoots())
+          return isExecutable(path) ? { kind: 'executable', target, path } : { kind: 'unsupported', target, path }
         }
         catch (e) {
           if (codeOf(e) === 'Frozen') cancelReads(id, false, e)
@@ -1749,7 +1753,7 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
 
   /**
    * Z79's hand-off, asked by main and never by the page's port: the path of an entry a sidebar root lists, a document
-   * this session holds, a program or script one of its Markdown links names (`href`, which the native build must
+   * this session holds, a file one of its Markdown links names (`href`, which the native build must
    * hold as a link), or a local image it shows (`src`, decoded as `prepareImage` decodes it, which the native build must
    * hold as an image's source). Anything else is a Refusal.
    */
@@ -1769,10 +1773,9 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
       return doc.linkPath(gen, target, value.src as string, openRoots())
     }
     if (value.href === undefined) return doc.path
-    // Only the executable sheet asks for a link's path; every other link target opens through openLocal.
-    const target = boundedLink(value.href) ? localTarget(value.href, !!doc.folder) : null
-    if (target === null || !isExecutable(target))
-      throw new Refusal('InvalidParams', 'href must be a link to a program or script', 'href')
+    // The hand-off sheet asks for a link's path: a file of any type the document links to (`resolve`).
+    const target = boundedLink(value.href) ? localTarget(withoutFragment(value.href), !!doc.folder) : null
+    if (target === null) throw new Refusal('InvalidParams', 'href must be a local link', 'href')
     return doc.linkPath(gen, target, value.href as string, openRoots())
   }
 

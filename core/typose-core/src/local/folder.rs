@@ -31,6 +31,17 @@ pub struct Folder {
     inner: std::sync::Mutex<Option<win::Tree>>,
 }
 
+/// The types Typose opens, by a file name's extension: what a folder entry, a tool call's path and a local link open.
+pub(crate) fn supported(name: &str) -> bool {
+    let Some((_, ext)) = name.rsplit_once('.') else { return false };
+    [
+        "md", "markdown", "txt", "csv", "tsv", "json", "jsonc", "jsonl", "ndjson", "log", "yaml", "yml", "toml", "ini",
+        "cfg", "xml", "html", "css", "js", "ts", "py", "rs", "c", "h", "cpp", "hpp", "java", "sh", "ps1", "sql",
+    ]
+    .iter()
+    .any(|x| ext.eq_ignore_ascii_case(x))
+}
+
 impl Folder {
     pub fn capture(path: &Path, id: &str) -> Result<Self, DocError> {
         #[cfg(windows)]
@@ -230,17 +241,6 @@ mod win {
         scans: Vec<Scan>,
         next_scan: u32,
         _charge: Reservation,
-    }
-
-    fn supported(name: &str) -> bool {
-        let Some((_, ext)) = name.rsplit_once('.') else { return false };
-        [
-            "md", "markdown", "txt", "csv", "tsv", "json", "jsonc", "jsonl", "ndjson", "log", "yaml", "yml", "toml",
-            "ini", "cfg", "xml", "html", "css", "js", "ts", "py", "rs", "c", "h", "cpp", "hpp", "java", "sh", "ps1",
-            "sql",
-        ]
-        .iter()
-        .any(|x| ext.eq_ignore_ascii_case(x))
     }
 
     /// `Folder::open_path`'s route (`tool`) and `Folder::link_route`'s. A tool call's path is checked as written: a
