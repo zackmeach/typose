@@ -53,6 +53,9 @@ struct Root {
     drive: u8,
     /// Selected directory boundary, absent for the legacy manual-file drive capability.
     folder: Option<FolderScope>,
+    /// A manual file's own folder, recorded at capture, with its charge: how far a relative target reaches from that file
+    /// and from every document opened through its links. Absent for a selected folder.
+    own: Option<(String, Reservation)>,
 }
 
 #[derive(Debug)]
@@ -67,6 +70,7 @@ struct FolderScope {
 impl Drop for Root {
     fn drop(&mut self) {
         self.folder = None; // its charge goes back before the count
+        self.own = None;
         crate::hooks::HANDLES.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
@@ -105,6 +109,8 @@ impl LocalRoute {
             let drive = absolute_drive(text)?;
             let normalized = normalize(&format!("{}:\\source", drive as char), drive, text)?;
             let charge = Reservation::new(ROUTE_FIXED + MAX_BYTES as u64)?;
+            let own_charge = Reservation::new(own_folder(&normalized).len() as u64)?;
+            let own = own_folder(&normalized).to_owned();
             // The original handle can differ from today's path after a manual-open race. Prove it too, before
             // caching a capability whose later identity checks will query that original handle.
             native::prove_source(source)?;
@@ -117,7 +123,8 @@ impl LocalRoute {
             }
             #[cfg(feature = "test-hooks")]
             crate::hooks::HANDLES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            Ok(Self::make(Arc::new(Root { file, drive, folder: None }), normalized, charge))
+            let root = Root { file, drive, folder: None, own: Some((own, own_charge)) };
+            Ok(Self::make(Arc::new(root), normalized, charge))
         }
         #[cfg(not(windows))]
         {
@@ -128,7 +135,8 @@ impl LocalRoute {
 
     /// Decoded local paths only: URI/scheme/percent classification belongs to the caller. No filesystem access. A path
     /// with a drive is absolute and never resolves under this route's root, whatever its source: it opens only through
-    /// the open folder it lies in, of `roots` (`folder::Folder::link_route`).
+    /// the open folder it lies in, of `roots` (`folder::Folder::link_route`). So does a relative one, from a manual
+    /// file or a document opened through its links, that lies outside that file's own folder.
     pub fn resolve(&self, target: &str, roots: &[&folder::Folder]) -> Result<Self, LocalError> {
         if target.as_bytes().get(1) == Some(&b':') {
             return folder::Folder::link_route(roots, target);
@@ -140,6 +148,11 @@ impl LocalRoute {
         } else {
             normalize(base, self.root.drive, target)?
         };
+        if let Some((own, _)) = &self.root.own
+            && relative_to(own, &path).is_err()
+        {
+            return folder::Folder::link_route(roots, &path);
+        }
         let charge = Reservation::new(ROUTE_FIXED + MAX_BYTES as u64)?;
         Ok(Self::make(Arc::clone(&self.root), path, charge))
     }
@@ -292,6 +305,12 @@ fn reject_namespace(text: &str) -> Result<(), LocalError> {
         return Err(LocalError::Refused("device paths are not supported"));
     }
     Ok(())
+}
+
+/// A normalized file path's folder; the drive's root for a file at the root.
+#[cfg(windows)]
+fn own_folder(path: &str) -> &str {
+    &path[..path.rfind('\\').map_or(3, |end| end.max(3))]
 }
 
 #[cfg(windows)]
@@ -1163,7 +1182,8 @@ mod tests {
 
         /// POSIX capability spec §3.9, decided for every OS: an absolute path in a link opens only inside a folder open
         /// at the click, the longest that holds it, scoped to it, from a file opened by itself and from a file in a
-        /// folder alike; a file in a folder reaches another open folder too. Relative targets keep the source's route.
+        /// folder alike; a file in a folder reaches another open folder too. Relative targets keep the source's route
+        /// within its reach (`a_file_opened_by_itself_reaches_its_own_folder_and_below_by_relative_path`).
         #[test]
         fn an_absolute_link_opens_only_inside_an_open_folder_from_any_source() {
             let scratch = Scratch::new();
@@ -1190,14 +1210,14 @@ mod tests {
             assert_eq!(link(&manual, "c:/else/next.md", &[]), none);
             assert_eq!(link(&manual, &at("b/other.md"), &[]), none);
             assert!(trace().is_empty(), "a path inside no open folder walks nothing");
-            assert_eq!(link(&manual, "../b/other.md", &[]), Ok((String::new(), "other".into())));
+            assert_eq!(link(&manual, "../b/other.md", &[]), none);
             let a = folder::Folder::capture(&scratch.0.join("a"), "1").unwrap();
             let inner = folder::Folder::capture(&scratch.0.join(r"a\inner"), "2").unwrap();
             let b = folder::Folder::capture(&scratch.0.join("b"), "3").unwrap();
             let all = [&a, &inner, &b];
-            // Its relative targets keep its drive's route, unscoped; its absolute ones open through the longest folder
-            // they lie in, whatever the folders' order.
-            assert_eq!(link(&manual, "../b/other.md", &all), Ok((String::new(), "other".into())));
+            // Its absolute targets, and its relative ones outside its own folder, open through the longest folder they
+            // lie in, whatever the folders' order.
+            assert_eq!(link(&manual, "../b/other.md", &all), Ok(("3".into(), "other".into())));
             assert_eq!(link(&manual, &at("b/other.md"), &all), Ok(("3".into(), "other".into())));
             assert_eq!(link(&manual, &at("a/top.md"), &all), Ok(("1".into(), "top".into())));
             assert_eq!(link(&manual, &at("a/inner/deep.txt"), &all), Ok(("2".into(), "deep".into())));
@@ -1219,6 +1239,82 @@ mod tests {
             // A relative target still reaches the source's own folder, which its route holds.
             assert_eq!(link(in_a, "top.md", &all), Ok(("1".into(), "top".into())));
             b.close();
+        }
+
+        /// A file opened by itself reaches, by relative path, its own folder and below. Beyond it, a relative target is
+        /// judged as an absolute one is: it opens only inside an open folder. Links, images and the hand-off sheet's
+        /// path take that one route (`LocalRoute::resolve`).
+        #[test]
+        fn a_file_opened_by_itself_reaches_its_own_folder_and_below_by_relative_path() {
+            let scratch = Scratch::new();
+            for dir in ["docs", r"docs\sub", "docs2"] {
+                fs::create_dir(scratch.0.join(dir)).unwrap();
+            }
+            for (name, text) in [
+                (r"docs\a.md", "a"),
+                (r"docs\b.md", "b"),
+                (r"docs\sub\c.md", "c"),
+                ("README.md", "readme"),
+                ("x.md", "x"),
+                ("x.png", "image"),
+                (r"docs2\x.md", "docs2"),
+            ] {
+                fs::write(scratch.0.join(name), text).unwrap();
+            }
+            let none = "Not inside an open folder · add its folder to open it";
+            let a = crate::doc::Document::open(&scratch.0.join(r"docs\a.md")).unwrap();
+            for (target, text) in [("b.md", "b"), ("sub/c.md", "c"), ("sub/../b.md", "b"), ("../DOCS/sub/c.md", "c")] {
+                assert_eq!(link(&a, target, &[]), Ok((String::new(), text.into())), "{target}");
+            }
+            // Beyond its folder, inside no open folder, refused before any walk: a sibling whose name starts with the
+            // folder's, in any case, too.
+            trace();
+            for target in ["../README.md", "sub/../../x.md", "../docs2/x.md", "../DOCS2/x.md"] {
+                assert_eq!(link(&a, target, &[]), Err(none.to_owned()), "{target}");
+            }
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let image = crate::image_resource::prepare(&a, 1, "../x.png", &[], &cancel);
+            assert!(matches!(image, Err(crate::doc::DocError::Refused(why)) if why == none));
+            let handoff = a.link_path(1, "../README.md", &[]);
+            assert!(matches!(handoff, Err(crate::doc::DocError::Refused(why)) if why == none));
+            assert!(trace().is_empty(), "a path beyond the folder, inside no open folder, walks nothing");
+            // The folder above, open: those targets open through it, scoped to it. Its own folder keeps its route.
+            let root = folder::Folder::capture(&scratch.0, "1").unwrap();
+            assert_eq!(link(&a, "../README.md", &[&root]), Ok(("1".into(), "readme".into())));
+            assert_eq!(link(&a, "sub/../../x.md", &[&root]), Ok(("1".into(), "x".into())));
+            assert_eq!(link(&a, "b.md", &[&root]), Ok((String::new(), "b".into())));
+            root.close();
+            // Opened by its folder's name in another case: the same folder.
+            let upper = crate::doc::Document::open(&scratch.0.join(r"DOCS\a.md")).unwrap();
+            assert_eq!(link(&upper, "../docs/b.md", &[]), Ok((String::new(), "b".into())));
+            assert_eq!(link(&upper, "../docs2/x.md", &[]), Err(none.to_owned()));
+        }
+
+        /// A document opened through a link keeps the first file's folder as its reach, however many links follow.
+        #[test]
+        fn a_document_opened_through_a_link_keeps_the_first_files_folder() {
+            let scratch = Scratch::new();
+            for dir in ["docs", r"docs\sub"] {
+                fs::create_dir(scratch.0.join(dir)).unwrap();
+            }
+            for (name, text) in [(r"docs\a.md", "a"), (r"docs\sub\b.md", "b"), (r"docs\c.md", "c"), ("d.md", "d")] {
+                fs::write(scratch.0.join(name), text).unwrap();
+            }
+            let none = Err("Not inside an open folder · add its folder to open it".to_owned());
+            let a = crate::doc::Document::open(&scratch.0.join(r"docs\a.md")).unwrap();
+            let b = a.open_local(1, "sub/b.md", &[]).unwrap();
+            assert_eq!(link(&b, "../c.md", &[]), Ok((String::new(), "c".into())));
+            assert_eq!(link(&b, "../../d.md", &[]), none);
+            let c = b.open_local(1, "../c.md", &[]).unwrap();
+            assert_eq!(link(&c, "../d.md", &[]), none);
+        }
+
+        /// A file at a drive's root keeps the drive as its reach.
+        #[test]
+        fn a_files_own_folder_is_its_parent_or_its_drives_root() {
+            assert_eq!(own_folder(r"C:\docs\a.md"), r"C:\docs");
+            assert_eq!(own_folder(r"C:\a.md"), r"C:\");
+            assert!(relative_to(own_folder(r"C:\a.md"), r"C:\any\folder\x.md").is_ok());
         }
 
         /// A link's type rule through an absolute path's route: a written name holding `~` has the file it reaches asked
