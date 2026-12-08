@@ -47,7 +47,7 @@ test('the built core host refuses an unpaired surrogate in a link target, a frag
     resolve: { result: { kind: 'inert' } },
     fragment: { result: { kind: 'inert' } },
     prepareImage: { error: { code: 'Refused', message: 'only supported local image paths can be opened' } },
-    handoffHref: { error: 'href must be a link to a program or script' },
+    handoffHref: { error: 'href must be a local link' },
     handoffSrc: { error: 'src must be a local image path' },
     find: { error: { code: 'InvalidParams', field: 'query' } },
     openPath: { error: { code: 'InvalidParams', field: 'path' } },

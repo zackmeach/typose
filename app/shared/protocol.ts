@@ -285,11 +285,13 @@ export interface Methods {
 export type LinkTarget = { kind: 'heading'; line: number } | { kind: 'external'; url: string } | { kind: 'local'; target: string; path: string } | { kind: 'inert' }
   /** A program or script: never opened, only shown where it is (Z79). */
   | { kind: 'executable'; target: string; path: string }
+  /** Any other file of a type Typose doesn't open: its hand-off sheet, as the folder sidebar's for such a file. */
+  | { kind: 'unsupported'; target: string; path: string }
 
 /**
  * What the page asks main to hand to the OS: never a bare path of its own. `path` only matches what main itself handed
  * the page (a launch, Open file…); the others name what the core host holds, which turns them into the path. `href` is
- * a program or script link of that document, exactly as its `data-href` reads; the native build must hold it.
+ * a local link of that document, exactly as its `data-href` reads; the native build must hold it.
  */
 export type HandoffSubject = { path: string } | { entry: FolderRef } | { session: number; doc: number; gen: number; href?: string }
 export type HandoffResult = { ok: true } | { ok: false; reason: string }

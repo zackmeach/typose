@@ -45,6 +45,7 @@ function unresolved(a: HTMLElement, target: string): void {
 }
 
 const WIKI_LINKS = "Typose doesn't follow wiki links yet"
+const HEADING_JUMP = "Typose doesn't jump to a heading in another file yet"
 
 export interface RenderedOptions {
   /** Where to put the view, as a source line (the lens switch, Reload). */
@@ -56,7 +57,8 @@ export interface RenderedOptions {
   onShowRaw(line: number): void
   /** Opens through this source document's local capability; false leaves the reader in place. */
   onOpenLocal?(target: string, path: string, gesture: LocalGesture): Promise<boolean>
-  /** A link to a program or script, by its `data-href`: never opened, only shown where it is (Z79). */
+  /** A link to a program or script, or to another file Typose doesn't open, by its `data-href`: never opened, only shown
+   *  where it is, in the hand-off sheet (Z79). */
   onExecutable?(href: string, path: string): void
   budget?: LensBudget
   /** Z95: the length the build was made from, once a Refresh made it; `opened.size` until then. Copy all ends there. */
@@ -587,7 +589,8 @@ export class RenderedLens {
         if (!await window.typose.openExternal(target.url)) a.title = `Not opened: ${href}`
       } else if (target.kind === 'local') {
         if (!await this.options.onOpenLocal?.(target.target, target.path, gesture)) a.title = `Not opened: ${href}`
-      } else if (target.kind === 'executable') {
+        else if (/#./.test(href)) this.options.notice(HEADING_JUMP) // `other.md#heading` opened other.md, at its top
+      } else if (target.kind === 'executable' || target.kind === 'unsupported') {
         this.options.onExecutable?.(href, target.path)
       } else if (target.kind === 'heading' && interaction === this.interaction) {
         this.atLine = target.line

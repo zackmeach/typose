@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boundedLink, decodedLocalTarget, localTarget, unpairedSurrogate } from './local-target'
+import { boundedLink, decodedLocalTarget, localTarget, unpairedSurrogate, withoutFragment } from './local-target'
 
 describe('local link syntax, before any native call', () => {
   it('decodes relative paths and Windows file URLs exactly once', () => {
@@ -23,6 +23,15 @@ describe('local link syntax, before any native call', () => {
       'NUL.txt', 'a/CON.md', 'COM1.txt', 'LPT².md', 'a|b.md', 'a*.md', 'a<b.md',
       'smb://host/a.md', 'javascript:x', 'https://example.com/a.md', '%', '%FF'
     ]) expect(localTarget(href), href).toBeNull()
+  })
+
+  it('cuts a link at its first literal # before decoding, so an escaped %23 stays in the name; an image src keeps the refusal', () => {
+    for (const [href, target] of [
+      ['other.md#install', 'other.md'], ['other.md#', 'other.md'], ['other.md#a#b', 'other.md'], ['other.md#x?y', 'other.md'],
+      ['a%23b.md', 'a#b.md'], ['a%23b.md#c', 'a#b.md'], ['file:///C:/notes/a.md#x', 'C:/notes/a.md']
+    ]) expect(localTarget(withoutFragment(href)), href).toBe(target)
+    for (const href of ['a.md?x#y', 'C:/a.md#x', '//host/a.md#x']) expect(localTarget(withoutFragment(href)), href).toBeNull()
+    expect(localTarget('a.md#title')).toBeNull()
   })
 
   it('rejects raw or decoded controls, malformed UTF-16 and either size overflow', () => {

@@ -206,13 +206,14 @@ windows('real host opens a tool-call path only through an open folder, scoped to
   expect(await call('openToolPath', { path: file, count: 1, bytes: 100 })).toMatchObject(none)
 })
 
-windows('Z79: real host turns only held documents, listed entries and program links into hand-off paths', async () => {
+windows('Z79: real host turns only held documents, listed entries and linked files into hand-off paths', async () => {
   setBudget(totalmem())
   const path = scratch()
-  writeFileSync(join(path, 'source.md'), '# Source\n[Setup](setup.bat)\n\n![Cover](cover%2Epng)\n')
+  writeFileSync(join(path, 'source.md'), '# Source\n[Setup](setup.bat) [Manual](manual.pdf) [Data](data.json) [Run](run.ps1)\n\n![Cover](cover%2Epng)\n')
   writeFileSync(join(path, 'cover.png'), 'not a png')
   writeFileSync(join(path, 'setup.bat'), '@echo off\n')
   writeFileSync(join(path, 'other.bat'), '@echo off\n')
+  for (const name of ['manual.pdf', 'unlinked.pdf']) writeFileSync(join(path, name), '%PDF-1.4 synthetic\n')
   const dispatch = makeDispatcher({ limits, coreVersion: () => 'test', openDoc: (p) => Doc.open(p),
     captureFolder: (p, id) => FolderRoot.capture(p, id), cancelFlag: () => new Cancel(), reserveCache }, 7, () => {})
   let next = 1
@@ -238,6 +239,13 @@ windows('Z79: real host turns only held documents, listed entries and program li
   // An existing program the document doesn't link to: the native build has no such link.
   expect(await call('resolve', { doc, gen: 1, href: 'other.bat' })).toMatchObject({ error: { code: 'Refused' } })
   expect(() => dispatch.handoffPath({ session: 7, doc, gen: 1, href: 'other.bat' })).toThrow('the document doesn\'t link to this target')
+  // A link opens the types a folder entry opens, a script among them; any other file it links to has the hand-off sheet.
+  for (const href of ['data.json', 'run.ps1'])
+    expect(await call('resolve', { doc, gen: 1, href })).toMatchObject({ result: { kind: 'local', target: href, path: join(path, href) } })
+  expect(await call('resolve', { doc, gen: 1, href: 'manual.pdf' })).toMatchObject({ result: { kind: 'unsupported', target: 'manual.pdf', path: join(path, 'manual.pdf') } })
+  expect(dispatch.handoffPath({ session: 7, doc, gen: 1, href: 'manual.pdf' })).toBe(join(path, 'manual.pdf'))
+  expect(await call('resolve', { doc, gen: 1, href: 'unlinked.pdf' })).toMatchObject({ error: { code: 'Refused' } })
+  expect(() => dispatch.handoffPath({ session: 7, doc, gen: 1, href: 'unlinked.pdf' })).toThrow('the document doesn\'t link to this target')
   // Copy path on an image: its source as the page reads `data-src`, decoded as the image was; only one the build shows.
   expect(dispatch.handoffPath({ session: 7, doc, gen: 1, src: 'cover%2Epng' })).toBe(join(path, 'cover.png'))
   expect(() => dispatch.handoffPath({ session: 7, doc, gen: 1, src: 'cover.png' })).toThrow('the document doesn\'t link to this target')

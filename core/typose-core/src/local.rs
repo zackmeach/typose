@@ -1082,7 +1082,7 @@ mod tests {
             // The two `.TXT` aliases pass a link's check as written too.
             for alias in &aliases[1..3] {
                 trace();
-                let words = "local links support only Markdown, TXT, CSV and TSV files";
+                let words = "local links open only supported text files";
                 let link = source.open_local(1, alias, &[]);
                 assert!(matches!(link, Err(crate::doc::DocError::Refused(why)) if why == words), "{alias}");
                 assert_eq!(trace().last(), Some(alias), "the walk opened {alias}");
@@ -1248,7 +1248,7 @@ mod tests {
                 return;
             };
             trace();
-            let words = "local links support only Markdown, TXT, CSV and TSV files";
+            let words = "local links open only supported text files";
             assert_eq!(link(&source, &at(&report), &[&root]), Err(words.into()), "{report}");
             assert_eq!(trace().last(), Some(&report), "the walk opened {report}");
             assert_eq!(link(&source, &at(&long), &[&root]), Ok(("1".into(), "long notes file.md".into())), "{long}");
