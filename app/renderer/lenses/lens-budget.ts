@@ -58,8 +58,10 @@ export class LensBudget {
     return this.treeMax
   }
 
+  /** The shares, and their `total`: what is held less a diagram's transit, which the drawing process gives back on its own
+   *  and nothing that retires, moves or reserves this budget again may carry. */
   snapshot() {
-    return { generation: this.generation, raw: this.raw, rendered: this.rendered, grid: this.grid, ...(this.search ? { search: this.search } : {}), ...(this.copy ? { copy: this.copy } : {}), ...(this.model ? { model: this.model } : {}), retired: 2 * this.treeMax, total: this.held }
+    return { generation: this.generation, raw: this.raw, rendered: this.rendered, grid: this.grid, ...(this.search ? { search: this.search } : {}), ...(this.copy ? { copy: this.copy } : {}), ...(this.model ? { model: this.model } : {}), retired: 2 * this.treeMax, total: this.held - this.transit }
   }
 
   reserveRaw(generation: number, bytes: number): Promise<boolean> {
@@ -99,7 +101,7 @@ export class LensBudget {
   }
 
   /** A diagram's drawing process while it draws (mermaid/diagram.ts): paid beside the shares, but neither retired
-   *  (`snapshot`) nor carried into a reload (`reloadReservation`), and given back on its own (negative `bytes`). What
+   *  (`snapshot`, its total too) nor carried into a reload (`reloadReservation`), and given back on its own (negative `bytes`). What
    *  comes back while a hand-off has grants frozen is given back if that hand-off fails; one that succeeds starts without it. */
   growTransit(generation: number, bytes: number): Promise<boolean> {
     return this.change(generation, 'transit-add', bytes).then(granted => {

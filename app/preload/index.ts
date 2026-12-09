@@ -78,22 +78,27 @@ window.addEventListener('drop', event => {
 // arms one token, which main spends on the next hand-off within a second. Both listeners run in the capture phase,
 // before React Aria's press handlers call the bridge. Page script can't make a trusted event or read the token.
 let handoffToken: string | undefined
+/** The press was on the warning sheet's Open with… (`data-handoff="warned"`): only `openWarned` takes its token, and it
+ *  takes no other, so the press that opened the sheet can't also hand the file off. */
+let handoffWarned = false
 const armHandoff = (event: Event) => {
   if (!event.isTrusted || !(event.target instanceof Element)) return
   // A combobox (the palette) names its highlighted row with aria-activedescendant; Enter there is that row's activation.
   const active = event instanceof KeyboardEvent && event.key === 'Enter' ? event.target.getAttribute('aria-activedescendant') : null
-  if (!(active ? document.getElementById(active) : event.target)?.closest('[data-handoff="true"]')) return
+  const control = (active ? document.getElementById(active) : event.target)?.closest('[data-handoff="true"], [data-handoff="warned"]')
+  if (!control) return
   if (event instanceof PointerEvent && event.button !== 0) return
   if (event instanceof KeyboardEvent && (event.repeat || event.isComposing || (event.key !== 'Enter' && event.key !== ' '))) return
   const token = crypto.randomUUID()
   handoffToken = token
+  handoffWarned = control.getAttribute('data-handoff') === 'warned'
   ipcRenderer.send('handoff-gesture', token)
   setTimeout(() => { if (handoffToken === token) handoffToken = undefined }, 1000)
 }
 window.addEventListener('pointerup', armHandoff, { capture: true })
 window.addEventListener('keydown', armHandoff, { capture: true })
-const takeHandoff = () => {
-  const token = handoffToken
+const takeHandoff = (warned = false) => {
+  const token = handoffWarned === warned ? handoffToken : undefined
   handoffToken = undefined
   return token
 }
@@ -127,6 +132,7 @@ const typose: TyposeApi = {
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   showInFolder: (subject) => ipcRenderer.invoke('show-in-folder', subject, takeHandoff()),
   openWithDefault: (subject) => ipcRenderer.invoke('open-with-default', subject, takeHandoff()),
+  openWarned: (subject) => ipcRenderer.invoke('open-warned', subject, takeHandoff(true)),
   copyImagePath: (subject) => ipcRenderer.invoke('copy-image-path', subject, takeHandoff()),
   // The press spends its hand-off token now, opening one save in main; the bytes follow when drawn, with the slot id.
   beginSave: () => {

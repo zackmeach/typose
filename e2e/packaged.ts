@@ -127,17 +127,24 @@ export async function waitMarks(l: PackagedLaunch, names: string[], timeout = 30
 }
 
 /**
- * Closes the app the way a user does, without CDP: on Windows, taskkill without /F posts WM_CLOSE to its window;
- * elsewhere, SIGTERM. Then keeps the run's evidence (plan C9) and deletes the profile.
+ * Closes the app the way a user does, without CDP: on Windows, taskkill without /F posts WM_CLOSE to its window, sent
+ * again about once a second until the app exits or the 15 s bound passes (a request that lands before the window can
+ * take it is lost); elsewhere, one SIGTERM. Then keeps the run's evidence (plan C9) and deletes the profile.
  */
 export async function closePackaged(l: PackagedLaunch): Promise<Exit> {
   cleanups.delete(l.cleanup)
   await l.browser?.close().catch(() => {}) // disconnects; the app stays up
-  if (l.proc.exitCode === null && l.proc.signalCode === null) {
-    if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(l.pid)])
-    else l.proc.kill('SIGTERM')
+  const running = () => l.proc.exitCode === null && l.proc.signalCode === null
+  let resend: NodeJS.Timeout | undefined
+  if (running()) {
+    if (process.platform === 'win32') {
+      const send = () => running() && spawnSync('taskkill', ['/PID', String(l.pid)]) // a failed send is retried by the next
+      send()
+      resend = setInterval(send, 1000)
+    } else l.proc.kill('SIGTERM')
   }
   const closed = await Promise.race([l.exited, new Promise<null>((ok) => setTimeout(() => ok(null), 15_000))])
+  clearInterval(resend)
   const lingered = closed ? null : diagnoseLinger(l.pid, l.userData, l.stderr())
   const meanwhile = lingered ? await exitedMeanwhile(l.exited) : null // then the kill below, through the handle, does nothing
   const exit = closed ?? (l.proc.kill('SIGKILL'), await l.exited)

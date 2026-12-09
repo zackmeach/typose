@@ -2,7 +2,7 @@ import { type FormEvent, type ReactNode, type RefObject, useCallback, useEffect,
 import { FocusScope } from 'react-aria'
 import { Button, Dialog, DialogTrigger, Heading, Menu, MenuItem, MenuTrigger, Modal, ModalOverlay, Popover, Tab, TabList, TabPanel, Tabs } from 'react-aria-components'
 import { MAX_PRINT_PAGES, type CapturedLocation, type CsvInfo, type CsvOptions, type HandoffSubject, type Hello, type Limits, type MdBuild, type Methods, type Opened, type SurfaceRef, type ViewRef } from '../shared/protocol'
-import { canOpen, extension, isExecutable } from '../shared/handoff'
+import { canOpen, extension, isExecutable, isWarned } from '../shared/handoff'
 import { type HandoffKind, OPEN_WITH, SHOW_IN_FOLDER, handOff, useHandOffNotice } from './handoff'
 import { type Action, type Card, FOLLOW_RETRY, GREW_REFRESH, type LensName, SNAPSHOT_LENSES, fileName, infoLine, jsonlCounts, parentName, view } from './card'
 import { followed, follower } from './follow'
@@ -1356,9 +1356,10 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     const c = latest.current.card
     if (c.kind !== 'open' && (c.kind !== 'failed' || c.localOnly)) return
     const subject: HandoffSubject = c.kind === 'open' ? { session: currentSession.current, doc: c.opened.doc, gen: c.opened.gen } : { path: c.path }
-    void handOff(kind, subject, c.path).then(handOffNotice)
+    if (kind === 'open' && isWarned(c.path)) setSheet({ name: fileName(c.path), path: c.path, subject }) // only from the warning sheet
+    else void handOff(kind, subject, c.path).then(handOffNotice)
   }
-  function sheetHandOff(kind: 'show' | 'open'): void {
+  function sheetHandOff(kind: 'show' | 'open' | 'warned'): void {
     if (!sheet) return
     setSheet(null)
     void handOff(kind, sheet.subject, sheet.path ?? sheet.name).then(handOffNotice)
@@ -1673,6 +1674,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       copy: copyAction,
       print: printAction,
       handOff: cardHandOff,
+      warnHandOff: (name, path, subject) => setSheet({ name, path, subject }),
       notice: setWorkspaceNotice,
       switchLens: () => {
         const c = latest.current.card
@@ -1802,6 +1804,9 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
               {isExecutable(sheet.name) ? <>
                 <Heading slot="title" level={2}>Typose won't run {sheet.name}</Heading>
                 <p>Scripts and programs are never launched from {sheet.link ? 'a link' : 'Typose'}. You can show the file in its folder instead.</p>
+              </> : isWarned(sheet.name) ? <>
+                <Heading slot="title" level={2}>Open {sheet.name} in another app?</Heading>
+                <p>{extension(sheet.name).slice(1).toUpperCase()} files can run scripts in the app that opens them, outside Typose's protections.</p>
               </> : <>
                 <Heading slot="title" level={2}>Typose doesn't show {extension(sheet.name).slice(1).toUpperCase() || 'these'} files</Heading>
                 <p>{canOpen(sheet.name) ? 'You can open it in another app, or show it in its folder.' : 'You can show it in its folder.'}</p>
@@ -1809,7 +1814,8 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
               {sheet.path ? <code>{sheet.path}</code> : null}
               <div className="handoff-actions">
                 <Button className="open-button" onPress={() => setSheet(null)}>Cancel</Button>
-                {isExecutable(sheet.name) || !canOpen(sheet.name) ? null : <Button className="open-button" data-handoff="true" onPress={() => sheetHandOff('open')}>{OPEN_WITH}</Button>}
+                {isWarned(sheet.name) ? <Button className="open-button" data-handoff="warned" onPress={() => sheetHandOff('warned')}>{OPEN_WITH}</Button>
+                  : isExecutable(sheet.name) || !canOpen(sheet.name) ? null : <Button className="open-button" data-handoff="true" onPress={() => sheetHandOff('open')}>{OPEN_WITH}</Button>}
                 <Button className="open-button" data-handoff="true" autoFocus onPress={() => sheetHandOff('show')}>{SHOW_IN_FOLDER}</Button>
               </div>
             </Dialog>

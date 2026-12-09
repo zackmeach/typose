@@ -6,6 +6,8 @@ const TOKEN = '0a1b2c3d-0000-4000-8000-00000000000e'
 const GESTURE = 'Hand-offs need a click or key press on a Typose control'
 const PROGRAM = 'Typose won’t open programs or scripts · show the file in its folder instead'
 const MEDIA_ONLY = 'Typose only hands off documents and media. You can show the file in its folder instead.'
+const NEEDS_WARNING = 'HTML, SVG and XML files can run scripts · Typose hands them off only after a warning'
+const WARNED_ONLY = 'Only HTML, SVG and XML files are handed off from the warning'
 /** No shell, and on Windows the command line exactly as written. */
 const RUN = { shell: false, windowsVerbatimArguments: true }
 /** Windows' Open with… for `path`: the system's rundll32, started in System32, with the path whole after OpenAs_RunDLL. */
@@ -14,7 +16,7 @@ const openAs = (path: string, system32 = 'C:\\Windows\\System32') =>
 const CHOOSER = ['/usr/bin/osascript', ['-e', 'POSIX path of (choose application as alias)'], RUN]
 const CHOSEN = '/Applications/Preview.app/'
 
-function deps(over: Partial<Pick<HandoffDeps, 'resolve' | 'isDirectory' | 'platform' | 'systemRoot'>> & { open?: HandoffDeps['open']; run?: HandoffDeps['run'] } = {}) {
+function deps(over: Partial<Pick<HandoffDeps, 'resolve' | 'isDirectory' | 'longName' | 'platform' | 'systemRoot'>> & { open?: HandoffDeps['open']; run?: HandoffDeps['run'] } = {}) {
   return {
     takeGesture: vi.fn((token: unknown) => token === TOKEN),
     granted: new Set([FILE]),
@@ -22,6 +24,7 @@ function deps(over: Partial<Pick<HandoffDeps, 'resolve' | 'isDirectory' | 'platf
     platform: over.platform ?? 'win32' as NodeJS.Platform,
     pathext: '.COM;.EXE;.BAT;.CMD;.FOO',
     isDirectory: vi.fn(over.isDirectory ?? (async (_path: string) => false)),
+    longName: vi.fn(over.longName ?? (async (path: string) => path)),
     show: vi.fn((_path: string) => {}),
     open: vi.fn(over.open ?? (async (_path: string) => '')),
     copy: vi.fn((_path: string) => {}),
@@ -31,8 +34,10 @@ function deps(over: Partial<Pick<HandoffDeps, 'resolve' | 'isDirectory' | 'platf
   }
 }
 const DOC = { session: 1, doc: 2, gen: 3 }
+/** What stat and realpath throw for a path that isn't there. */
+const ENOENT = async (): Promise<never> => { throw Object.assign(new Error('ENOENT: no such file or directory, stat \'C:\\work\\notes.txt\''), { code: 'ENOENT' }) }
 /** A hand-off as the preload sends it after a trusted press: the subject and the armed token. */
-const ask = (action: 'show' | 'open' | 'copy', subject: unknown, d: HandoffDeps) => handOff(action, [subject, TOKEN], d)
+const ask = (action: 'show' | 'open' | 'copy' | 'warned', subject: unknown, d: HandoffDeps) => handOff(action, [subject, TOKEN], d)
 
 describe('Z79: a hand-off needs a fresh user gesture', () => {
   it('refuses a call without the armed token, before asking anyone for a path', async () => {
@@ -162,7 +167,7 @@ describe('Z79: Open with… hands off only documents and media', () => {
       expect(d.show.mock.calls).toEqual([[path]])
     })
 
-  for (const path of ['C:\\kit\\rv-never.jnlp', 'C:\\kit\\x.rdp', 'C:\\kit\\x.wsb', 'C:\\kit\\x.themepack', 'C:\\kit\\page.html', 'C:\\kit\\x.svgz',
+  for (const path of ['C:\\kit\\rv-never.jnlp', 'C:\\kit\\x.rdp', 'C:\\kit\\x.wsb', 'C:\\kit\\x.themepack', 'C:\\kit\\page.htm', 'C:\\kit\\x.svgz',
     'C:\\kit\\x.docm', 'C:\\kit\\README', 'C:\\kit\\.gitignore'])
     it('refuses anything not on the allowlist: ' + path, async () => {
       const d = deps({ resolve: vi.fn(async () => path) })
@@ -185,8 +190,13 @@ describe('Z79: Open with… hands off only documents and media', () => {
     expect(folder.run).not.toHaveBeenCalled()
     const failing = deps({ platform: 'linux', resolve: vi.fn(async () => '/home/me/notes.txt'), open: vi.fn(async () => 'No application is associated') })
     expect(await ask('open', DOC, failing)).toEqual({ ok: false, reason: 'No application is associated' })
-    const missing = deps({ isDirectory: vi.fn(async () => { throw new Error('ENOENT') }) })
-    expect(await ask('open', DOC, missing)).toEqual({ ok: false, reason: 'ENOENT' })
+    // A file that isn't there is said in the card's words for a missing file, whichever look at the disk finds it gone.
+    for (const [path, over] of [[FILE, { isDirectory: vi.fn(ENOENT) }], [FILE, { longName: vi.fn(ENOENT) }],
+      ['/home/me/notes.txt', { platform: 'linux', isDirectory: vi.fn(ENOENT) }]] as const) {
+      const missing = deps({ resolve: vi.fn(async () => path), ...over })
+      expect(await ask('open', DOC, missing)).toEqual({ ok: false, reason: `File not found at ${path}` })
+      expect([...missing.run.mock.calls, ...missing.open.mock.calls]).toEqual([])
+    }
   })
 })
 
@@ -196,8 +206,8 @@ describe('Open with…: every check comes first, in the same order, on every sys
       const at = (name: string) => (platform === 'win32' ? 'C:\\kit\\' : '/kit/') + name
       const folder = async () => true
       // Each subject fails its check and every one after it, so the words name the first: a network path to a program,
-      // a folder named like a program, one not on the allowlist, one on it. No case reaches the system, and no path is
-      // looked at on disk before the checks on its name.
+      // a folder named like a program, one of a warned type, one not on the allowlist, one on it. No case reaches the
+      // system, and no path is looked at on disk before the checks on its name.
       const cases: [string, Parameters<typeof deps>[0], unknown[], string][] = [
         ['the gesture', {}, [{ path: at('setup.bat') }, 'forged'], GESTURE],
         ['a held subject', {}, [{ path: at('setup.bat') }, TOKEN], 'Not a file Typose holds'],
@@ -205,12 +215,14 @@ describe('Open with…: every check comes first, in the same order, on every sys
         ['a plain local path', { resolve: async () => (platform === 'win32' ? '\\\\server\\share\\' : '//server/share/') + 'setup.bat', isDirectory: folder },
           [DOC, TOKEN], 'Typose doesn’t hand off network or device paths'],
         ['programs and scripts', { resolve: async () => at('setup.bat'), isDirectory: folder }, [DOC, TOKEN], PROGRAM],
-        ['the allowlist', { resolve: async () => at('page.html'), isDirectory: folder }, [DOC, TOKEN], MEDIA_ONLY]
+        ['the warning', { resolve: async () => at('page.html'), isDirectory: folder }, [DOC, TOKEN], NEEDS_WARNING],
+        ['the allowlist', { resolve: async () => at('page.htm'), isDirectory: folder }, [DOC, TOKEN], MEDIA_ONLY]
       ]
       for (const [check, over, args, reason] of cases) {
         const d = deps({ platform, ...over })
         expect(await handOff('open', args, d), check).toEqual({ ok: false, reason })
         expect(d.isDirectory, check).not.toHaveBeenCalled()
+        expect(d.longName, check).not.toHaveBeenCalled()
         expect([...d.run.mock.calls, ...d.open.mock.calls], check).toEqual([])
       }
       const label = platform === 'linux' ? 'Open with default app' : 'Open with…'
@@ -220,9 +232,83 @@ describe('Open with…: every check comes first, in the same order, on every sys
       const file = deps({ platform, resolve: async () => at('photos.zip') })
       expect(await ask('open', DOC, file)).toEqual({ ok: true })
       expect(file.isDirectory.mock.calls).toEqual([[at('photos.zip')]])
+      expect(file.longName.mock.calls).toEqual(platform === 'win32' ? [[at('photos.zip')]] : []) // only Windows has short names
       expect(platform === 'linux' ? file.open.mock.calls : file.run.mock.calls).toEqual(platform === 'win32' ? [openAs(at('photos.zip'))]
         : platform === 'darwin' ? [CHOOSER, ['/usr/bin/open', ['-a', CHOSEN, at('photos.zip')], RUN]] : [[at('photos.zip')]])
     })
+})
+
+describe('HTML, SVG and XML: Open with… only from the warning sheet, through its own action', () => {
+  const WARNED = ['C:\\kit\\page.html', 'C:\\kit\\PAGE.HTML', 'C:\\kit\\icon.svg', 'C:\\kit\\Icon.Svg', 'C:\\kit\\feed.xml', 'C:\\kit\\FEED.XML']
+
+  it('plain Open with… refuses each, with words that say it needs the warning first', async () => {
+    for (const path of WARNED) {
+      const d = deps({ resolve: vi.fn(async () => path) })
+      expect(await ask('open', DOC, d), path).toEqual({ ok: false, reason: NEEDS_WARNING })
+      expect(d.run).not.toHaveBeenCalled()
+    }
+    // macOS keeps a name's trailing dot or space, and the name is still judged by its type.
+    for (const path of ['/kit/page.html.', '/kit/page.html '])
+      expect(await ask('open', DOC, deps({ platform: 'darwin', resolve: vi.fn(async () => path) })), path).toEqual({ ok: false, reason: NEEDS_WARNING })
+  })
+
+  it('the warning’s action opens each, through the same Open with…, on every system', async () => {
+    for (const path of WARNED) {
+      const d = deps({ resolve: vi.fn(async () => path) })
+      expect(await ask('warned', DOC, d), path).toEqual({ ok: true })
+      expect(d.run.mock.calls).toEqual([openAs(path)])
+      expect(d.isDirectory.mock.calls).toEqual([[path]])
+    }
+    const mac = deps({ platform: 'darwin', resolve: vi.fn(async () => '/kit/page.html. ') })
+    expect(await ask('warned', DOC, mac)).toEqual({ ok: true })
+    expect(mac.run.mock.calls).toEqual([CHOOSER, ['/usr/bin/open', ['-a', CHOSEN, '/kit/page.html. '], RUN]])
+    const linux = deps({ platform: 'linux', resolve: vi.fn(async () => '/kit/icon.svg') })
+    expect(await ask('warned', DOC, linux)).toEqual({ ok: true })
+    expect(linux.open.mock.calls).toEqual([['/kit/icon.svg']])
+  })
+
+  it('the warning’s action refuses everything else, and runs every check Open with… runs', async () => {
+    for (const [path, reason] of [['C:\\kit\\a.pdf', WARNED_ONLY], ['C:\\kit\\run.js', PROGRAM], ['C:\\kit\\custom.foo', PROGRAM],
+      ['C:\\kit\\x.xyz', WARNED_ONLY], ['C:\\kit\\page.htm', WARNED_ONLY], ['C:\\kit\\README', WARNED_ONLY],
+      ['C:\\kit\\page.html.', 'Typose hands off only plain file paths'], ['\\\\server\\share\\page.html', 'Typose doesn’t hand off network or device paths']]) {
+      const d = deps({ resolve: vi.fn(async () => path) })
+      expect(await ask('warned', DOC, d), path).toEqual({ ok: false, reason })
+      expect(d.isDirectory).not.toHaveBeenCalled()
+      expect(d.run).not.toHaveBeenCalled()
+    }
+    const folder = deps({ resolve: vi.fn(async () => 'C:\\kit\\x.html'), isDirectory: vi.fn(async () => true) })
+    expect(await ask('warned', DOC, folder)).toEqual({ ok: false, reason: 'Open with… opens files, not folders' })
+    const missing = deps({ resolve: vi.fn(async () => 'C:\\kit\\gone.html'), longName: vi.fn(ENOENT) })
+    expect(await ask('warned', DOC, missing)).toEqual({ ok: false, reason: 'File not found at C:\\kit\\gone.html' })
+    const held = deps()
+    expect(await ask('warned', { path: 'C:\\kit\\page.html' }, held)).toEqual({ ok: false, reason: 'Not a file Typose holds' })
+    for (const d of [folder, missing, held]) expect(d.run).not.toHaveBeenCalled()
+  })
+
+  it('needs the gesture', async () => {
+    const d = deps({ resolve: vi.fn(async () => 'C:\\kit\\page.html') })
+    for (const token of [undefined, 'forged'])
+      expect(await handOff('warned', [DOC, token], d)).toEqual({ ok: false, reason: GESTURE })
+    expect(d.resolve).not.toHaveBeenCalled()
+    expect(d.run).not.toHaveBeenCalled()
+  })
+
+  it('on Windows, judges a short (8.3) name by its long name too, both ways, and hands off the name as written', async () => {
+    const short = (written: string, real: string) => deps({ resolve: vi.fn(async () => written), longName: vi.fn(async () => real) })
+    // Open with… on a short name for a type the allowlist has, whose real type it doesn't.
+    const docm = short('C:\\kit\\REPORT~1.DOC', 'C:\\kit\\report.docm')
+    expect(await ask('open', DOC, docm)).toEqual({ ok: false, reason: MEDIA_ONLY })
+    expect(docm.longName.mock.calls).toEqual([['C:\\kit\\REPORT~1.DOC']])
+    // The warning's action on a short name for a warned type, whose real type is longer.
+    expect(await ask('warned', DOC, short('C:\\kit\\PAGE~1.SVG', 'C:\\kit\\page.svgz'))).toEqual({ ok: false, reason: WARNED_ONLY })
+    // Where both names agree, the name as written is the one handed off.
+    const pdf = short('C:\\kit\\REPORT~1.PDF', 'C:\\kit\\report.pdf')
+    expect(await ask('open', DOC, pdf)).toEqual({ ok: true })
+    expect(pdf.run.mock.calls).toEqual([openAs('C:\\kit\\REPORT~1.PDF')])
+    const svg = short('C:\\kit\\PAGE~1.SVG', 'C:\\kit\\page.svg')
+    expect(await ask('warned', DOC, svg)).toEqual({ ok: true })
+    expect(svg.run.mock.calls).toEqual([openAs('C:\\kit\\PAGE~1.SVG')])
+  })
 })
 
 describe('Open with… on Windows: the system’s own Open-with dialog', () => {
