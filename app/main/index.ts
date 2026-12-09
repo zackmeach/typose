@@ -307,6 +307,8 @@ void app.whenReady().then(() => {
   const win = createWindow()
   // Diagrams draw in a hidden window of their own (draw.ts), made on the first diagram and closed with this window: a
   // live one would keep window-all-closed from firing.
+  // A renderer's pid reads 0 before its process has launched and after it has exited: that is no process.
+  const osPid = (contents: WebContents) => { const pid = contents.getOSProcessId(); return Number.isInteger(pid) && pid > 0 ? pid : undefined }
   const drawing = drawJobs({
     spawn: () => {
       // On this window's display, whose width C4 lays out to; the job gives Gantt its container's width.
@@ -319,12 +321,12 @@ void app.whenReady().then(() => {
       return {
         loaded: w.loadURL(`${ORIGIN}/draw.html`),
         gone,
-        pid: () => ended || w.isDestroyed() ? undefined : w.webContents.getOSProcessId(),
+        pid: () => ended || w.isDestroyed() ? undefined : osPid(w.webContents),
         draw: (source64, width) => w.webContents.executeJavaScript(`typoseDraw(${JSON.stringify(source64)}, ${width})`),
         close: () => { if (!w.isDestroyed()) w.destroy() }
       }
     },
-    appPid: () => win.isDestroyed() ? undefined : win.webContents.getOSProcessId(),
+    appPid: () => win.isDestroyed() ? undefined : osPid(win.webContents),
     memory: pid => {
       const memory = app.getAppMetrics().find(metric => metric.pid === pid)?.memory
       return memory && 1024 * (process.platform === 'win32' ? memory.privateBytes ?? memory.workingSetSize : memory.workingSetSize)

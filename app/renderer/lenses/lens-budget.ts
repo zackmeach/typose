@@ -22,6 +22,9 @@ export class LensBudget {
   private search = 0
   private copy = 0
   private model = 0
+  /** A diagram's drawing process while it draws (`growTransit`), and what came back of it while grants were frozen. */
+  private transit = 0
+  private owed = 0
   /** Epochs of the hand-off plans still out (`reloadReservation`, until `cancelTransition` or `adopt`). */
   private readonly plans = new Set<number>()
   /** Grants stay frozen while any hand-off's plan is out, not only the latest one's. */
@@ -95,6 +98,16 @@ export class LensBudget {
     return this.change(generation, 'rendered-add', bytes)
   }
 
+  /** A diagram's drawing process while it draws (mermaid/diagram.ts): paid beside the shares, but neither retired
+   *  (`snapshot`) nor carried into a reload (`reloadReservation`), and given back on its own (negative `bytes`). What
+   *  comes back while a hand-off has grants frozen is given back if that hand-off fails; one that succeeds starts without it. */
+  growTransit(generation: number, bytes: number): Promise<boolean> {
+    return this.change(generation, 'transit-add', bytes).then(granted => {
+      if (!granted && bytes < 0 && this.current(generation)) this.owed -= bytes
+      return granted
+    })
+  }
+
   /** Freeze grants before the handoff snapshot: a late image grant must not allocate an uncounted retired Blob. */
   reloadReservation(raw: number): ReloadReservation {
     this.epoch++
@@ -108,6 +121,11 @@ export class LensBudget {
    *  plan still out keeps grants frozen. */
   cancelTransition(plan: ReloadReservation): void {
     if (this.current(plan.generation)) this.plans.delete(plan.epoch)
+    if (this.owed && !this.transitioning) {
+      const owed = this.owed
+      this.owed = 0
+      void this.growTransit(this.generation, -owed)
+    }
   }
 
   /** The core's Reload already reserved `held`. Older queued work cannot update this generation's shares. */
@@ -123,6 +141,8 @@ export class LensBudget {
     this.search = 0
     this.copy = 0
     this.model = 0
+    this.transit = 0
+    this.owed = 0
     this.treeMax = plan.retiredTreeMax
     this.held = held
     this.serial = Promise.resolve()
@@ -134,7 +154,7 @@ export class LensBudget {
     this.epoch++
   }
 
-  private change(generation: number, share: 'raw' | 'rendered' | 'rendered-min' | 'rendered-add' | 'grid' | 'search' | 'copy' | 'model-add', bytes: number): Promise<boolean> {
+  private change(generation: number, share: 'raw' | 'rendered' | 'rendered-min' | 'rendered-add' | 'grid' | 'search' | 'copy' | 'model-add' | 'transit-add', bytes: number): Promise<boolean> {
     const epoch = this.epoch
     const changed = this.serial.then(async () => {
       if (this.transitioning || !this.current(generation) || epoch !== this.epoch) return false
@@ -144,7 +164,8 @@ export class LensBudget {
       const search = share === 'search' ? bytes : this.search
       const copy = share === 'copy' ? bytes : this.copy
       const model = share === 'model-add' ? this.model + bytes : this.model
-      const total = raw + rendered + grid + search + copy + model + 2 * this.treeMax
+      const transit = share === 'transit-add' ? this.transit + bytes : this.transit
+      const total = raw + rendered + grid + search + copy + model + transit + 2 * this.treeMax
       const granted = total === this.held || await this.core.call('reserve', this.view ? { view: this.view, bytes: total } : { doc: this.doc, gen: generation, bytes: total }).catch(() => false)
       if (!granted || this.transitioning || !this.current(generation) || epoch !== this.epoch) return false
       this.raw = raw
@@ -153,6 +174,7 @@ export class LensBudget {
       this.search = search
       this.copy = copy
       this.model = model
+      this.transit = transit
       this.held = total
       return true
     })

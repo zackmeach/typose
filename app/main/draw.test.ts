@@ -8,12 +8,14 @@ class FakeDrawer {
   end!: () => void
   ended = false
   closed = false
+  /** What its pid reads instead of `osPid`, as a renderer's reads 0 before its process launches and after it exits. */
+  reads?: number
   jobs: { source: string; width: number; answer(value: unknown): void; fail(): void }[] = []
   constructor(readonly osPid: number, loadIn: number | null) {
     this.loaded = new Promise(ok => { if (loadIn === 0) ok(); else if (loadIn !== null) setTimeout(ok, loadIn) })
     this.gone = new Promise(ok => { this.end = () => { this.ended = true; ok() } })
   }
-  pid() { return this.ended || this.closed ? undefined : this.osPid }
+  pid() { return this.ended || this.closed ? undefined : this.reads ?? this.osPid }
   draw(source64: string, width: number) {
     return new Promise<unknown>((answer, fail) => this.jobs.push({ source: Buffer.from(source64, 'base64').toString('utf8'), width, answer, fail }))
   }
@@ -22,7 +24,7 @@ class FakeDrawer {
 
 const SRC = 'data:text/html;base64,PHN2Zz4='
 
-function setup(options: { loadIn?: number | null; appPid?: number; pids?: number[]; limits?: DrawDeps['limits'] } = {}) {
+function setup(options: { loadIn?: number | null; appPid?: number; pids?: number[]; limits?: DrawDeps['limits']; killThrows?: boolean } = {}) {
   const drawers: FakeDrawer[] = [], killed: number[] = [], stops: unknown[] = []
   const memory = new Map<number, number>()
   let next = 0
@@ -30,7 +32,11 @@ function setup(options: { loadIn?: number | null; appPid?: number; pids?: number
     spawn: () => { const d = new FakeDrawer(options.pids?.[next++] ?? 100 + drawers.length, options.loadIn === undefined ? 0 : options.loadIn); drawers.push(d); return d },
     appPid: () => options.appPid ?? 1,
     memory: pid => memory.get(pid),
-    kill: pid => { killed.push(pid); drawers.find(d => d.osPid === pid)?.end() },
+    kill: pid => {
+      killed.push(pid)
+      if (options.killThrows) throw new Error('kill ESRCH')
+      drawers.find(d => d.osPid === pid)?.end()
+    },
     limits: options.limits,
     stopped: stop => { stops.push(stop) }
   })
@@ -166,5 +172,38 @@ describe('draw jobs', () => {
     expect(drawers[0].closed).toBe(true)
     expect(await jobs.draw('flowchart LR\n  a --> b', 640)).toEqual({ ok: false, problem: 'Diagram source kept · the drawing process ended' })
     expect(drawers).toHaveLength(1)
+  })
+
+  it('ends no process when the app window closes during a start whose pid reads 0, and closes the window', async () => {
+    vi.useFakeTimers()
+    const { jobs, drawers, killed } = setup({ loadIn: null })
+    void jobs.draw('flowchart LR\n  a --> b', 640)
+    await vi.advanceTimersByTimeAsync(0)
+    drawers[0].reads = 0
+    jobs.close()
+    expect(killed).toEqual([])
+    expect(drawers[0].closed).toBe(true)
+  })
+
+  it('ends no process when a draw fails before its process is reported gone, while its pid reads 0', async () => {
+    vi.useFakeTimers()
+    const { jobs, drawers, killed } = setup()
+    const job = jobs.draw('flowchart LR\n  a --> b', 640)
+    await vi.advanceTimersByTimeAsync(0)
+    drawers[0].reads = 0
+    drawers[0].jobs[0].fail()
+    expect(await job).toEqual({ ok: false, problem: 'Diagram source kept · the drawing process ended' })
+    expect(killed).toEqual([])
+    expect(drawers[0].closed).toBe(true)
+  })
+
+  it('closes the window when ending its process throws', async () => {
+    vi.useFakeTimers()
+    const { jobs, drawers, killed } = setup({ killThrows: true })
+    void jobs.draw('spins', 640)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(() => jobs.close()).not.toThrow()
+    expect(killed).toEqual([100])
+    expect(drawers[0].closed).toBe(true)
   })
 })

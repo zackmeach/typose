@@ -73,14 +73,16 @@ export function drawJobs(deps: DrawDeps): { draw(source: unknown, width: unknown
   let live: Drawer | undefined
   let starting: Promise<Drawer> | undefined
   let closed = false
-  /** Its process by its pid, read now, unless that's gone or the app window's; then its window. */
+  /** Its process by its pid, read now, unless that's no process (0 included), main's or the app window's; then its window,
+   *  even if the kill throws (the process went between the read and the kill). */
   const end = (d: Drawer) => {
     if (live === d) {
       live = undefined
       starting = undefined
     }
     const pid = d.pid()
-    if (pid !== undefined && pid !== deps.appPid()) deps.kill(pid)
+    if (pid !== undefined && Number.isInteger(pid) && pid > 0 && pid !== process.pid && pid !== deps.appPid())
+      try { deps.kill(pid) } catch { /* already gone */ }
     d.close()
   }
   const ready = () => starting ??= new Promise<Drawer>((resolve, reject) => {

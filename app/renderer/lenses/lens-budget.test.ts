@@ -218,6 +218,33 @@ it('Find has an independent charged share and retires with the replaced view', a
   expect(totals).toEqual([50, 60, 90, 50])
 })
 
+it('a tab left while its diagram draws retires what it retires once the draw is done; a failed hand-off gives the transit back', async () => {
+  const TRANSIT = 512 << 20
+  const totals: number[] = []
+  const make = () => new LensBudget({ call: async (_, p) => { totals.push(p.bytes); return true } }, 1, 1, 1, 10, 10)
+  /** ReaderCard's leave: the hand-off plan it takes first, and what `retireBudget` keeps of the budget it retires. */
+  const leave = (budget: LensBudget) => {
+    const plan = budget.reloadReservation(budget.rawReserved)
+    const s = budget.snapshot()
+    return { plan, bytes: plan.bytes, retired: Math.max(s.rendered + s.grid + (s.search ?? 0) + (s.copy ?? 0) + (s.model ?? 0), budget.retiredTreeMax) }
+  }
+  const drawing = make(), drawn = make()
+  for (const budget of [drawing, drawn]) {
+    await budget.reserveRendered(1, 100)
+    expect(await budget.growTransit(1, TRANSIT)).toBe(true)
+    expect(budget.snapshot().total).toBe(110 + TRANSIT)
+  }
+  expect(await drawn.growTransit(1, -TRANSIT)).toBe(true)
+  const mid = leave(drawing), after = leave(drawn)
+  expect([mid.retired, mid.bytes]).toEqual([after.retired, after.bytes])
+  expect([after.retired, after.bytes]).toEqual([100, 210])
+  // The draw ends while that hand-off has grants frozen: refused then, and given back once the hand-off fails.
+  expect(await drawing.growTransit(1, -TRANSIT)).toBe(false)
+  drawing.cancelTransition(mid.plan)
+  await expect.poll(() => drawing.snapshot().total).toBe(110)
+  expect(totals.at(-1)).toBe(110)
+})
+
 it('large copies reserve a transient share, release it, and retire only while buffers are pending', async () => {
   const totals: number[] = []
   const budget = new LensBudget({ call: async (_, params) => { totals.push(params.bytes); return true } }, 1, 1, 1, 20, 20)
