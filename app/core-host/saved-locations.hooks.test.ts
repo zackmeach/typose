@@ -49,7 +49,8 @@ windows('release drops route/root charges immediately while residual wrapper byt
   expect(core.debugStats().handles).toBe(before.handles + 1) // only the held capability root
   const paid = core.savedStats().wrapperBytes - wrappers.wrapperBytes
   expect(paid).toBeGreaterThan(0)
-  expect(core.debugStats().ledger.used - before.ledger.used).toBe(routeBytes + paid)
+  // The root also pays for the source's own folder, how far its relative links reach
+  expect(core.debugStats().ledger.used - before.ledger.used).toBe(routeBytes + Buffer.byteLength(dir) + paid)
   expect(held[0].release()).toBe(true)
   expect(core.debugStats().handles).toBe(before.handles)
   expect(core.savedRouteBytes(held[0])).toBe(0)
