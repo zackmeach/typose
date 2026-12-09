@@ -50,7 +50,7 @@ Windows can't confirm who published an unsigned app:
 - Mermaid diagrams:
   - A diagram too large to draw takes up to 5 seconds to be stopped, and diagrams draw one at a time, so the diagrams after it wait. The window answers meanwhile.
   - A kanban diagram with a card whose id is its column's, or two columns each holding a card with the other's id, shows its source. Its problem marker's tooltip says "Diagram source kept · a group in it contains itself".
-  - A diagram longer than 32,768 characters shows its source. Its tooltip says "Diagram source kept · rendering budget exceeded", not that the diagram is too long.
+  - A diagram of 32,768 characters or more shows its source. Its tooltip says "Diagram source kept · rendering budget exceeded", not that the diagram is too long.
 - Links:
   - `[[Wiki links]]` show as broken and don't open.
   - `![[...]]` embeds work only for an image file at that exact path; other embeds show a placeholder.
