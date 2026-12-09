@@ -16,11 +16,11 @@ Typose reads files on your machine and leaves the originals untouched. Its Rust 
 
 ## Install on Windows
 
-Download `Typose-0.1.2-setup.exe` from the [latest release](https://github.com/zackmeach/typose/releases) and run it. It installs for your Windows account only, with no administrator prompt.
+Download `Typose-0.2.0-setup.exe` from the [latest release](https://github.com/zackmeach/typose/releases) and run it. It installs for your Windows account only, with no administrator prompt.
 
 The installer adds Typose to **Open with** for Markdown, text, log, CSV, TSV, JSON, JSONL, and YAML files. It never sets Typose as their default app. A file type you've chosen an app for keeps it; for a type you haven't, Windows may open Typose or ask which app to use. To remove Typose, uninstall it in **Settings → Apps → Installed apps**.
 
-To run Typose without installing it, download `Typose-0.1.2-win-x64.zip`, unzip it, and run `Typose.exe`. Keep the files beside it together.
+To run Typose without installing it, download `Typose-0.2.0-win-x64.zip`, unzip it, and run `Typose.exe`. Keep the files beside it together.
 
 ### Typose isn't code-signed yet
 
@@ -29,40 +29,39 @@ Windows can't confirm who published an unsigned app:
 - **SmartScreen** shows "Windows protected your PC" when you run the installer, and names the publisher as **Unknown publisher**. Select **More info**, then **Run anyway**.
 - **Smart App Control**, on a PC where it's turned on, may block Typose. It has no way to allow a single app, so Typose can't run on that PC until its releases are signed.
 
-Releases are to be signed from 0.2.0. See the [code signing policy](docs/code-signing-policy.md).
+0.2.0 isn't signed either. Releases are to be signed once SignPath Foundation accepts the project. See the [code signing policy](docs/code-signing-policy.md).
 
 ## Systems
 
 | System | Release | What works |
 | --- | --- | --- |
-| Windows x64 | 0.1.2: installer and zip | Everything in this README |
+| Windows x64 | 0.2.0: installer and zip | Everything in this README |
 | macOS and Linux | Not released yet | Built from source: single files only. Folders, links between local files, and local images in Markdown work on Windows only for now. |
 
-## Known issues in 0.1.2
+## Known issues in 0.2.0
 
-- On a PC with 8 GB of RAM, a Markdown file larger than about 7 MB opens as plain text only: its Rendered tab stays off, with "Typose's memory budget is full".
+- On a PC with 8 GB of RAM, a large Markdown file opens as plain text only: its Rendered tab stays off, with "Typose's memory budget is full". How large depends on the file: in a test, a file of long paragraphs did so at 7 MB but not at 6 MB, and one of short paragraphs at 4 MB but not at 3 MB.
+- On a PC with 8 GB of RAM, a Mermaid diagram in a large Markdown file can show its source, with "Diagram source kept · rendering budget exceeded" in its problem marker's tooltip: each diagram holds 512 MiB of Typose's memory budget while it draws. In a test, a file of short paragraphs kept its diagram's source at 2.5 MB but drew it at 2 MB; one of long paragraphs still drew its diagram at 4 MB.
 - When Typose's memory budget is full, another file won't open ("Typose's memory budget is full. Close a file, then Retry."). Typose doesn't close files to make room.
+- When Typose's memory budget is nearly full, Close card can be refused while a diagram draws, with "Cannot open the view · Typose's memory budget is full". Close the card again once the diagram has drawn or been stopped.
 - In Rendered Markdown, HTML comments and most HTML tags, such as `<div>` or `<p align="center">`, show as literal text.
 - WebP images, and images over 8 MiB, show a placeholder instead of the picture.
 - Task-list checkboxes (`- [x]`, `- [ ]`) are drawn in faint grey, so done and not-done items are hard to tell apart.
-- Some Mermaid diagrams show their source, not a drawing:
-  - A diagram of any kind with `%%{` written straight after a letter, digit or colon. Its problem marker's tooltip says "Diagram source kept · more than 200 blocks to lay out".
-  - A diagram of any kind with "block" anywhere in its text, once its `space:` numbers add up to more than 200, those inside labels included. The tooltip gives the same reason.
-  - A kanban diagram with a card whose id is its column's, or two columns each holding a card with the other's id. The tooltip says "Diagram source kept · a group in it contains itself".
-- Some Mermaid diagrams, such as a large or densely linked one, can take many seconds to draw, and the window doesn't respond until it has finished. Typose can't stop a drawing once it has started.
+- Mermaid diagrams:
+  - A diagram too large to draw takes up to 5 seconds to be stopped, and diagrams draw one at a time, so the diagrams after it wait. The window answers meanwhile.
+  - A kanban diagram with a card whose id is its column's, or two columns each holding a card with the other's id, shows its source. Its problem marker's tooltip says "Diagram source kept · a group in it contains itself".
+  - A diagram longer than 32,768 characters shows its source. Its tooltip says "Diagram source kept · rendering budget exceeded", not that the diagram is too long.
 - Links:
-  - `[[Wiki links]]` show as broken and do nothing.
+  - `[[Wiki links]]` show as broken and don't open.
   - `![[...]]` embeds work only for an image file at that exact path; other embeds show a placeholder.
-  - A link to a heading in another file (`other.md#section`) doesn't open; Typose says "This link has no supported destination".
-  - Ctrl+clicking a link to a file that's already open opens it again in a second tab.
-  - Links to files on another drive, or outside the folder you opened, don't open.
-  - Links to PDFs and other files Typose can't show don't open them in their own app; Typose says it can't open them.
-  - A link opens only a Markdown, `.txt`, CSV or TSV file. A link to a `.json`, `.jsonl`, `.yaml` or `.log` file doesn't open it, though Typose can show those files; the message includes "local links support only Markdown, TXT, CSV and TSV files". Open that file from the folder or with Open file… instead.
-  - A link in a Transcript view doesn't open. For a link to a local file the message includes "local links require a Markdown source"; open that file from the folder or with Open file… instead.
-- Quick open searches only the first 3,500 files and subfolders of each open folder (1,500 each when 16 folders are open), so files deep in a large folder may not appear.
-- You can open at most 16 folders, and the sidebar loads at most 4,096 entries of a folder. The messages for both call it a "demo limit".
+  - A link to a heading in another file (`other.md#section`) opens that file at its top, not at the heading.
+  - Ctrl+clicking a link to a file that's already open opens it again in a second tab when the link writes its path differently from the tab, for example in another letter case. A tool-call path link always opens a new tab.
+  - A link or image to a file that isn't inside a folder open in the sidebar doesn't open, unless it is a relative one that stays in the folder of a file opened by itself, or below it. Typose says "Not inside an open folder · add its folder to open it".
+  - From a file in a folder open in the sidebar, a relative link or image that leads out of that folder doesn't open, even into another open folder; the message includes "local path escapes the selected folder". Write it as an absolute path (`file:///C:/…`) instead.
+  - A link in a Transcript's messages doesn't open. For a link to a local file the message includes "local links require a Markdown source"; open that file from the folder or with Open file… instead.
+- Quick open searches only the first 3,500 files and subfolders of each open folder (1,500 each when 16 folders are open), so files deep in a large folder may not appear. It also leaves out names Typose can't show, without saying so.
+- You can open at most 16 folders, and the sidebar loads at most 4,096 entries of a top-level folder.
 - A folder you add that is already in the sidebar is listed twice.
-- A folder that holds a file or folder whose name isn't valid Unicode can't be listed in the sidebar; the message includes "directory name is not Unicode".
 - HTML files open as source text, not as web pages.
 - Each Ctrl+scroll step zooms by 10%, however small the movement, so a touchpad pinch jumps quickly between 50% and 200%.
 - If Reopen closed tab, Back, or opening a file from a folder fails (for example because that file was deleted) just as a YAML file's Tree is being prepared, the YAML file's Tree tab can stay at "Preparing Tree…". Reload the YAML file (Ctrl+R), or select another file's tab, then the YAML file's tab again.
@@ -74,8 +73,7 @@ Releases are to be signed from 0.2.0. See the [code signing policy](docs/code-si
 - In Table, while Typose reads records another program has just added to a JSONL file, columns for their new keys can appear late, without the "discovering keys…" note Table shows when a file is first read.
 - When Typose's memory budget is full while it follows a file that another program is writing, "Can't follow · memory budget is full · Retry" can go away by itself while the newest lines are still missing. They show once the file grows again, if the memory budget has room for them by then; if not, the notice comes back.
 - A text file of 1 MiB or less that Typose opens while another program is part-way through writing an accented letter or emoji at its end can be read in the wrong encoding, so its non-English characters show garbled, and it may later stop with "Changed on disk". Press Ctrl+R to read it again.
-- The status line keeps its last message on every tab until another message replaces it, and doesn't say which file it is about.
-- When an image or a link's target is missing, the message includes the system's own error text, such as "io: The system cannot find the file specified. (os error 2)".
+- A message about printing, or about the window as a whole, such as "Cannot add folder · …", isn't tied to a tab: it shows on the tab in front until another message replaces it, and doesn't say which file it is about.
 - In Raw, a file whose lines are very long runs of emoji can freeze the window when it first opens: 1.8 seconds on a Core i7-12700K for a test file of 40 lines, each about 30,000 UTF-16 units of emoji, and longer on a slower PC.
 - In Raw with Wrap lines on, after the wrapped width changes on a long file (the reading width, the size of the card, or Wrap lines turned on), Ctrl+End can stop short of the end. Press Ctrl+End again.
 - In Grid, pressing Row while a column sort that started from file order is still running does nothing. Press Row again once the sort has finished to put the rows back in file order.
