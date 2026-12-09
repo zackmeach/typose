@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, type RefObject, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type FormEvent, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { FocusScope } from 'react-aria'
 import { Button, Dialog, DialogTrigger, Heading, Menu, MenuItem, MenuTrigger, Modal, ModalOverlay, Popover, Tab, TabList, TabPanel, Tabs } from 'react-aria-components'
 import { MAX_PRINT_PAGES, type CapturedLocation, type CsvInfo, type CsvOptions, type HandoffSubject, type Hello, type Limits, type MdBuild, type Methods, type Opened, type SurfaceRef, type ViewRef } from '../shared/protocol'
@@ -1895,6 +1895,9 @@ function LensHost({ core, onFind, session, budget, retained, lens, jumpTo, place
   handlers.current = { onFrozen, onShowRaw, onOpenLocal, onExecutable, onDisposed, onCsvInfo, notice }
   const live = useRef({ size, lines, indexed })
   live.current = { size, lines, indexed }
+  // A lens switch unmounts this host with its panel, and the lens leaves the page, taking the focus with it, before the
+  // effect's cleanup below can see it. Whether the lens had the focus is read here, while it is still in the page.
+  useLayoutEffect(() => () => { const view = lens.current; if (view?.element.isConnected) hadFocus.current = view.element.contains(document.activeElement) }, [lens, hadFocus])
   useEffect(() => {
     // `place` outlives the document. Use it only for the document that saved it, so a second file opens at `atLine`
     // (or the top). Clear it only after that check: Reload is the same document, and its line has to survive.
