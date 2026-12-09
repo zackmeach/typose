@@ -458,6 +458,8 @@ test('a Rendered link opens what the sidebar opens, a script as text, offers the
   const preview = win.getByRole('dialog', { name: 'Link preview' })
   await win.getByRole('link', { name: 'Data', exact: true }).click()
   await expect(preview.locator('.card-name')).toHaveText('linked-data.json')
+  // The file shows in Raw, then in Tree, which takes the focus from Raw: the preview hears Escape where its focus is.
+  await expect(preview.locator('.structured-view')).toBeFocused()
   await win.keyboard.press('Escape')
   await expect(preview).toHaveCount(0)
   await win.getByRole('link', { name: 'Run', exact: true }).click()
