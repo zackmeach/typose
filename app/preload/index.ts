@@ -157,6 +157,7 @@ const typose: TyposeApi = {
     return ipcRenderer.invoke('write-clipboard', text)
   },
   printDocument: (title, blocks, pages, confirmed) => ipcRenderer.invoke('print-document', title, blocks, pages, confirmed),
+  drawDiagram: (source, width) => ipcRenderer.invoke('draw-diagram', source, width),
   mark: (name, t) => ipcRenderer.send('mark', name, t),
   onShown: (cb) => void ipcRenderer.once('shown', () => cb()),
   onCommand: (cb) => {

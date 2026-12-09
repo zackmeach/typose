@@ -144,9 +144,9 @@ The packet (`docs/superpowers/plans/2026-10-22-phase0-decision-packet.md`) holds
 
 | Process | Owns | Never does |
 |---|---|---|
-| **Main** | Window lifecycle, title bars and menus (§9), single instance and argv, file dialogs, `shell` hand-off under brief §4.6 rules, print (§8.5), `session.json`, serving the `typose://` app scheme, the network guard (§7.3) | Parse documents, or hold document bytes |
+| **Main** | Window lifecycle, title bars and menus (§9), single instance and argv, file dialogs, `shell` hand-off under brief §4.6 rules, print (§8.5), `session.json`, serving the `typose://` app scheme, the network guard (§7.3), the hidden window Mermaid draws in (§4.6) | Parse documents, or hold document bytes |
 | **Core host** | Every file read, document generations, indexes, parsing, search, Markdown→HTML, sanitization, sidebar listings, the quick-open index, `config.toml` edits | Touch the DOM or the network |
-| **Renderer** | Layout, chrome, lens controllers, focus and accessibility semantics, final rendering of Mermaid, KaTeX and Shiki | Read files, use Node, open URLs or spawn processes 🔒 |
+| **Renderer** | Layout, chrome, lens controllers, focus and accessibility semantics, final rendering of KaTeX, Shiki and the frames Mermaid draws | Read files, use Node, open URLs or spawn processes 🔒 |
 
 - **Why the core runs out of the main process:** a parser bug or a 10GB scan can't freeze window management or menus. The renderer talks to the core directly over a `MessageChannelMain` port that main hands to both ends, so viewport traffic never goes through main.
 - **Startup:** main spawns the core host **in parallel** with creating the window (§10.1).
@@ -367,7 +367,7 @@ The library picks are proposals. Spike C confirms or replaces each one.
 |---|---|---|
 | **Shiki** (JS regex engine, grammars lazy-loaded) | Code blocks, and the Raw lens. In Raw it highlights **visible lines only**, restarting grammar state from the nearest line checkpoint, so highlighting can be approximate after a jump into a huge file. Lines over 10,000 characters aren't highlighted, and highlighting never gates Raw's first paint. | The brief's highlighting rules (§5.1, §5.2) |
 | **KaTeX** | A worker, returning HTML+MathML | `trust: false`, `maxExpand: 1000`, a finite `maxSize`, `throwOnError: false`. Output passes **DOMPurify** with the MathML profile 🔒 |
-| **Mermaid** | Lazy-loaded on the first diagram; **`securityLevel: 'sandbox'`** (an iframe) | `maxTextSize` and `maxEdges` at their defaults. The source shows until the diagram is ready, and a render error shows the source plus a problem marker (brief §4.6, §14 D7) 🔒 |
+| **Mermaid** | A hidden window with its own in-memory session and process, started on the first diagram; **`securityLevel: 'sandbox'`** (an iframe). The app page checks the frame's `data:` source and builds the frame itself | `maxTextSize` and `maxEdges` at their defaults. Main stops a draw past 5 s or 512 MiB by ending that process. The source shows until the diagram is ready, and a render error or a stopped draw shows the source plus a problem marker that says why (brief §4.6, §14 D7) 🔒 |
 
 ---
 

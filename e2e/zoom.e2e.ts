@@ -4,8 +4,7 @@ import { closePackaged, launchPackaged } from './packaged'
 
 async function wheel(page: Page, delta: number, control: boolean, app?: ElectronApplication): Promise<void> {
   if (app) {
-    await app.evaluate(({ BrowserWindow }, { delta, control }) => {
-      const win = BrowserWindow.getAllWindows()[0]
+    await (await app.browserWindow(page)).evaluate((win, { delta, control }) => {
       const [width, height] = win.getContentSize()
       win.webContents.sendInputEvent({ type: 'mouseWheel', x: width / 2, y: height / 2, deltaY: -delta, modifiers: control ? ['control'] : [] })
     }, { delta, control })
@@ -32,7 +31,7 @@ for (const kind of ['native Raw', 'logical Raw', 'Rendered'] as const) {
     const box = (await scroller.boundingBox())!
     await win.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await win.evaluate(() => Object.assign(window, { zoomLifetime: 'same page' }))
-    const zoom = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor())
+    const zoom = async () => (await app.browserWindow(win)).evaluate(w => w.webContents.getZoomFactor())
     const top = () => scroller.evaluate(el => el.scrollTop)
     const beforeTop = await top()
     expect(await zoom()).toBe(1)
@@ -65,7 +64,7 @@ test('Raw Ctrl+wheel down to 50% grows its viewport only within the paid cache r
   const before = await cache()
   await win.locator('.vl-scroller').focus()
   await win.locator('.vl-scroller').hover()
-  const zoom = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor())
+  const zoom = async () => (await app.browserWindow(win)).evaluate(w => w.webContents.getZoomFactor())
   for (let i = 0; i < 9; i++) {
     await wheel(win, 120, true, app)
     await expect.poll(zoom).toBeCloseTo(Math.max(0.5, 1 / 1.1 ** (i + 1)), 5)
@@ -91,7 +90,7 @@ test('zoom steps one task apart all land', async () => {
       await new Promise((done) => setTimeout(done))
     }
   })
-  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor())).toBeCloseTo(1 / 1.1 ** 5, 5)
+  await expect.poll(async () => (await app.browserWindow(win)).evaluate(w => w.webContents.getZoomFactor())).toBeCloseTo(1 / 1.1 ** 5, 5)
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })

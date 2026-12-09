@@ -7,7 +7,7 @@ import { FIXTURES, type TestHooks, assertNetLog, debugStats, expectReleasedDocum
 import { imageGif, imageJpeg, imageJpegIcc, imagePng, imagePngPhys, imageWebp } from './image-fixtures'
 import { processMemory } from './memory'
 
-const open = (l: Awaited<ReturnType<typeof launch>>, path: string) => l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), path)
+const open = async (l: Awaited<ReturnType<typeof launch>>, path: string) => (await l.app.browserWindow(l.win)).evaluate((w, path) => w.webContents.send('open-path', path), path)
 const stats = (win: Page) => win.evaluate(() => (window as unknown as { typoseTest: TestHooks }).typoseTest.client.rendered?.())
 
 test('three supported local formats render from canonical blobs; WebP, remote, unsafe and malformed images remain labelled without network', async () => {

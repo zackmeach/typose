@@ -73,7 +73,7 @@ test('a same-size write freezes the document with nothing new shown; Ctrl+R relo
   // case a menu comes back, the window has the OS's focus, which a menu's accelerators need, and its bar is shown, so
   // this fails wherever Ctrl+R could reach one.
   await osFocus(l)
-  await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setMenuBarVisibility(true))
+  await (await l.app.browserWindow(l.win)).evaluate(w => w.setMenuBarVisibility(true))
   // Ctrl+R, or Cmd+R on macOS.
   const reloadKey = () => pressAsOS(l, 'R', [process.platform === 'darwin' ? 'meta' : 'control'])
   await expect(win.locator('.raw-host')).toHaveAttribute('data-gen', '1')

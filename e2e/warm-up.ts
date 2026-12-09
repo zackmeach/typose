@@ -17,9 +17,9 @@ export default async function warmUp(): Promise<void> {
     userData = mkdtempSync(join(tmpdir(), 'typose-e2e-warm-'))
     const app = await electron.launch({ args: [main, `--user-data-dir=${userData}`] })
     try {
-      await app.firstWindow()
+      const win = await app.firstWindow()
       // Main shows the window once the page has painted; give a launch that never does 30 s.
-      const shown = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible() ?? false)
+      const shown = async () => (await app.browserWindow(win)).evaluate(w => w.isVisible())
       while (!(await shown()) && Date.now() - started < 30_000) await new Promise((tick) => setTimeout(tick, 100))
       console.log(`e2e warm-up: the first launch ${(await shown()) ? 'showed its window' : 'had not shown its window'} after ${Date.now() - started} ms`)
     } finally {

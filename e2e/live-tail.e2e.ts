@@ -159,7 +159,7 @@ test('a tab that grew while another was shown, shown again: the new lines and co
   const { win } = l
   await waitOpen(win)
   expect(await waitIndexed(win)).toBe(2)
-  await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), b)
+  await (await l.app.browserWindow(l.win)).evaluate((w, path) => w.webContents.send('open-path', path), b)
   await expect(win.locator('.card-name')).toHaveText('live-tail-inactive-b.txt')
   await waitOpen(win)
   appendFileSync(a, 'three\nfour\n')
@@ -368,7 +368,7 @@ test('Transcript follows a growing Claude Code session: scrolled up it stays put
 
   // Two records: not a transcript yet. The third adds the lens, and the view stays in Rows.
   const short = fixture('live-tail-transcript-short.jsonl', record('user', 'v0', null, 'Only question') + record('assistant', 'v1', 'v0', 'Only answer'))
-  await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), short)
+  await (await l.app.browserWindow(l.win)).evaluate((w, path) => w.webContents.send('open-path', path), short)
   await expect(win.locator('.card-name')).toHaveText('live-tail-transcript-short.jsonl')
   await expect(win.locator('[data-lens="rows"]')).toBeVisible({ timeout: 30_000 })
   await expect(win.getByRole('tab', { name: 'Transcript', exact: true })).toHaveCount(0)
@@ -778,7 +778,7 @@ test("a transcript recognised late never takes the view, whichever way the first
       return call(method, params)
     }
   })
-  await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), short)
+  await (await l.app.browserWindow(l.win)).evaluate((w, path) => w.webContents.send('open-path', path), short)
   await expect(win.locator('.card-name')).toHaveText('live-tail-late.jsonl')
   await expect(win.locator('[data-lens="rows"]')).toBeVisible({ timeout: 30_000 })
   await expect.poll(() => win.evaluate(() => typeof (window as unknown as Record<string, unknown>).releaseBuild)).toBe('function')
@@ -816,7 +816,7 @@ test("a file that is a transcript as opened keeps its Transcript when it grows b
       return builds === 1 ? { ...info, done: false, status: 'indexing', transcript: info.transcript && { ...info.transcript, ready: false } } : info
     }
   })
-  await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), file)
+  await (await l.app.browserWindow(l.win)).evaluate((w, path) => w.webContents.send('open-path', path), file)
   await expect(win.locator('.card-name')).toHaveText('live-tail-ready.jsonl')
   await expect.poll(() => win.evaluate(() => typeof (window as unknown as Record<string, unknown>).releaseBuild)).toBe('function')
   appendFileSync(file, record(12))

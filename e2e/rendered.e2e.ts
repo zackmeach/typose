@@ -212,8 +212,8 @@ test('a second file opens at its start, not at the line the previous file was sc
   })
   await expect.poll(async () => (await visibleRows(win))[0]).toEqual({ line: 201, text: 'A line 201' })
   const second = fixture('place-b.txt', body('B'))
-  await l.app.evaluate(({ BrowserWindow }, path) => {
-    BrowserWindow.getAllWindows()[0].webContents.send('open-path', path)
+  await (await l.app.browserWindow(l.win)).evaluate((w, path) => {
+    w.webContents.send('open-path', path)
   }, second)
   await expect(win.locator('.card-name')).toHaveText('place-b.txt')
   await waitOpen(win)
@@ -238,7 +238,7 @@ test('a different file after a core restart starts at its first line despite reu
   await expect.poll(async () => (await visibleRows(win))[0]).toEqual({ line: 201, text: 'A line 201' })
   killCore(l)
   await expect(win.locator('.card-message p')).toHaveText("Typose's core stopped")
-  await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), fixture('session-place-b.txt', body('B')))
+  await (await l.app.browserWindow(l.win)).evaluate((w, path) => w.webContents.send('open-path', path), fixture('session-place-b.txt', body('B')))
   await expect(win.locator('.card-name')).toHaveText('session-place-b.txt')
   await waitOpen(win)
   await waitIndexed(win)
@@ -286,9 +286,9 @@ test('a delayed old Rendered reservation response does not block a replacement f
       return result
     }
   }, { a, b })
-  await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), a)
+  await (await l.app.browserWindow(l.win)).evaluate((w, path) => w.webContents.send('open-path', path), a)
   await expect.poll(() => win.evaluate(() => (window as unknown as ReserveWindow).renderReserveProbe?.held)).toBe(true)
-  await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), b)
+  await (await l.app.browserWindow(l.win)).evaluate((w, path) => w.webContents.send('open-path', path), b)
   await expect(win.locator('.card-name')).toHaveText('pending-reserve-b.md')
   await expect.poll(() => win.evaluate(() => (window as unknown as ReserveWindow).renderReserveProbe?.bRendered)).toBe(true)
   await win.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
@@ -306,7 +306,7 @@ test('reading Raw during a delayed Rendered reservation keeps Raw and releases t
   await expect(win.getByRole('button', { name: /^Open file…/ })).toBeVisible()
   await pauseRender(win, 'reserve-response')
   const file = fixture('read-during-reserve.md', Array.from({ length: 400 }, (_, i) => `Paragraph ${i}.\n\n`).join(''))
-  await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), file)
+  await (await l.app.browserWindow(l.win)).evaluate((w, path) => w.webContents.send('open-path', path), file)
   await expect.poll(() => win.evaluate(() => (window as unknown as ReserveWindow).renderPause?.held)).toBe(true)
   await waitOpen(win)
   await expect.poll(async () => (await debugStats(win)).jobs).toBe(0)
@@ -331,7 +331,7 @@ test('a render that detects a write after indexing freezes Raw with the Reload b
   await expect(win.getByRole('button', { name: /^Open file…/ })).toBeVisible()
   await pauseRender(win, 'request')
   const file = fixture('write-before-render.md', '# First version\n\nA paragraph.\n')
-  await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), file)
+  await (await l.app.browserWindow(l.win)).evaluate((w, path) => w.webContents.send('open-path', path), file)
   await expect.poll(() => win.evaluate(() => (window as unknown as ReserveWindow).renderPause?.held)).toBe(true)
   await waitOpen(win)
   await expect.poll(async () => (await debugStats(win)).jobs).toBe(0)
@@ -448,7 +448,7 @@ test('Raw shrinks its local cache before a delayed shared-reservation response r
       return reply
     }
   }, before.ledger.rendererCache)
-  await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 480))
+  await (await l.app.browserWindow(l.win)).evaluate(w => w.setSize(1000, 480))
   await expect.poll(() => win.evaluate(() => (window as unknown as ReserveWindow).shrinkReserveProbe?.held)).toBe(true)
   const during = await win.evaluate(() => {
     const client = (window as unknown as { typoseTest: TestHooks & { client: { cache: () => { charged: number; cap: number; reserved: number } } } }).typoseTest.client
@@ -491,7 +491,7 @@ test('retired Rendered allowance survives Close, refused open and core restart w
   await win.evaluate(() => (window as unknown as { typoseTest: TestHooks }).typoseTest.app.close!())
   await expectReleasedDocuments(win)
   await debugStats(win, { limit: first.ledger.pool + firstWorkspace })
-  await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), file)
+  await (await l.app.browserWindow(l.win)).evaluate((w, path) => w.webContents.send('open-path', path), file)
   await expect(win.locator('.card-message p')).toContainText("Typose's memory budget is full")
   expect((await debugStats(win)).docs).toBe(0)
   await expect.poll(async () => {
@@ -506,7 +506,7 @@ test('retired Rendered allowance survives Close, refused open and core restart w
   expect(reopened.totalReserved).toBe(reopened.rawReserved + reopened.reserved + 2 * original.reserved)
   killCore(l)
   await expect(win.locator('.card-message p')).toHaveText("Typose's core stopped")
-  await l.app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()[0].webContents.send('open-path', path), text)
+  await (await l.app.browserWindow(l.win)).evaluate((w, path) => w.webContents.send('open-path', path), text)
   await expect(win.locator('.card-name')).toHaveText('retired-restart.txt')
   await waitOpen(win)
   await waitIndexed(win)
@@ -546,7 +546,7 @@ test('axe finds nothing in Rendered, at 200% zoom too, and every heading of a lo
   const report: Record<string, string[]> = {}
   report.rendered = await axe(win)
   const width = await win.evaluate(() => innerWidth)
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(2))
+  await (await app.browserWindow(win)).evaluate(w => w.webContents.setZoomFactor(2))
   await expect.poll(() => win.evaluate(() => innerWidth)).toBe(width / 2)
   report.zoom = await axe(win)
   expect(report).toEqual({ rendered: [], zoom: [] })

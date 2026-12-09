@@ -153,7 +153,7 @@ test('Ctrl+, opens Settings as a panel and closes it, with a segmented theme con
   expect(gap.start).toBeLessThan(8)
   expect(gap.between).toBeLessThan(16)
   // In the smallest window (brief §9) the panel stays inside it, below the title bar, and the section scrolls within.
-  await live.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(720, 480))
+  await (await live.app.browserWindow(live.win)).evaluate(w => w.setContentSize(720, 480))
   await expect.poll(() => live.win.evaluate(() => [innerWidth, innerHeight])).toEqual([720, 480])
   await live.win.getByRole('button', { name: 'Appearance', exact: true }).click()
   expect(await live.win.locator('.settings-modal').evaluate(modal => {
@@ -378,8 +378,7 @@ test('Settings has a level-one heading and the size fields can be typed into', a
 test('zoom shortcuts clamp at 50% and 200% and reset, and F11 toggles full screen', async () => {
   const live = await launch({ file: fixture('zoom-doc.md', '# Zoom\n') })
   await expect(live.win.getByRole('heading', { name: 'Zoom', exact: true })).toBeVisible()
-  const state = () => live.app.evaluate(({ BrowserWindow }) => {
-    const w = BrowserWindow.getAllWindows()[0]
+  const state = async () => (await live.app.browserWindow(live.win)).evaluate(w => {
     return { zoom: Math.round(w.webContents.getZoomFactor() * 100) / 100, fullScreen: w.isFullScreen() }
   })
   for (let i = 0; i < 12; i++) await live.win.keyboard.press('ControlOrMeta+=')

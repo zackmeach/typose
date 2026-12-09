@@ -114,9 +114,11 @@ export const parsedText = new WeakMap<Element, string>()
 
 /**
  * Enhances only native-generated inert markers; raw HTML never supplies these own tags/attributes. `reserve` grows the
- * lens's extras share; a negative amount returns what a settled job no longer holds.
+ * lens's extras share; a negative amount returns what a settled job no longer holds. `transit` pays a diagram's drawing
+ * process while it draws, apart from that share, and takes it back the same way.
  */
-export function markdownExtras(root: HTMLElement, current: () => boolean, reserve: (bytes: number) => Promise<boolean>): Promise<void> {
+export function markdownExtras(root: HTMLElement, current: () => boolean, reserve: (bytes: number) => Promise<boolean>,
+  transit: (bytes: number) => Promise<boolean>): Promise<void> {
   for (const pre of root.querySelectorAll<HTMLElement>('pre[data-frontmatter="1"]')) frontmatter(pre)
   for (const quote of root.querySelectorAll<HTMLElement>('blockquote')) {
     const first = quote.querySelector('p')
@@ -160,7 +162,8 @@ export function markdownExtras(root: HTMLElement, current: () => boolean, reserv
       parsedText.set(host, source)
       pending.push(async () => {
         if (!current() || source.length > 32768 || !await reserve((16 << 20) + source.length * 512)) { host.title = 'Diagram source kept · rendering budget exceeded'; return }
-        await renderDiagram(host, source)
+        // The drawing's transit is paid only while it's current; what it paid always goes back.
+        await renderDiagram(host, source, bytes => bytes < 0 || current() ? transit(bytes) : Promise.resolve(false))
       })
     } else {
       // Only a block that can highlight pays: unlabeled, unsupported and oversized blocks stay plain for nothing.

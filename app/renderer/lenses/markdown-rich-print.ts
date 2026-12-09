@@ -69,7 +69,8 @@ async function diagramImage(frame: HTMLIFrameElement): Promise<string> {
 }
 
 /** Builds rich print from this requested source block even when its screen block is offscreen or not mounted. */
-export async function markdownRichPrintNodes(html: string, note: string | undefined, current: () => boolean, reserve: (bytes: number) => Promise<boolean>): Promise<PrintNode[]> {
+export async function markdownRichPrintNodes(html: string, note: string | undefined, current: () => boolean, reserve: (bytes: number) => Promise<boolean>,
+  transit: (bytes: number) => Promise<boolean>): Promise<PrintNode[]> {
   if (note || !/tp-math|language-mermaid|data-frontmatter|data-callout/.test(html)) return markdownPrintNodes(html, note)
   const staging = document.createElement('div')
   staging.className = 'md-print-staging'
@@ -80,7 +81,7 @@ export async function markdownRichPrintNodes(html: string, note: string | undefi
   // Each formula's TeX, before KaTeX replaces it: the print fallback for MathML the strict print tree can't carry.
   const sources = new Map([...staging.querySelectorAll('.tp-math')].map(math => [math, math.textContent ?? '']))
   try {
-    await markdownExtras(staging, current, reserve)
+    await markdownExtras(staging, current, reserve, transit)
     if (!current()) throw new Error('Markdown print source changed')
     const rich = new Map<string, PrintNode>()
     let next = 0

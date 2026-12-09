@@ -141,7 +141,7 @@ test('focus stays in Raw across scrolling, far jumps and page replacement', asyn
     const focused = cdp.nodes.filter((n) => cdp.prop(n, 'focused') === true && n.role?.value !== 'RootWebArea') // the page, around it
     expect(focused.map((n) => `${n.role?.value} ${n.name?.value}`), when).toEqual([`region ${RAW}`])
     if (process.platform !== 'win32') return
-    if (await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFocused()))
+    if (await (await app.browserWindow(win)).evaluate(w => w.isFocused()))
       await expect.poll(async () => uiaNodes(await uiaTree(app)).find((n) => n.name === RAW)?.focus, { message: when }).toBe(true)
     else uiaUnchecked++
   }
@@ -300,7 +300,7 @@ test('axe finds no violations on the chrome: empty, with Raw, with a menu open, 
   await win.keyboard.press('Escape')
   await expect(settings).toHaveCount(0)
   const width = await win.evaluate(() => innerWidth)
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(2))
+  await (await app.browserWindow(win)).evaluate(w => w.webContents.setZoomFactor(2))
   await expect.poll(() => win.evaluate(() => innerWidth)).toBe(width / 2)
   report.zoom = await axe(win)
   expect(report).toEqual({ empty: [], raw: [], find: [], ...(MAC ? {} : { menu: [] }), settings: [], zoom: [] })
@@ -319,8 +319,7 @@ test('at 200% zoom in the smallest window, the chrome and Raw stay reachable, an
   const l = await opened()
   const { app, win } = l
   // Brief §9: 200% zoom in the 720 × 480 minimum window.
-  await app.evaluate(({ BrowserWindow }) => {
-    const w = BrowserWindow.getAllWindows()[0]
+  await (await app.browserWindow(win)).evaluate(w => {
     w.setContentSize(720, 480) // Linux's frame is outside it
     w.webContents.setZoomFactor(2)
   })
