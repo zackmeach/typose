@@ -1,7 +1,8 @@
 # The Windows installer end to end, for CI's Windows runner (test.yml's installer step) only: it installs into the
 # current user's profile and registry. It installs silently, then checks that:
 #   - the install is per user;
-#   - Typose.exe's version resource names Typose, its version and its publisher;
+#   - Typose.exe's version resource names Typose, its version and its publisher, and the setup program's FileDescription
+#     is app/package.json's description;
 #   - Typose is under OpenWithProgids for exactly the types app/build/installer.nsh lists. It's no type's class, and the
 #     install writes no type's default value or user choice (UserChoice). For a type with no user choice, Windows itself
 #     may now open Typose (the only app registered, or the only one besides a perceived-type fallback) or ask which app
@@ -96,6 +97,9 @@ $version = (Get-Content -Raw -LiteralPath "$PSScriptRoot/../../app/package.json"
 $info = (Get-Item -LiteralPath "$dir\Typose.exe").VersionInfo
 Check ($info.ProductName -eq 'Typose' -and $info.FileDescription -eq 'Typose' -and $info.FileVersion -eq $version -and $info.CompanyName -eq 'Typose contributors') ("Typose.exe's version resource: " +
   "ProductName '$($info.ProductName)', FileDescription '$($info.FileDescription)', FileVersion '$($info.FileVersion)', CompanyName '$($info.CompanyName)'")
+$description = (Get-Content -Raw -LiteralPath "$PSScriptRoot/../../app/package.json" | ConvertFrom-Json).description
+$setup = (Get-Item -LiteralPath $Installer).VersionInfo.FileDescription
+Check ($description -and $setup -eq $description) "the setup program's FileDescription is app/package.json's description ('$setup')"
 Check-Registration 'after the install'
 
 # What ships

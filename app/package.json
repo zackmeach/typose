@@ -1,6 +1,7 @@
 {
   "name": "typose",
   "productName": "Typose",
+  "description": "A read-only desktop viewer for Markdown, text, CSV, TSV, JSON, JSONL and YAML files.",
   "version": "0.1.2",
   "private": true,
   "author": "Typose contributors",
