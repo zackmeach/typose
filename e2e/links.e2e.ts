@@ -295,6 +295,45 @@ test('a file:/// link opens only inside an open folder: refused outside every on
   }
 })
 
+test('a file opened by itself opens relative links in its own folder and below, and one above it only once that folder is open', async () => {
+  test.skip(process.platform !== 'win32', 'folder browsing is currently Windows-only')
+  const root = mkdtempSync(join(FIXTURES, 'own-folder-'))
+  mkdirSync(join(root, 'docs', 'sub'), { recursive: true })
+  writeFileSync(join(root, 'README.md'), '# Readme above\n')
+  writeFileSync(join(root, 'docs', 'b.md'), '# Beside\n')
+  writeFileSync(join(root, 'docs', 'sub', 'c.md'), '# Below\n')
+  const source = join(root, 'docs', 'a.md')
+  writeFileSync(source, '# Own folder\n\n[Beside](./b.md) [Below](sub/c.md) [Above](../README.md)\n')
+  const l = await launch({ file: source })
+  try {
+    const { win } = l
+    await waitRendered(win)
+    const preview = win.getByRole('dialog', { name: 'Link preview' })
+    for (const [name, file] of [['Beside', 'b.md'], ['Below', 'c.md']]) {
+      await win.getByRole('link', { name, exact: true }).click()
+      await expect(preview.locator('.card-name')).toHaveText(file)
+      await win.keyboard.press('Escape')
+      await expect(preview).toHaveCount(0)
+    }
+    const above = win.getByRole('link', { name: 'Above', exact: true })
+    await above.click()
+    await expect(win.locator('.banner')).toContainText('Not inside an open folder · add its folder to open it')
+    await expect(win.locator('.card-name')).toHaveText('a.md')
+    await win.getByRole('button', { name: 'Show sidebar', exact: true }).click()
+    await stubOpenDialog(l.app, root, 'folder-dialog')
+    await win.getByRole('button', { name: /Add folder/ }).click()
+    await expect(win.getByRole('treeitem', { name: basename(root), exact: true })).toBeVisible()
+    await above.click({ modifiers: ['ControlOrMeta'] })
+    await expect(win.locator('.card-name')).toHaveText('README.md')
+    await waitRendered(win)
+    await expect(win.getByRole('heading', { name: 'Readme above', exact: true })).toBeVisible()
+    expect(l.pageErrors).toEqual([])
+  } finally {
+    await finish(l)
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('dismissing a pending preview retires the target before showing a queued file', async () => {
   test.skip(process.platform !== 'win32', 'local capability backend is currently Windows-only')
   fixture('local-delayed-target.md', '# Delayed target\n')

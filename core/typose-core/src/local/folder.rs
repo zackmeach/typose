@@ -317,6 +317,7 @@ mod win {
                 file,
                 drive,
                 folder: Some(FolderScope { id: id.to_owned(), base, label, _charge: scope_charge }),
+                own: None,
             });
             Ok(Self { root, nodes, scans: Vec::with_capacity(MAX_SCANS), next_scan: 1, _charge: charge })
         }
