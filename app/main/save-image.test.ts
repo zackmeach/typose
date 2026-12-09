@@ -144,7 +144,7 @@ describe('a press opens one save, for its frame, for a minute', () => {
     expect(s.take(frame, SLOT)).toBe(false)
     g.arm(TOKEN); s.open(frame, TOKEN, SLOT)
     const deps = { takeGesture: (t: unknown) => g.take(t), granted: new Set<string>(), resolve: async () => 'C:\\work\\a.pdf', platform: 'win32' as NodeJS.Platform,
-      pathext: '', isDirectory: async () => false, show: vi.fn(), open: vi.fn(async () => ''), copy: vi.fn(),
+      pathext: '', isDirectory: async () => false, longName: async (path: string) => path, show: vi.fn(), open: vi.fn(async () => ''), copy: vi.fn(),
       run: vi.fn(async () => ({ code: 0, stdout: '', stderr: '' })), systemRoot: 'C:\\Windows' }
     for (const action of ['show', 'open'] as const)
       expect(await handOff(action, [{ session: 1, doc: 2, gen: 3 }, TOKEN], deps)).toEqual({ ok: false, reason: 'Hand-offs need a click or key press on a Typose control' })

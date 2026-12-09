@@ -5,7 +5,7 @@ import { type ElectronApplication, type Page, expect } from '@playwright/test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { FIXTURES, axe, finish, fixture, launch, stubOpenDialog, test, waitOpen } from './app'
+import { FIXTURES, axe, finish, fixture, launch, runCommand, stubOpenDialog, test, waitOpen } from './app'
 import { OPEN_WITH } from './menu-fixture'
 import { emptySession } from '../app/shared/session'
 
@@ -47,7 +47,7 @@ async function copies(win: Page): Promise<() => Promise<string[]>> {
  * A bridge call from page script during a real click, as an injected control could make one: the gesture is the user's,
  * the subject is whatever the page chose. Returns main's answer.
  */
-async function viaGesture(win: Page, action: 'showInFolder' | 'openWithDefault', subject: unknown): Promise<unknown> {
+async function viaGesture(win: Page, action: 'showInFolder' | 'openWithDefault' | 'openWarned', subject: unknown): Promise<unknown> {
   await win.evaluate(([action, subject]) => {
     let probe = document.getElementById('handoff-probe')
     if (!probe) {
@@ -65,6 +65,8 @@ async function viaGesture(win: Page, action: 'showInFolder' | 'openWithDefault',
 
 const notice = (win: Page) => win.locator('.reader-card .banner[role="status"]')
 const MEDIA_ONLY = 'Typose only hands off documents and media. You can show the file in its folder instead.'
+const NEEDS_WARNING = 'HTML, SVG and XML files can run scripts · Typose hands them off only after a warning'
+const GESTURE = 'Hand-offs need a click or key press on a Typose control'
 async function fileAction(win: Page, name: string): Promise<void> {
   await win.getByRole('button', { name: 'File actions', exact: true }).click()
   await win.getByRole('menuitem', { name, exact: true }).click()
@@ -478,4 +480,98 @@ test('a Rendered link opens what the sidebar opens, a script as text, offers the
   await expect(notice(win)).toHaveText('Typose doesn\'t jump to a heading in another file yet')
   expect(l.pageErrors).toEqual([])
   await finish(l)
+})
+
+test('an HTML or SVG file is handed off only from its warning sheet: the card menu, the command and the binary card', async () => {
+  const html = fixture('warned-page.html', '<p>synthetic</p>\n')
+  const svg = fixture('warned-icon.svg', Buffer.from('<svg>\0\0</svg>\n', 'latin1'))
+  const l = await launch({ hooks: true, file: [html, svg], env: RECORD })
+  const { win } = l
+  const calls = await shellCalls(l.app)
+  await win.getByRole('tab', { name: 'warned-page.html', exact: true }).click()
+  await waitOpen(win)
+  // The card's File actions menu: the path, the type and what it can do, with the focus on Show; Cancel hands off nothing.
+  await fileAction(win, OPEN_WITH)
+  const page = win.getByRole('dialog', { name: 'Open warned-page.html in another app?' })
+  await expect(page).toContainText('HTML files can run scripts in the app that opens them, outside Typose\'s protections.')
+  await expect(page.locator('code')).toHaveText(html)
+  await expect(page.getByRole('button')).toHaveText(['Cancel', OPEN_WITH, SHOW])
+  await expect(page.getByRole('button', { name: SHOW })).toBeFocused()
+  expect(await axe(win)).toEqual([])
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page).toHaveCount(0)
+  expect(await calls()).toEqual([])
+  // The command: the same sheet, whose Open with… hands the file off through the warning's action.
+  await runCommand(win, OPEN_WITH)
+  await page.getByRole('button', { name: OPEN_WITH }).click()
+  await expect(page).toHaveCount(0)
+  await expect.poll(calls).toEqual(opened(html))
+  // The binary card's Open with…: the sheet again, its button pressed with Enter, then with Space.
+  await win.getByRole('tab', { name: 'warned-icon.svg', exact: true }).click()
+  const message = win.locator('.card-message')
+  await expect(message.locator('p').first()).toHaveText('Binary file · not shown')
+  const icon = win.getByRole('dialog', { name: 'Open warned-icon.svg in another app?' })
+  for (const key of ['Enter', 'Space']) {
+    await message.getByRole('button', { name: OPEN_WITH, exact: true }).click()
+    await expect(icon).toContainText('SVG files can run scripts')
+    await win.keyboard.press('Shift+Tab')
+    await expect(icon.getByRole('button', { name: OPEN_WITH })).toBeFocused()
+    await win.keyboard.press(key)
+    await expect(icon).toHaveCount(0)
+  }
+  await expect.poll(calls).toEqual([...opened(html), ...opened(svg), ...opened(svg)])
+  // Main is the gate: with a real click on another control, plain Open with… is refused for the file, and so is the
+  // warning's action, which only a press on the sheet's own button arms.
+  expect(await viaGesture(win, 'openWithDefault', { path: html })).toEqual({ ok: false, reason: NEEDS_WARNING })
+  expect(await viaGesture(win, 'openWarned', { path: html })).toEqual({ ok: false, reason: GESTURE })
+  expect(await calls()).toHaveLength(3 * opened(html).length)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('the sidebar and a link reach the warning sheet: an SVG row, an HTML row’s menu, and a link clicked three ways', async () => {
+  test.skip(process.platform !== 'win32', 'folder browsing is currently Windows-only')
+  mkdirSync(FIXTURES, { recursive: true })
+  const root = mkdtempSync(join(FIXTURES, 'warned-folder-'))
+  writeFileSync(join(root, 'page.html'), '<p>synthetic</p>\n')
+  writeFileSync(join(root, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>\n')
+  writeFileSync(join(root, 'notes.md'), '# Notes\n\nSee [the icon](icon.svg).\n')
+  let l: Awaited<ReturnType<typeof launch>> | undefined
+  try {
+    l = await launch({ hooks: true, file: join(root, 'notes.md'), env: RECORD })
+    const { win } = l
+    const calls = await shellCalls(l.app)
+    await expect(win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 30_000 })
+    await addFolder(l.app, win, root)
+    // An SVG row opens the hand-off sheet, which is the warning; Cancel hands off nothing.
+    await win.getByRole('treeitem', { name: 'icon.svg', exact: true }).locator('.folder-row').click()
+    const icon = win.getByRole('dialog', { name: 'Open icon.svg in another app?' })
+    await expect(icon.locator('code')).toHaveText(join(root, 'icon.svg'))
+    await expect(icon.getByRole('button')).toHaveText(['Cancel', OPEN_WITH, SHOW])
+    await icon.getByRole('button', { name: 'Cancel' }).click()
+    await expect(icon).toHaveCount(0)
+    expect(await calls()).toEqual([])
+    // An HTML row's menu: its Open with… shows the warning, whose Open with… hands the file off.
+    await win.getByRole('treeitem', { name: 'page.html', exact: true }).locator('.folder-row').click({ button: 'right' })
+    await win.getByRole('menuitem', { name: OPEN_WITH }).click()
+    const page = win.getByRole('dialog', { name: 'Open page.html in another app?' })
+    await expect(page).toContainText('HTML files can run scripts')
+    await page.getByRole('button', { name: OPEN_WITH }).click()
+    await expect(page).toHaveCount(0)
+    await expect.poll(calls).toEqual(opened(join(root, 'page.html')))
+    // A link to the SVG file, clicked, Ctrl+clicked and Shift+clicked: the warning each time.
+    const link = win.getByRole('link', { name: 'the icon', exact: true })
+    for (const modifiers of [[], ['ControlOrMeta'], ['Shift']] as const) {
+      await link.click({ modifiers: [...modifiers] })
+      await expect(icon).toContainText('SVG files can run scripts')
+      await win.keyboard.press('Escape')
+      await expect(icon).toHaveCount(0)
+    }
+    await link.click()
+    await icon.getByRole('button', { name: OPEN_WITH }).click()
+    await expect.poll(calls).toEqual([...opened(join(root, 'page.html')), ...opened(join(root, 'icon.svg'))])
+    expect(l.pageErrors).toEqual([])
+  } finally {
+    try { if (l) await finish(l) } finally { rmSync(root, { recursive: true, force: true }) }
+  }
 })

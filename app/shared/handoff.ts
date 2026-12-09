@@ -1,6 +1,6 @@
 // What Typose never hands to the OS's app launchers: programs, scripts, and the files that start them. Main
 // adds the machine's PATHEXT; this list is the floor, shared so the renderer can show the sheet main would enforce.
-// Main opens only `OPENABLE` below; this list names programs for the sheets, and is main's second check.
+// Main opens only `OPENABLE` and `WARNED` below; this list names programs for the sheets, and is main's second check.
 const EXECUTABLE = new Set([
   // Windows' default PATHEXT
   '.com', '.exe', '.bat', '.cmd', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.msc', '.cpl',
@@ -25,13 +25,18 @@ export const openWithLabel = (chooser: boolean): string => chooser ? 'Open with�
 
 /** Z79: all that Open with… hands to the OS, by extension. Main asks only after `pathRefusal` accepts the path. */
 const OPENABLE = new Set([
-  '.pdf', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff', '.svg', '.ico',
+  '.pdf', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff', '.ico',
   '.mp3', '.wav', '.flac', '.ogg', '.m4a', '.mp4', '.mov', '.mkv', '.webm', '.avi',
-  '.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.jsonl', '.yaml', '.yml', '.toml', '.xml', '.log', '.rtf',
+  '.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.jsonl', '.yaml', '.yml', '.toml', '.log', '.rtf',
   '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.odt', '.ods', '.odp', '.epub', '.zip', '.7z', '.tar', '.gz'
 ])
 
 export const canOpen = (path: string): boolean => OPENABLE.has(extension(path))
+
+/** Types that can run script in the app that opens them: handed off only from the warning sheet, through its own action. */
+const WARNED = new Set(['.html', '.svg', '.xml'])
+
+export const isWarned = (path: string): boolean => WARNED.has(extension(path))
 
 /** `pathext` is Windows' PATHEXT (`.COM;.EXE;…`), which main adds; the renderer and core host use the floor. */
 export function isExecutable(path: string, pathext = ''): boolean {

@@ -1,5 +1,5 @@
 import type { RefObject } from 'react'
-import type { CapturedLocation, Hello, Opened, SurfaceRef } from '../shared/protocol'
+import type { CapturedLocation, HandoffSubject, Hello, Opened, SurfaceRef } from '../shared/protocol'
 import type { CoreClient } from './core'
 import type { RootView } from './folders'
 import type { SavedLocation, TabId, WorkspaceMetadataQueue, WorkspaceStore, WorkspaceTab } from './workspace'
@@ -29,6 +29,8 @@ export interface ReaderHandle {
   print(): void
   switchLens(): void
   handOff(kind: 'copy' | 'show' | 'open'): void
+  /** The warning sheet, for an HTML, SVG or XML file named elsewhere (the sidebar's Open with…). */
+  warnHandOff(name: string, path: string | undefined, subject: HandoffSubject): void
   /** A notice for the tab selected now: it shows on that tab only. */
   notice(text: string): void
   captureSession(): Promise<SessionCard | null>
