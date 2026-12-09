@@ -2,10 +2,11 @@
 // Typose holds; main (or the core host, for main) turns that into a path, and checks the path before any shell call or
 // clipboard write.
 import { posix, win32 } from 'node:path'
-import { canOpen, isExecutable, openWithLabel } from '../shared/handoff'
+import { canOpen, isExecutable, isWarned, openWithLabel } from '../shared/handoff'
 import type { HandoffResult } from '../shared/protocol'
 
-export type HandoffAction = 'show' | 'open' | 'copy'
+/** `warned`: Open with… from the warning sheet, the only action that takes a `WARNED` type, and only those. */
+export type HandoffAction = 'show' | 'open' | 'copy' | 'warned'
 
 export interface HandoffDeps {
   /** Spends the token the preload armed on a trusted press of a hand-off control (`gestures`). */
@@ -18,6 +19,8 @@ export interface HandoffDeps {
   /** Windows' PATHEXT, added to the shared list. */
   pathext: string
   isDirectory(path: string): Promise<boolean>
+  /** fs.promises.realpath, on Windows: the file's long name, for a path that may use a short (8.3) alias. */
+  longName(path: string): Promise<string>
   show(path: string): void
   /** shell.openPath, Linux's Open with default app: an error message, or '' once the OS took it. */
   open(path: string): Promise<string>
@@ -86,6 +89,15 @@ export function gestures(now: () => number = () => performance.now()) {
 const refuse = (reason: string): HandoffResult => ({ ok: false, reason })
 const message = (e: unknown) => e instanceof Error ? e.message : String(e)
 
+/** Why Open with… won't take a file by its name, or null: the program list, then the warned types, which only `warned`
+ *  takes, then the allowlist. */
+function openRefusal(action: HandoffAction, path: string, pathext: string): string | null {
+  if (isExecutable(path, pathext)) return 'Typose won’t open programs or scripts · show the file in its folder instead'
+  if (action === 'warned') return isWarned(path) ? null : 'Only HTML, SVG and XML files are handed off from the warning'
+  if (isWarned(path)) return 'HTML, SVG and XML files can run scripts · Typose hands them off only after a warning'
+  return canOpen(path) ? null : 'Typose only hands off documents and media. You can show the file in its folder instead.'
+}
+
 /** The caller is already checked (the app's main frame). `args` is exactly what the preload sent: subject, token. */
 export async function handOff(action: HandoffAction, args: unknown[], deps: HandoffDeps): Promise<HandoffResult> {
   if (args.length !== 2 || !deps.takeGesture(args[1])) return refuse('Hand-offs need a click or key press on a Typose control')
@@ -102,22 +114,23 @@ export async function handOff(action: HandoffAction, args: unknown[], deps: Hand
     catch (e) { return refuse(`Not a file Typose holds · ${message(e)}`) }
   }
   // Open with… takes only the allowlist; the program and script list stays as a second check with its own message.
-  const why = pathRefusal(path, deps.platform) ?? (action !== 'open' ? null
-    : isExecutable(path, deps.pathext) ? 'Typose won’t open programs or scripts · show the file in its folder instead'
-      : canOpen(path) ? null : 'Typose only hands off documents and media. You can show the file in its folder instead.')
+  const why = pathRefusal(path, deps.platform) ?? (action === 'open' || action === 'warned' ? openRefusal(action, path, deps.pathext) : null)
   if (why) return refuse(why)
   const label = openWithLabel(deps.platform === 'win32' || deps.platform === 'darwin')
   try {
     if (action === 'copy') deps.copy(path)
     else if (action === 'show') deps.show(path)
-    else if (await deps.isDirectory(path)) return refuse(`${label} opens files, not folders`)
     else {
+      // A short (8.3) name's extension can differ from the real name's, which is checked too.
+      const long = deps.platform === 'win32' ? openRefusal(action, await deps.longName(path), deps.pathext) : null
+      if (long) return refuse(long)
+      if (await deps.isDirectory(path)) return refuse(`${label} opens files, not folders`)
       const error = await openWith(path, label, deps)
       if (error) return refuse(error)
     }
     return { ok: true }
   } catch (e) {
-    return refuse(message(e))
+    return refuse((e as { code?: unknown } | null)?.code === 'ENOENT' ? `File not found at ${path}` : message(e))
   }
 }
 

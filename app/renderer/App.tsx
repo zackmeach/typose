@@ -13,6 +13,7 @@ import { WorkspaceBudget } from './workspace-budget'
 import { FolderSidebar } from './folder-sidebar'
 import { entryView, folderNode, foldersCharge, nodePath, rootView, skippedAfter, updateFolder, type RootView } from './folders'
 import { handOff, useHandOffNotice } from './handoff'
+import { isWarned } from '../shared/handoff'
 import type { ClosedLocation, LocalGesture, ReaderGroup, ReaderHandle, ReaderWindow } from './reader-window'
 import './split-cards.css'
 import './link-preview.css'
@@ -995,7 +996,8 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
         onLocate={root => void pickFolder(root, folders.current.find(item => item.id === root && item.network)?.path)}
         onHandoff={(rootId, nodeId, kind) => {
           const root = folders.current.find(item => item.id === rootId), node = root && folderNode(root, nodeId)
-          if (root && node) void handOff(kind, { entry: node.ref }, nodePath(root, nodeId) ?? node.name).then(handOffNotice)
+          if (root && node && kind === 'open' && isWarned(node.name)) focusedReader()?.warnHandOff(node.name, nodePath(root, nodeId), { entry: node.ref })
+          else if (root && node) void handOff(kind, { entry: node.ref }, nodePath(root, nodeId) ?? node.name).then(handOffNotice)
         }} /> : null}
       <main className="card-row" ref={row}>
         {groups.map((group, index) => <div className="card-slot" style={{ flexGrow: group.weight }} key={group.id}>

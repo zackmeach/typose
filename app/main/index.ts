@@ -2,7 +2,7 @@ import { BrowserWindow, Menu, MessageChannelMain, app, clipboard, crashReporter,
 import type { IpcMainInvokeEvent, MenuItemConstructorOptions, WebContents } from 'electron'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
-import { readFile, stat, writeFile } from 'node:fs/promises'
+import { readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { extname, join, sep } from 'node:path'
 import coreHostPath from '../core-host/index?modulePath'
 import { MAX_PRINT_PAGES, type Command, type PrintDocumentResult } from '../shared/protocol'
@@ -432,12 +432,13 @@ void app.whenReady().then(() => {
   }
   const gesture = gestures()
   ipcMain.on('handoff-gesture', (event, token: unknown) => { if (fromMainApp(win, event)) gesture.arm(token) })
-  for (const [channel, action] of [['show-in-folder', 'show'], ['open-with-default', 'open'], ['copy-image-path', 'copy']] as const)
+  for (const [channel, action] of [['show-in-folder', 'show'], ['open-with-default', 'open'], ['copy-image-path', 'copy'], ['open-warned', 'warned']] as const)
     ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => fromMainApp(win, event)
       ? handOff(action, args, {
         takeGesture: token => gesture.take(token),
         granted, resolve: subject => askCore(subject), platform: process.platform, pathext: process.env.PATHEXT ?? '',
         isDirectory: async path => (await stat(path)).isDirectory(),
+        longName: path => realpath(path),
         show: path => viaShell({ action: 'show', path }, () => shell.showItemInFolder(path), undefined),
         open: path => viaShell({ action: 'open', path }, () => shell.openPath(path), Promise.resolve('')),
         copy: path => clipboard.writeText(path),
