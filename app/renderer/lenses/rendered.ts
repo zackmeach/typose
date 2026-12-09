@@ -336,7 +336,7 @@ export class RenderedLens {
           const rendered = await markdownRichPrintNodes(item.html, item.note, current, async bytes => {
             richCharge += bytes
             return owner.reserveCopy(generation, richCharge + (512 << 10) + jsonBytes * 4 + item.html.length * 8 + visited * 64)
-          }, bytes => owner.growTransit(generation, bytes))
+          })
           const chunkBytes = utf8ByteLength(JSON.stringify(rendered))
           jsonBytes += chunkBytes
           visited += rendered.length
@@ -744,9 +744,7 @@ export class RenderedLens {
       // Enhancements keep native source-map ancestors intact. Every asynchronous result belongs to this lens.
       requestAnimationFrame(() => {
         this.extras = this.extras.then(async () => {
-          // A diagram's transit goes back to the budget even once this lens has stopped: the budget, not the lens, holds it.
-          if (!this.stopped) await markdownExtras(el, () => !this.stopped, bytes => this.stopped ? Promise.resolve(false) : this.options.budget?.growRendered(this.opened.gen, bytes) ?? Promise.resolve(false),
-            bytes => this.options.budget?.growTransit(this.opened.gen, bytes) ?? Promise.resolve(false))
+          if (!this.stopped) await markdownExtras(el, () => !this.stopped, bytes => this.stopped ? Promise.resolve(false) : this.options.budget?.growRendered(this.opened.gen, bytes) ?? Promise.resolve(false))
         }).catch(error => { console.error('Markdown enhancement failed', error) })
       })
       for (const image of el.querySelectorAll<HTMLElement>('.tp-img')) this.images.add(image)

@@ -1,7 +1,6 @@
 // Mermaid (spec §4.6, §14 D7) draws in main's drawing process (main/draw.ts, mermaid/draw.ts), never in this page. What
 // comes back is the `src` of a sandboxed iframe whose data: document can run no script; this page builds the frame itself.
 import { iconElement } from '../icons'
-import { DRAW_MEMORY } from '../../shared/protocol'
 import { diagramSvg } from '../lenses/rendered-menu'
 let turn: Promise<unknown> = Promise.resolve()
 
@@ -23,19 +22,11 @@ const FRAME_SRC = /^data:text\/html;(charset=UTF-8;)?base64,[A-Za-z0-9+/]+={0,2}
 
 /**
  * The source shows until the diagram is ready; a render error shows the source plus a problem marker. The page draws one
- * diagram at a time, and `reserve` pays the drawing process's memory stop while each is in flight: once per draw, not
- * once per queued one.
+ * diagram at a time. The drawing process is outside the memory budget: its own stops bound it (main/draw.ts).
  */
-export async function renderDiagram(el: HTMLElement, source: string, reserve: (bytes: number) => Promise<boolean>): Promise<void> {
+export async function renderDiagram(el: HTMLElement, source: string): Promise<void> {
   showSource(el, source)
-  const drawn = turn.then(async () => {
-    if (!await reserve(DRAW_MEMORY)) throw new Error('Diagram source kept · rendering budget exceeded')
-    try {
-      return await window.typose.drawDiagram(source, el.clientWidth || document.body.clientWidth)
-    } finally {
-      await reserve(-DRAW_MEMORY)
-    }
-  })
+  const drawn = turn.then(() => window.typose.drawDiagram(source, el.clientWidth || document.body.clientWidth))
   turn = drawn.catch(() => {})
   try {
     const result = await drawn
