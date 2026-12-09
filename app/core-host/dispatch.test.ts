@@ -15,6 +15,7 @@ const render = vi.fn(async (_gen: number, _cancel: Cancel) => ({ blocks: 1, unit
 const mdPage = vi.fn(async (_gen: number, _start: number, _count: number, _cancel: Cancel) => ({ items: [] }))
 const headingLine = vi.fn((_gen: number, _fragment: string): number | null => null)
 const localPath = vi.fn((_gen: number, _target: string) => 'C:\\docs\\linked.md')
+const linkPath = vi.fn((_gen: number, _target: string, _href: string) => 'C:\\docs\\linked.pdf')
 const openLocal = vi.fn((_gen: number, _target: string): Doc => localDoc)
 const prepareImage = vi.fn(async (_gen: number, _target: string, _cancel: Cancel) => ({ id: 1, width: 1, height: 1, encodedBytes: 72, pixelBytes: 4 }))
 const prepareEmbeddedImage = vi.fn(async (_gen: number, _start: number, _end: number, _cancel: Cancel) => ({ id: 1, width: 1, height: 1, encodedBytes: 72, pixelBytes: 4 }))
@@ -46,6 +47,7 @@ const doc = {
   mdPage,
   headingLine,
   localPath,
+  linkPath,
   openLocal,
   prepareImage,
   prepareEmbeddedImage,
@@ -82,6 +84,7 @@ let nextId: number
 const call = (method: string, params: Record<string, unknown>) => dispatch({ id: nextId++, method, params })
 beforeEach(async () => {
   localPath.mockReset().mockReturnValue('C:\\docs\\linked.md')
+  linkPath.mockReset().mockReturnValue('C:\\docs\\linked.pdf')
   openLocal.mockReset().mockReturnValue(localDoc)
   flags = []
   dispatch = makeDispatcher(addon, 7, () => {})
@@ -385,16 +388,29 @@ describe('thin Markdown link resolution', () => {
   })
 
   it('checks local candidates through the held document without opening the target', async () => {
-    for (const [href, target] of [['other.md', 'other.md'], ['../caf%C3%A9.md', '../café.md'], ['file:///C:/a%20b.md', 'C:/a b.md'], ['%252f.md', '%2f.md']]) {
+    for (const [href, target] of [['other.md', 'other.md'], ['../caf%C3%A9.md', '../café.md'], ['file:///C:/a%20b.md', 'C:/a b.md'], ['%252f.md', '%2f.md'], ['other.md#install', 'other.md']]) {
       expect(await call('resolve', { doc: 1, gen: 1, href })).toMatchObject({ result: { kind: 'local', target, path: 'C:\\docs\\linked.md' } })
       expect(localPath).toHaveBeenLastCalledWith(1, target, [])
     }
     for (const spy of [openDoc, page, piece, render, mdPage, headingLine, openLocal, reserveCache]) expect(spy).not.toHaveBeenCalled()
   })
 
-  it('keeps native local-capability refusals visible', async () => {
-    localPath.mockImplementationOnce(() => { throw Object.assign(new Error('local links support only .md, .markdown and .txt files'), { code: 'Refused' }) })
-    expect(await call('resolve', { doc: 1, gen: 1, href: 'image.png' })).toMatchObject({ error: { code: 'Refused' } })
+  it('a file the core refuses to open resolves to its hand-off sheet, by the build\'s link; any other refusal stays visible', async () => {
+    const refusal = (code: string, message: string) => () => { throw Object.assign(new Error(message), { code }) }
+    for (const [href, target, path, kind] of [['manual.pdf#page=2', 'manual.pdf', 'C:\\docs\\manual.pdf', 'unsupported'], ['setup.bat', 'setup.bat', 'C:\\docs\\setup.bat', 'executable']]) {
+      localPath.mockImplementationOnce(refusal('Refused', 'local links open only supported text files'))
+      linkPath.mockReturnValueOnce(path)
+      expect(await call('resolve', { doc: 1, gen: 1, href })).toMatchObject({ result: { kind, target, path } })
+      expect(linkPath).toHaveBeenLastCalledWith(1, target, href, [])
+    }
+    const away = 'Not inside an open folder · add its folder to open it'
+    localPath.mockImplementationOnce(refusal('Refused', away))
+    linkPath.mockImplementationOnce(refusal('Refused', away))
+    expect(await call('resolve', { doc: 1, gen: 1, href: 'file:///C:/away.pdf' })).toMatchObject({ error: { code: 'Refused', message: away } })
+    linkPath.mockClear()
+    localPath.mockImplementationOnce(refusal('Memory', 'over budget'))
+    expect(await call('resolve', { doc: 1, gen: 1, href: 'image.png' })).toMatchObject({ error: { code: 'Memory' } })
+    expect(linkPath).not.toHaveBeenCalled()
     expect(openLocal).not.toHaveBeenCalled()
   })
 

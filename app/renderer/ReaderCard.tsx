@@ -1877,7 +1877,7 @@ interface LensHostProps {
   notice(message: string): void
   onShowRaw(line: number): void
   onOpenLocal(target: string, path: string, gesture: LocalGesture, tool?: true): Promise<boolean>
-  /** Rendered's link to a program or script (Z79). */
+  /** Rendered's link to a file Typose doesn't open, a program or script among them (Z79). */
   onExecutable?(href: string, path: string): void
   onDisposed(opened: Opened): void
 }
