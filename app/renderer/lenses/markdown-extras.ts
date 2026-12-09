@@ -160,7 +160,7 @@ export function markdownExtras(root: HTMLElement, current: () => boolean, reserv
       parsedText.set(host, source)
       pending.push(async () => {
         if (!current() || source.length > 32768 || !await reserve((16 << 20) + source.length * 512)) { host.title = 'Diagram source kept · rendering budget exceeded'; return }
-        await renderDiagram(host, source)
+        await renderDiagram(host, source, current)
       })
     } else {
       // Only a block that can highlight pays: unlabeled, unsupported and oversized blocks stay plain for nothing.
