@@ -2,7 +2,7 @@ import { type Page, expect } from '@playwright/test'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { HOSTILE_HTML, HOSTILE_MERMAID, HOSTILE_TEX, MATH_BOMB, MATH_BOMB_3 } from '../app/renderer/math/hostile'
-import { APP_DIR, FIXTURES, type Launched, type TestHooks, assertNetLog, finish, fixture, launch, quiet, test, waitIndexed } from './app'
+import { APP_DIR, FIXTURES, type Launched, type TestHooks, assertNetLog, debugStats, finish, fixture, launch, quiet, test, waitIndexed } from './app'
 import { processMemory } from './memory'
 
 /**
@@ -205,6 +205,37 @@ test('a diagram that never finishes drawing is stopped at its time or memory, it
   expect(live.pageErrors).toEqual([])
   await finish(live)
   expect(assertNetLog(netlog)).toContain('PASS: no Chromium network-stack activity')
+})
+
+test('the drawing process is outside the memory budget: a diagram draws with less room than its 512 MiB, and Close card closes while one draws', async () => {
+  // A file given at launch opens once the saved workspace is restored, and a split before that restore is undone by it.
+  const live = await launch({ file: fixture('markdown-extras-outside.txt', 'A text file.\n'), hooks: true })
+  const { win } = live
+  await expect(win.locator('.card-name')).toHaveText('markdown-extras-outside.txt')
+  await (await live.app.browserWindow(win)).evaluate(w => w.webContents.send('command', 'split-right'))
+  const right = win.getByRole('region', { name: 'Reader card 2', exact: true })
+  await expect(right).toHaveAttribute('data-focused', 'true')
+  // Room for the view and each diagram's own charge, and less than the drawing process's 512 MiB stop.
+  await debugStats(win, { limit: (await debugStats(win)).ledger.used + (480 << 20) })
+  const source = ['# Outside the budget', '', ...['flowchart LR\n  A --> B', 'typose-test-draw-spin'].flatMap(diagram => ['```mermaid', diagram, '```', ''])].join('\n')
+  await (await live.app.browserWindow(win)).evaluate((w, path) => w.webContents.send('open-path', path), fixture('markdown-extras-outside.md', source))
+  const diagrams = right.locator('.md-diagram')
+  // A refused charge keeps the source and says so in the block's title.
+  await expect.poll(() => diagrams.nth(0).evaluate(d => d.querySelector('iframe[sandbox=""]') ? 'frame' : d.getAttribute('title') ?? 'waiting'), { timeout: 30_000 }).toBe('frame')
+  // The second draws next and spins until its 5 s stop. Meanwhile, room for what Close card charges and 1 MiB more: the
+  // card's retirement joins the workspace bank's peak, and the bank holds three times its peak (workspace-budget.ts).
+  await expect(diagrams.nth(1).locator('pre.diagram-source')).toBeAttached()
+  const { view, bank } = await win.evaluate(() => {
+    const hooks = (window as unknown as { typoseTest: TestHooks }).typoseTest
+    return { view: hooks.client.rendered!(), bank: hooks.app.workspace()! }
+  })
+  const retirement = Math.max(view.totalReserved, view.rawReserved + Math.max(view.retiredReserved, 2 * view.reserved))
+  await debugStats(win, { limit: (await debugStats(win)).ledger.used + 3 * (bank.peakBytes + retirement) - bank.held + (1 << 20) })
+  await right.getByRole('button', { name: 'Close card', exact: true }).click()
+  await expect(right).toHaveCount(0)
+  await expect(win.getByRole('region', { name: 'Reader card 1', exact: true }).getByRole('tab', { name: 'markdown-extras-outside.md', exact: true })).toHaveCount(1)
+  expect(live.pageErrors).toEqual([])
+  await finish(live)
 })
 
 test('diagrams with a group that contains itself keep their source and say why, and the diagrams after them render', async () => {

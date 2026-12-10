@@ -795,7 +795,7 @@ See §7.10.
 ### 8.3 Multi-GB [Z23]
 - Files of several GB open under the same rules [Z17].
 - If indexing a heavy lens would exceed the memory budget, that lens stays disabled. The reason appears in its tooltip and in ⓘ.
-- **The budget is aggregate:** 25% of physical RAM across **all open documents** and every resident structure (indexes, caches, sort orders, temporary parsing allocations). It is not 25% per tab [Z34].
+- **The budget is aggregate:** 25% of physical RAM across **all open documents** and every resident structure (indexes, caches, sort orders, temporary parsing allocations). It is not 25% per tab [Z34]. The process Mermaid draws in (§4.6) is outside it: one process at a time, a draw stopped past 5 s or once the process is seen past 512 MiB (read every 250 ms, so a fast-growing draw is stopped somewhat past it); between draws the process stays, idle, at about 60 MiB.
 - **When the limit is reached while building,** Typose stops building Rendered, explains why it's unavailable, and keeps Raw [Z34].
 
 ---
@@ -1015,9 +1015,9 @@ This section audits the v1 table in §2 and all of §4 against the source at com
 | Raw HTML may use only the listed tags | true | `core/typose-core/src/sanitize.rs:17-20` | The list matches the brief's. |
 | Every other attribute is stripped, `style` included | true | `core/typose-core/src/sanitize.rs:29-40`, `core/typose-core/src/sanitize.rs:69` | `href` becomes inert `data-href` and `src` an image placeholder. |
 | Any other markup renders as literal text | true | `core/typose-core/src/sanitize.rs:155-158` | |
-| Mermaid draws in a sandboxed iframe, with no click handlers or HTML labels | true | `app/renderer/mermaid/draw.ts:42-44`, `app/renderer/mermaid/diagram.ts:43-49` | The iframe's sandbox is emptied, so diagram links are dead. |
+| Mermaid draws in a sandboxed iframe, with no click handlers or HTML labels | true | `app/renderer/mermaid/draw.ts:42-44`, `app/renderer/mermaid/diagram.ts:36-42` | The iframe's sandbox is emptied, so diagram links are dead. |
 | KaTeX runs with `trust: false` and expansion and size limits | true | `app/renderer/math/tex.ts:11` | |
-| A render error shows the source with a problem marker | true | `app/renderer/mermaid/diagram.ts:61-63`, `app/renderer/math/math.ts:66-67` | A KaTeX refusal (caps, budget, timeout) keeps the source with a tooltip and no marker (`app/renderer/math/math.ts:57-60`). A diagram Mermaid cannot lay out keeps its source with the marker and says why: a group that contains itself (`app/renderer/mermaid/draw.ts:74`). So does a draw stopped past 5 s or 512 MiB, or one whose drawing process ends (`app/main/draw.ts:124-125`, `app/main/draw.ts:109`). |
+| A render error shows the source with a problem marker | true | `app/renderer/mermaid/diagram.ts:54-56`, `app/renderer/math/math.ts:66-67` | A KaTeX refusal (caps, budget, timeout) keeps the source with a tooltip and no marker (`app/renderer/math/math.ts:57-60`). A diagram Mermaid cannot lay out keeps its source with the marker and says why: a group that contains itself (`app/renderer/mermaid/draw.ts:74`). So does a draw stopped past 5 s or 512 MiB, or one whose drawing process ends (`app/main/draw.ts:124-125`, `app/main/draw.ts:109`). |
 
 ### Proposed strikes
 
