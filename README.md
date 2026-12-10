@@ -16,7 +16,7 @@ Typose reads files on your machine and leaves the originals untouched. Its Rust 
 
 ## Install on Windows
 
-Download `Typose-0.2.0-setup.exe` from the [latest release](https://github.com/zackmeach/typose/releases) and run it. It installs for your Windows account only, with no administrator prompt.
+Download `Typose-0.2.0-setup.exe` from the [latest release](https://github.com/zackmeach/typose/releases) and run it. It installs for your Windows account only, with no administrator prompt. A first install also adds Typose to the Start menu and puts a shortcut to it on your desktop.
 
 The installer adds Typose to **Open with** for Markdown, text, log, CSV, TSV, JSON, JSONL, and YAML files. It never sets Typose as their default app. A file type you've chosen an app for keeps it; for a type you haven't, Windows may open Typose or ask which app to use. To remove Typose, uninstall it in **Settings → Apps → Installed apps**.
 
@@ -40,10 +40,8 @@ Windows can't confirm who published an unsigned app:
 
 ## Known issues in 0.2.0
 
-- On a PC with 8 GB of RAM, a large Markdown file opens as plain text only: its Rendered tab stays off, with "Typose's memory budget is full". How large depends on the file: in a test, a file of long paragraphs did so at 7 MB but not at 6 MB, and one of short paragraphs at 4 MB but not at 3 MB.
-- On a PC with 8 GB of RAM, a Mermaid diagram in a large Markdown file can show its source, with "Diagram source kept · rendering budget exceeded" in its problem marker's tooltip: each diagram holds 512 MiB of Typose's memory budget while it draws. In a test, a file of short paragraphs kept its diagram's source at 2.5 MB but drew it at 2 MB; one of long paragraphs still drew its diagram at 4 MB.
+- On a PC with 8 GB of RAM, a large Markdown file opens as plain text only: its Rendered tab stays off, with "Typose's memory budget is full". How large depends on the length of its paragraphs. In a test, Rendered was on up to the first size and off at the second: paragraphs of about 85 bytes, 1.5 MB and 1.55 MB; 130 bytes, 2 MB and 2.5 MB; 200 bytes, 3.1 MB and 3.2 MB; about 4 KB, 6 MB and 6.5 MB. With 300-byte paragraphs it was still on at 4 MB, the largest size tried.
 - When Typose's memory budget is full, another file won't open ("Typose's memory budget is full. Close a file, then Retry."). Typose doesn't close files to make room.
-- When Typose's memory budget is nearly full, Close card can be refused while a diagram draws, with "Cannot open the view · Typose's memory budget is full". Close the card again once the diagram has drawn or been stopped.
 - In Rendered Markdown, HTML comments and most HTML tags, such as `<div>` or `<p align="center">`, show as literal text.
 - WebP images, and images over 8 MiB, show a placeholder instead of the picture.
 - Task-list checkboxes (`- [x]`, `- [ ]`) are drawn in faint grey, so done and not-done items are hard to tell apart.
