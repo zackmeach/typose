@@ -1,6 +1,6 @@
 # Code signing policy
 
-Typose 0.1.0, 0.1.1, 0.1.2 and 0.2.0 are not code-signed. Typose's Windows releases are to be signed through SignPath Foundation's free code signing for open-source projects, once SignPath Foundation accepts the project. Until a release says it is signed, it isn't.
+Typose 0.1.0, 0.1.1, 0.1.2 and 0.2.0 are not code-signed, and no release has a date for signing yet. The plan is SignPath Foundation's free code signing for open-source projects. Typose doesn't qualify for it yet: the program asks for more public adoption than a new project has. Until a release says it is signed, it isn't.
 
 Signed releases will carry this line:
 

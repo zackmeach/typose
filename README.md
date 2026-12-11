@@ -29,7 +29,7 @@ Windows can't confirm who published an unsigned app:
 - **SmartScreen** shows "Windows protected your PC" when you run the installer, and names the publisher as **Unknown publisher**. Select **More info**, then **Run anyway**.
 - **Smart App Control**, on a PC where it's turned on, may block Typose. It has no way to allow a single app, so Typose can't run on that PC until its releases are signed.
 
-0.2.0 isn't signed either. Releases are to be signed once SignPath Foundation accepts the project. See the [code signing policy](docs/code-signing-policy.md).
+0.2.0 isn't signed either, and no release has a date for signing yet. See the [code signing policy](docs/code-signing-policy.md).
 
 ## Systems
 
