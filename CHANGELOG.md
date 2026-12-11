@@ -17,6 +17,7 @@ Still a pre-release for Windows x64, and still not code-signed. Install `Typose-
 - **The sidebar takes `.jsonc` and `.ndjson`.** Such a file in the sidebar or in quick open opens in Typose, in the JSON or JSONL views.
 - **The sidebar says what it hides.** A folder that holds a name Typose can't show, such as one that isn't valid Unicode, lists the rest, and says under its entries "1 name Typose can't show is hidden" or "N names Typose can't show are hidden".
 - **The folder limits say what they are.** In place of "demo limit", each says what to do: at most 16 folders can be open ("remove one before adding another"), and at most 64 listings can be pending and 4,096 entries loaded per top-level folder ("remove the top-level folder and add it again"). The sizes are unchanged.
+- **Typose has its own icon.** The app, its taskbar button, the setup program, and the Start menu and desktop shortcuts show a white T on a blue tile in place of Electron's icon.
 - **Smaller changes.** A wiki link's tooltip and click say "Typose doesn't follow wiki links yet". A file named exactly like a type, with no dot (such as `md` or `txt`), is listed in the sidebar as a file Typose doesn't show, and quick open leaves it out. When one view replaces another, as in a link preview of a JSON file that switches from Raw to Tree, the new view takes the keyboard focus, so Escape closes the preview at any moment. The setup program and its Start menu and desktop shortcuts carry a one-line description of Typose.
 
 ### Known issues
