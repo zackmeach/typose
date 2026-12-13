@@ -1004,8 +1004,8 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         : ownerCall('openLocal', { doc: source.doc, gen: source.gen, target, count: firstCount(l), bytes: rawBytes + 2 * retired }))
       if (tool) resolvedPath = candidate.path ?? '' // it came as written: the card names the core's normal form, which it opened
       if (closing.current || currentSession.current !== ownerSession || candidate.path !== resolvedPath) return false
-      // Its file opens, so only an open tab holds it. Selected below, once the second copy is closed.
-      if (tool) held = workspace.getSnapshot().tabs.find(tab => tab.path === resolvedPath && tab.card.kind === 'open')?.id
+      // Its file opens, so only an open tab that still reads it holds it. Selected below, once the second copy is closed.
+      if (tool) held = workspace.getSnapshot().tabs.find(tab => tab.path === resolvedPath && tab.card.kind === 'open' && !tab.card.frozen)?.id
       if (held) return true
       const key = 'local:' + ownerSession + ':' + candidate.doc
       const result = workspace.beginOpen(key, resolvedPath)
@@ -1024,7 +1024,10 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       if (plan) owner?.cancelTransition(plan)
       lens.current?.resumeReservation()
       navigated()
-      if (held) void selectTab(held, true) // even one on screen: the second copy took this card's view, and closed with it
+      if (held) {
+        restoreFocus.current = true
+        void selectTab(held, true) // even one on screen: the second copy took this card's view, and closed with it
+      }
     }
   }
 

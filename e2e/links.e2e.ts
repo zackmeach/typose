@@ -460,6 +460,13 @@ test('a tool call path clicked again leaves the side card that shows its file li
     appendFileSync(file, 'second line\n')
     await expect(side.locator('.vl-row .text', { hasText: 'second line' })).toBeVisible()
     await expect(side.locator('.file-tab')).toHaveCount(1)
+    await expect(side.locator('.vl-scroller')).toBeFocused()
+    // The file rewritten: the tab keeps the old text, so the link opens the new one beside it.
+    writeFileSync(file, 'rewritten line\n')
+    await expect(side.locator('.banner')).toContainText('Changed on disk')
+    await link.click({ modifiers: ['Shift'] })
+    await expect(side.locator('.vl-row .text').first()).toHaveText('rewritten line')
+    await expect(side.locator('.file-tab')).toHaveCount(2)
     expect(l.pageErrors).toEqual([])
   } finally {
     await finish(l)
@@ -538,26 +545,23 @@ test('a link whose file is refused only at its open says why on the card that wa
   await finish(l)
 })
 
-test('with memory nearly full, a click and a Shift+click say why on the card that was clicked', async () => {
+for (const [gesture, modifiers] of [['click', []], ['Shift+click', ['Shift']]] as [string, 'Shift'[]][]) test(`with memory nearly full, a ${gesture} on a link says why on the card that was clicked`, async () => {
   test.skip(process.platform !== 'win32', 'local capability backend is currently Windows-only')
   fixture('memory-target.md', '# Target\n')
-  const l = await launch({ hooks: true, file: fixture('memory-link.md', '# Memory\n\n[Target](memory-target.md)\n\n[Nowhere](#nowhere)\n') })
+  const l = await launch({ hooks: true, file: fixture('memory-link.md', '# Memory\n\n[Target](memory-target.md)\n') })
   const { win } = l
   await (await l.app.browserWindow(win)).evaluate((w) => w.setSize(1500, 900))
   const card = win.locator('.reader-card').first()
   await waitRendered(win)
   await expect.poll(async () => (await debugStats(win)).tasks).toBe(0)
-  const { limit } = (await debugStats(win)).ledger
-  for (const modifiers of [[], ['Shift']] as 'Shift'[][]) {
-    await win.getByRole('link', { name: 'Nowhere', exact: true }).click()
-    await expect(card.locator('.banner')).toHaveText('Heading or footnote not found in this file')
-    // Enough for the new card, and too little for what it needs next. Closing it clears what the window said about that.
-    await debugStats(win, { limit: (await debugStats(win)).ledger.used + (50 << 20) })
-    await win.getByRole('link', { name: 'Target', exact: true }).click({ modifiers })
-    await expect(card.locator('.banner')).toHaveText("Cannot open link · Typose's memory budget is full. Close a file, then try again")
-    await expect(win.locator('.reader-card')).toHaveCount(1)
-    await debugStats(win, { limit })
-  }
+  // Enough for the new card, and too little for what it needs next. Closing it clears what the window said about that.
+  // One gesture per launch: the first leaves the window's share paid, so a second never meets this refusal.
+  const { limit, used } = (await debugStats(win)).ledger
+  await debugStats(win, { limit: used + (50 << 20) })
+  await win.getByRole('link', { name: 'Target', exact: true }).click({ modifiers })
+  await expect(card.locator('.banner')).toHaveText("Cannot open link · Typose's memory budget is full. Close a file, then try again")
+  await expect(win.locator('.reader-card')).toHaveCount(1)
+  await debugStats(win, { limit })
   expect(l.pageErrors).toEqual([])
   await finish(l)
 })
