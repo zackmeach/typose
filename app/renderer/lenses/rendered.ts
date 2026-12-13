@@ -608,7 +608,7 @@ export class RenderedLens {
       if (err instanceof CoreCallError && err.code === 'NotFound') unresolved(a, href)
       else a.title = `Not opened: ${href}`
       if (!(err instanceof CoreCallError && err.code === 'Frozen'))
-        this.options.notice(err instanceof CoreCallError ? `Cannot open link · ${err.message}` : 'Cannot open this link')
+        this.options.notice(`Cannot open link · ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 

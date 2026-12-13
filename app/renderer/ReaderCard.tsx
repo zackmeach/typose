@@ -983,17 +983,20 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     // Like a manual open of a file already in a tab: select it, open nothing. Only this card's tabs are searched, and only
     // tabs that are open or that a manual open would find: a restart leaves a link's tab a dead 'reselect:' or gone card.
     // A tool path's resolved form is known only after its open, so it is matched then.
-    const holding = (path: string) => workspace.getSnapshot().tabs.find(tab =>
-      tab.path === path && (tab.card.kind === 'open' || tab.key === manualKey(tab.path)))
-    let existing = tool ? undefined : holding(resolvedPath)
+    const existing = tool ? undefined : workspace.getSnapshot().tabs.find(tab =>
+      tab.path === resolvedPath && (tab.card.kind === 'open' || tab.key === manualKey(tab.path)))
     if (existing) { void selectTab(existing.id); return true }
     navigate(l)
     let candidate: Opened | undefined
     const owner = budget.current
     let plan: ReloadReservation | undefined
+    let held: TabId | undefined
     try {
       const placeholder = { key: 'local:' + ownerSession + ':' + Number.MAX_SAFE_INTEGER, path: resolvedPath }
-      if (!await metadata(current => chargeWorkspace([...workspace.getSnapshot().tabs, placeholder], current))) return false
+      const paid = await metadata(current => chargeWorkspace([...workspace.getSnapshot().tabs, placeholder], current))
+      // The window says so too, but closing this preview or side card clears that.
+      if (paid === false) throw new CoreCallError('Memory', "Typose's memory budget is full")
+      if (!paid) return false
       const rawBytes = viewportCap(l, window.innerHeight)
       plan = owner?.reloadReservation(rawBytes)
       const retired = Math.max(retiredRendered.current, plan?.retiredTreeMax ?? 0)
@@ -1001,7 +1004,9 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         : ownerCall('openLocal', { doc: source.doc, gen: source.gen, target, count: firstCount(l), bytes: rawBytes + 2 * retired }))
       if (tool) resolvedPath = candidate.path ?? '' // it came as written: the card names the core's normal form, which it opened
       if (closing.current || currentSession.current !== ownerSession || candidate.path !== resolvedPath) return false
-      if (tool && (existing = holding(resolvedPath))) return true // selected below, once the second copy is closed
+      // Its file opens, so only an open tab holds it. Selected below, once the second copy is closed.
+      if (tool) held = workspace.getSnapshot().tabs.find(tab => tab.path === resolvedPath && tab.card.kind === 'open')?.id
+      if (held) return true
       const key = 'local:' + ownerSession + ':' + candidate.doc
       const result = workspace.beginOpen(key, resolvedPath)
       if (result.kind !== 'open') return false
@@ -1019,7 +1024,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       if (plan) owner?.cancelTransition(plan)
       lens.current?.resumeReservation()
       navigated()
-      if (existing) void selectTab(existing.id)
+      if (held) void selectTab(held, true) // even one on screen: the second copy took this card's view, and closed with it
     }
   }
 

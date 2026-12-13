@@ -1,5 +1,5 @@
 import { type Page, expect } from '@playwright/test'
-import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { FIXTURES, type TestHooks, assertNetLog, axe, debugStats, finish, fixture, holdReply, killCore, launch, stubExternal, stubOpenDialog, test, waitRendered } from './app'
@@ -432,6 +432,66 @@ test('a tool call path opens through the open folder it lies in, scoped to it, a
   }
 })
 
+test('a tool call path clicked again leaves the side card that shows its file live', async () => {
+  test.skip(process.platform !== 'win32', 'folder browsing is currently Windows-only')
+  const root = mkdtempSync(join(FIXTURES, 'tool-again-')), file = join(root, 'grow.txt')
+  writeFileSync(file, 'first line\n')
+  const l = await launch({ hooks: true, file: toolSession(root, file) })
+  try {
+    const { win } = l
+    await (await l.app.browserWindow(win)).evaluate((w) => w.setSize(1500, 900))
+    await win.getByRole('button', { name: 'Show sidebar', exact: true }).click()
+    await stubOpenDialog(l.app, root, 'folder-dialog')
+    await win.getByRole('button', { name: /Add folder/ }).click()
+    await expect(win.getByRole('treeitem', { name: basename(root), exact: true })).toBeVisible()
+    const call = win.locator('.reader-card').first().locator('.transcript-tool[data-tool-id="t1"]'), side = win.locator('.reader-card').nth(1)
+    await call.locator('> summary').click()
+    const link = call.getByRole('link', { name: file, exact: true })
+    await link.click({ modifiers: ['Shift'] })
+    await expect(side.locator('.vl-row .text').first()).toHaveText('first line')
+    // The second copy opens on the side card's own surface and closes again: the tab on screen has to get its view back.
+    await win.evaluate(() => {
+      const core = (window as unknown as { typoseTest: TestHooks }).typoseTest.core, call = core.call.bind(core)
+      const methods: string[] = (window as unknown as { methods: string[] }).methods = []
+      core.call = (method, params) => { const reply = call(method, params); void reply.finally(() => methods.push(method)).catch(() => {}); return reply }
+    })
+    await link.click({ modifiers: ['Shift'] })
+    await expect.poll(() => win.evaluate(() => (window as unknown as { methods: string[] }).methods)).toContain('close')
+    appendFileSync(file, 'second line\n')
+    await expect(side.locator('.vl-row .text', { hasText: 'second line' })).toBeVisible()
+    await expect(side.locator('.file-tab')).toHaveCount(1)
+    expect(l.pageErrors).toEqual([])
+  } finally {
+    await finish(l)
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a tool call path whose file opens is not shown as an earlier File not found tab', async () => {
+  test.skip(process.platform !== 'win32', 'folder browsing is currently Windows-only')
+  const root = mkdtempSync(join(FIXTURES, 'tool-late-')), file = join(root, 'late.md')
+  const l = await launch({ hooks: true, file: [file, toolSession(root, file)] })
+  try {
+    const { win } = l, card = win.locator('.reader-card').first()
+    await win.getByRole('tab', { name: 'late.md', exact: true }).click()
+    await expect(card.locator('.card-state')).toContainText('File not found')
+    writeFileSync(file, '# Late notes\n')
+    await win.getByRole('button', { name: 'Show sidebar', exact: true }).click()
+    await stubOpenDialog(l.app, root, 'folder-dialog')
+    await win.getByRole('button', { name: /Add folder/ }).click()
+    await expect(win.getByRole('treeitem', { name: basename(root), exact: true })).toBeVisible()
+    await win.getByRole('tab', { name: 'session.jsonl', exact: true }).click()
+    const call = card.locator('.transcript-tool[data-tool-id="t1"]')
+    await call.locator('> summary').click()
+    await call.getByRole('link', { name: file, exact: true }).click({ modifiers: ['ControlOrMeta'] })
+    await expect(card.getByRole('heading', { name: 'Late notes', exact: true })).toBeVisible()
+    expect(l.pageErrors).toEqual([])
+  } finally {
+    await finish(l)
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('a link in a Transcript message says Typose does not open it, and sends nothing to the core', async () => {
   const file = fixture('transcript-message-link.jsonl', [
     { type: 'user', uuid: 'u1', parentUuid: null, message: { role: 'user', content: 'Read [the notes](notes.md)' } },
@@ -473,6 +533,30 @@ test('a link whose file is refused only at its open says why on the card that wa
     await expect(card.locator('.banner')).toContainText('Cannot open link · ')
     await expect(link).toHaveAttribute('title', 'Not opened: refused-folder.md')
     await expect(win.locator('.reader-card')).toHaveCount(1) // no preview and no side card left behind
+  }
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('with memory nearly full, a click and a Shift+click say why on the card that was clicked', async () => {
+  test.skip(process.platform !== 'win32', 'local capability backend is currently Windows-only')
+  fixture('memory-target.md', '# Target\n')
+  const l = await launch({ hooks: true, file: fixture('memory-link.md', '# Memory\n\n[Target](memory-target.md)\n\n[Nowhere](#nowhere)\n') })
+  const { win } = l
+  await (await l.app.browserWindow(win)).evaluate((w) => w.setSize(1500, 900))
+  const card = win.locator('.reader-card').first()
+  await waitRendered(win)
+  await expect.poll(async () => (await debugStats(win)).tasks).toBe(0)
+  const { limit } = (await debugStats(win)).ledger
+  for (const modifiers of [[], ['Shift']] as 'Shift'[][]) {
+    await win.getByRole('link', { name: 'Nowhere', exact: true }).click()
+    await expect(card.locator('.banner')).toHaveText('Heading or footnote not found in this file')
+    // Enough for the new card, and too little for what it needs next. Closing it clears what the window said about that.
+    await debugStats(win, { limit: (await debugStats(win)).ledger.used + (50 << 20) })
+    await win.getByRole('link', { name: 'Target', exact: true }).click({ modifiers })
+    await expect(card.locator('.banner')).toHaveText("Cannot open link · Typose's memory budget is full. Close a file, then try again")
+    await expect(win.locator('.reader-card')).toHaveCount(1)
+    await debugStats(win, { limit })
   }
   expect(l.pageErrors).toEqual([])
   await finish(l)
