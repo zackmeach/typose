@@ -2,7 +2,8 @@
 // A share that tab asks for meanwhile is refused by the freeze, not by the ledger: no memory-budget message says it was.
 import { type Page, expect } from '@playwright/test'
 import { rmSync } from 'node:fs'
-import { type Launched, debugStats, expectInfo, fixture, launch, test, waitOpen, waitRendered } from './app'
+import { type Launched, debugStats, expectInfo, fixture, launch, recordClipboard, test, waitOpen, waitRendered } from './app'
+import { imagePng } from './image-fixtures'
 
 const ROWS = Array.from({ length: 60 }, (_, i) => JSON.stringify({ ts: '2026-11-01T09:00:00.000Z', type: 'info', msg: `entry ${i + 1}` })).join('\n') + '\n'
 const send = async (l: Launched, channel: 'open-path' | 'command', value: string) =>
@@ -318,5 +319,65 @@ test('a card close that is refused while the card\'s Reopen is out leaves the ca
   // A busy card closes no tab, and the window saves no session.
   await closeTab.click()
   await expect(right.locator('.card-name')).toHaveText('handoff-close-kept.txt')
+  expect(l.pageErrors).toEqual([])
+})
+
+test('Ctrl+C in Rows while a Reopen is out says the copy is being prepared, and copies once that Reopen fails', async () => {
+  const l = await launch({ hooks: true })
+  const { win } = l
+  const clipboard = await recordClipboard(l.app)
+  await closedAndDeleted(l, 'handoff-gone-copy.txt')
+  await send(l, 'open-path', fixture('handoff-copy.jsonl', '{"place":"North"}\n{"place":"South"}\n'))
+  await win.locator('.jsonl-row').filter({ hasText: 'North' }).click({ timeout: 30_000 })
+  await hold(win, 'open', 'releaseOpen')
+  await send(l, 'command', 'reopen-tab')
+  await held(win, 'releaseOpen')
+  await win.keyboard.press('ControlOrMeta+c')
+  await expect(win.locator('.banner')).toHaveText('Preparing copy…')
+  expect(await clipboard()).toEqual([])
+  await release(win, 'releaseOpen')
+  await expect.poll(async () => (await clipboard()).at(-1)).toBe('{"place":"North"}\n')
+  await expect(win.locator('.banner')).toContainText('Cannot reopen')
+  expect(l.pageErrors).toEqual([])
+})
+
+test('Copy image while a Reopen is out says it waits, and nothing of a full budget once the new file shows', async () => {
+  const again = fixture('handoff-image-again.txt', 'Opened again\n')
+  const l = await launch({ hooks: true, file: again })
+  const { win } = l
+  await waitOpen(win)
+  await win.getByRole('button', { name: 'Close handoff-image-again.txt', exact: true }).click()
+  await expect(win.getByRole('button', { name: /^Open file…/ })).toBeVisible() // an open sent while the tab closes is refused
+  await send(l, 'open-path', fixture('handoff-image.md', `# Image\n\n![Pixel](data:image/png;base64,${imagePng(24, 12).toString('base64')})\n`))
+  await waitRendered(win)
+  const image = win.getByRole('img', { name: 'Pixel', exact: true })
+  await expect(image).toHaveAttribute('src', /^blob:/)
+  // The write waits for its PNG, as the system clipboard's does, and never reaches it.
+  await win.evaluate(() => { navigator.clipboard.write = async (items: ClipboardItem[]) => { await items[0].getType('image/png') } })
+  await hold(win, 'open', 'releaseOpen')
+  await send(l, 'command', 'reopen-tab')
+  await held(win, 'releaseOpen')
+  await image.click({ button: 'right' })
+  await win.getByRole('menuitem', { name: 'Copy image', exact: true }).click()
+  await expect(win.locator('.banner')).toHaveText('Waiting for a file to open…')
+  await release(win, 'releaseOpen')
+  await expect(win.locator('.card-name')).toHaveText('handoff-image-again.txt')
+  await frames(win)
+  await expect(win.locator('.banner')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+})
+
+test('a print asked for while a Reload is out says it was cancelled once the new version shows, not that memory is full', async () => {
+  const l = await launch({ hooks: true, file: fixture('handoff-print.txt', 'One\nTwo\n'), env: { TYPOSE_TEST_PRINT: '1' } })
+  const { win } = l
+  await waitOpen(win)
+  await hold(win, 'reload', 'releaseReload')
+  await send(l, 'command', 'reload')
+  await held(win, 'releaseReload')
+  await send(l, 'command', 'print')
+  await win.getByRole('button', { name: 'Continue to print…' }).click()
+  await frames(win)
+  await release(win, 'releaseReload')
+  await expect(win.locator('.banner')).toHaveText('Print cancelled · what it was printing is no longer on screen')
   expect(l.pageErrors).toEqual([])
 })

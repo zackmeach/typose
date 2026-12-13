@@ -27,6 +27,8 @@ export class LensBudget {
   private readonly plans = new Map<number, { ended: Promise<void>; settle: () => void }>()
   /** Grants stay frozen while any hand-off's plan is out, not only the latest one's. */
   private get transitioning(): boolean { return this.plans.size > 0 }
+  /** Raw's requests with no answer yet. One still queued behind a share that waits would wait too, and Raw's rows with it. */
+  private readonly rawAsked = new Set<(granted: boolean) => void>()
 
   constructor(
     private readonly core: ReserveCore,
@@ -63,7 +65,11 @@ export class LensBudget {
   /** The one share a hand-off's freeze refuses: Raw loads no rows until it has an answer, shows what its held share covers
    *  on a refusal, and sizes itself again when the hand-off fails (`resumeReservation`). */
   reserveRaw(generation: number, bytes: number): Promise<boolean> {
-    return this.transitioning ? Promise.resolve(false) : this.change(generation, 'raw', bytes)
+    if (this.transitioning) return Promise.resolve(false)
+    return new Promise(answer => {
+      this.rawAsked.add(answer)
+      void this.change(generation, 'raw', bytes).then(granted => { this.rawAsked.delete(answer); answer(granted) })
+    })
   }
 
   reserveRendered(generation: number, bytes: number): Promise<boolean> {
@@ -116,6 +122,7 @@ export class LensBudget {
     let settle = (): void => {}
     const ended = new Promise<void>(done => { settle = done })
     this.plans.set(this.epoch, { ended, settle })
+    for (const answer of this.rawAsked) answer(false)
     const retiredTreeMax = Math.max(this.treeMax, this.rendered + this.grid + this.search + this.copy + this.model)
     return { generation: this.generation, epoch: this.epoch, raw, retiredTreeMax, bytes: raw + 2 * retiredTreeMax }
   }

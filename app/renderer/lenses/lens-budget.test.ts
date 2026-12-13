@@ -284,3 +284,26 @@ it('large copies reserve a transient share, release it, and retire only while bu
   expect(budget.snapshot()).not.toHaveProperty('copy')
   expect(totals).toEqual([120, 20 + 100 + (12 << 20), 20 + 100 + (13 << 20), 120, 20 + 100 + (13 << 20)])
 })
+
+it("a hand-off refuses Raw's share at once when it is still queued behind one that waits, and what Raw gives back there counts after it", async () => {
+  const delayed = pending()
+  const budget = new LensBudget({ call: () => delayed.promise }, 1, 1, 1, 10, 10)
+  const model = budget.growModel(1, 50)
+  const sized = budget.reserveRaw(1, 20)
+  const released = budget.reserveRaw(1, 0)
+  await settle()
+  const plan = budget.reloadReservation(10)
+  delayed.resolve(true)
+  expect(await Promise.all([sized, released])).toEqual([false, false]) // the plan is still out
+  budget.cancelTransition(plan)
+  expect(await model).toBe(true)
+  await settle()
+  expect(budget.snapshot()).toMatchObject({ raw: 0, model: 50, total: 50 })
+})
+
+it('a print refused half-way gives back what it held, not what it asked for', async () => {
+  const budget = new LensBudget({ call: async (_, p) => p.bytes <= 100 }, 1, 1, 1, 10, 10)
+  const reserve = budget.printCharge(1)
+  expect([await reserve(50), await reserve(200), await reserve(0)]).toEqual([true, false, true])
+  expect(budget.snapshot().total).toBe(10)
+})

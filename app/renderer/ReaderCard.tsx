@@ -241,7 +241,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     if (!plan || !active?.printRange || !plan.indexed || printAbort.current) return
     const range = selectedPrintRange(plan)
     if (!range || range.pages > 50 && !printConfirmed) return
-    const controller = new AbortController()
+    const controller = new AbortController(), printing = live.current
     printAbort.current = controller
     setPrintBusy(true)
     let payload: PrintPayload | undefined
@@ -269,7 +269,9 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       closePrint()
     } catch (error) {
       if (controller.signal.aborted) return
-      shared.notice(error instanceof Error ? `Print failed · ${error.message}` : 'Print failed')
+      const reason = error instanceof Error ? `Print failed · ${error.message}` : 'Print failed'
+      // Its document was replaced meanwhile: whatever refused the print, that is why, and the notice shows over the new one.
+      shared.notice(live.current === printing ? reason : 'Print cancelled · what it was printing is no longer on screen')
       closePrint()
     } finally {
       try { await payload?.release() }

@@ -540,8 +540,16 @@ export class StructuredLens {
     if (!token) { this.options.notice('Copy unavailable · use Ctrl+C or a Copy action in the reader'); return false }
     const view = this.opened.view, owner = this.options.budget
     if (!view || !owner || this.stopped) { window.typose.cancelClipboardWrite(token); return false }
-    try { return await this.copies.run(token, (current, signal) => copySourceSpan({ valid: () => current() && !this.stopped && owner.current(this.opened.gen), reserve: bytes => owner.reserveCopy(this.opened.gen, bytes), read: (start, count, check) => this.core.call('sourceBytes', { view, start, count }, check), verify: check => this.core.call('sourceVerify', { view, ...span }, check), confirm: async bytes => window.confirm(`Copy ${bytes.toLocaleString()} bytes?`), write: text => window.typose.writeClipboardText(text, token), cancelWrite: () => window.typose.cancelClipboardWrite(token), status: this.options.notice }, span.start, span.end, this.opened.encoding, signal), async () => { await owner.reserveCopy(this.opened.gen, 0) }) }
-    catch (error) { this.error(error); return false }
+    try {
+      return await this.copies.run(token, async (current, signal) => {
+        // A copy that is done at once says nothing here. One that waits for a hand-off's end does.
+        const waits = owner.frozen(this.opened.gen)
+        if (waits) this.options.notice('Preparing copy…')
+        const copied = await copySourceSpan({ valid: () => current() && !this.stopped && owner.current(this.opened.gen), reserve: bytes => owner.reserveCopy(this.opened.gen, bytes), read: (start, count, check) => this.core.call('sourceBytes', { view, start, count }, check), verify: check => this.core.call('sourceVerify', { view, ...span }, check), confirm: async bytes => window.confirm(`Copy ${bytes.toLocaleString()} bytes?`), write: text => window.typose.writeClipboardText(text, token), cancelWrite: () => window.typose.cancelClipboardWrite(token), status: this.options.notice }, span.start, span.end, this.opened.encoding, signal)
+        if (waits && copied) this.options.notice('Copied source text')
+        return copied
+      }, async () => { await owner.reserveCopy(this.opened.gen, 0) })
+    } catch (error) { this.error(error); return false }
   }
   private reveal(line: number, offset?: number): void {
     this.line = line
