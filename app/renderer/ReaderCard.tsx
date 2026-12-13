@@ -1215,8 +1215,10 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     place.current = undefined
     jumpTo.current = undefined
     const saved = tab.card.kind === 'open' ? tab.card : undefined
+    // Rendered and Grid come back as they were built, from the length the file had then: `opened` has today's.
+    const builtAt = saved && (saved.build || saved.csv) ? saved.builtAt ?? saved.opened.size : undefined
     display(id, { ...saved, kind: 'open', path: tab.path, opened, lines: saved?.lines ?? opened.lines,
-      bytes: saved?.bytes ?? 0, indexed: saved?.indexed ?? opened.indexed, atLine: tab.anchor ?? saved?.atLine, lens: 'raw', rendering: false })
+      bytes: saved?.bytes ?? 0, indexed: saved?.indexed ?? opened.indexed, builtAt, atLine: tab.anchor ?? saved?.atLine, lens: 'raw', rendering: false })
   }
 
   async function openFolderChild(rootId: string, nodeId: string, provided?: FolderEntry, restored?: SessionTab): Promise<void> {

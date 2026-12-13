@@ -617,6 +617,32 @@ test('Find under Grid: Search again builds the Grid again over the longer file, 
   await finish(l)
 })
 
+for (const [lens, name, text, appended] of [
+  ['Rendered', 'live-tail-back.md', '# One\n\nfirst paragraph\n', '\nsecond paragraph\n'],
+  ['Grid', 'live-tail-back.csv', 'name,qty\nfirst,1\n', 'second,2\n']
+]) test(`${lens} still says the file grew after another tab was shown, and Refresh shows the rest`, async () => {
+  const file = fixture(name, text)
+  const l = await launch({ hooks: true, file: [file, fixture('live-tail-back-other.txt', 'other\n')] })
+  const { win } = l
+  const back = win.getByRole('tab', { name, exact: true }), host = win.locator(lens === 'Grid' ? '.grid-host' : '.md-scroller')
+  await back.click()
+  await expect(host).toContainText('first', { timeout: 30_000 })
+  await settled(win)
+  appendFileSync(file, appended)
+  await expect(grew(win)).toBeVisible()
+  await win.getByRole('tab', { name: 'live-tail-back-other.txt', exact: true }).click()
+  await expect(win.locator('.vl-row .text').first()).toHaveText('other')
+  await back.click()
+  await expect(host).toContainText('first')
+  await expect(host).not.toContainText('second')
+  await expect(grew(win)).toBeVisible()
+  await grew(win).getByRole('button', { name: 'Refresh' }).click()
+  await expect(host).toContainText('second')
+  await expect(win.locator('.banner')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
 test("Grid: a growth the memory budget can't hold says so, and Retry, once it can, says the file grew", async () => {
   const file = fixture('live-tail-grid-memory.csv', 'name,qty\nalpha,1\n')
   const l = await launch({ hooks: true, file })
