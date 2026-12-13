@@ -342,7 +342,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     retiredRendered.current = Math.max(retiredRendered.current, snapshot.rendered + snapshot.grid + (snapshot.search ?? 0) + (snapshot.copy ?? 0) + (snapshot.model ?? 0), owner.retiredTreeMax)
     owner.invalidate()
   }
-  /** Ends a hand-off's freeze. If that thaws the budget (the hand-off failed), the lens on screen asks again for what it refused. */
+  /** Ends a hand-off's freeze. If that thaws the budget (the hand-off failed), the lens on screen sizes itself again. */
   const thaw = (owner: LensBudget | null, plan: ReloadReservation | undefined) => {
     if (!owner || !plan) return
     owner.cancelTransition(plan)
@@ -496,7 +496,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         }
         const held = await holdRendered(opened, build)
         if (!alive) return
-        // Kept for a hand-off's freeze (holdRendered): Rendered can be chosen once a failed hand-off thaws the budget.
+        // Kept: another call holds Rendered's share, or this generation went while it waited (holdRendered).
         if (held === 'stale') { setCard((c) => (c.kind === 'open' && c.opened === opened ? { ...c, build, rendering: false } : c)); return }
         // Raw may have moved while the reservation was in flight. Only an explicit Rendered choice overrides that.
         if (picked.current === 'raw' || (picked.current !== 'rendered' && lens.current?.readerMoved())) {
@@ -675,8 +675,8 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
 
   /**
    * Reserve Rendered's charge on the one lens holder (plan §2.2) before any block is appended. Refused, the caller
-   * keeps Raw. `stale` when this document was replaced while the call was out, or a hand-off froze the budget: that
-   * refusal isn't the ledger's, so Rendered isn't turned off.
+   * keeps Raw. `stale` when this document was replaced while the call was out: that refusal isn't the ledger's, so
+   * Rendered isn't turned off.
    */
   async function holdRendered(opened: Opened, build: MdBuild): Promise<'ok' | 'memory' | 'stale'> {
     if (holding.current === opened) return 'stale'

@@ -85,7 +85,7 @@ export async function prepareStructured(core: CoreClient, opened: Opened, budget
   // swap disposes that one; one that fails or is cancelled gives back only its own.
   const charge = (64 << 20) + size * 128
   if (!budget || !await budget.growModel(opened.gen, charge)) {
-    // A hand-off froze the budget, not the ledger: no lock. The hand-off ends this display, whose cleanup aborts `signal`.
+    // This generation's budget is gone, not full: no lock. What replaced it ends this display, whose cleanup aborts `signal`.
     if (budget?.frozen(opened.gen)) {
       if (!signal.aborted) await new Promise(done => signal.addEventListener('abort', done, { once: true }))
       throw new Error('Cancelled')

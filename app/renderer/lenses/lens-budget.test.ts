@@ -18,6 +18,8 @@ function pending() {
   return { promise, resolve }
 }
 
+const settle = () => new Promise(done => setTimeout(done))
+
 it('serializes Raw and Rendered requests and commits only confirmed shares', async () => {
   const calls: { doc: number; gen: number; bytes: number }[] = []
   const replies = [pending(), pending()]
@@ -85,32 +87,74 @@ it('a generation change bypasses an old pending response without letting it alte
   expect(budget.adopt(3, 1000, plan)).toBe(false)
 })
 
-it('freezes image growth before a transition snapshots the retired tree, including an in-flight grant', async () => {
-  const delayed = pending()
+it('a hand-off snapshots the retired tree without a grant still in flight; that one and a later one wait, and are asked once it fails', async () => {
+  const delayed = pending(), totals: number[] = []
   let delay = false
-  const budget = new LensBudget({ call: async () => delay ? delayed.promise : true }, 1, 1, 1, 10, 10)
+  const budget = new LensBudget({ call: async (_, p) => { totals.push(p.bytes); return delay ? delayed.promise : true } }, 1, 1, 1, 10, 10)
   await budget.reserveRendered(1, 100)
   delay = true
   const growing = budget.growRendered(1, 50)
   await Promise.resolve()
   const plan = budget.reloadReservation(10)
   delayed.resolve(true)
-  expect(await growing).toBe(false)
-  expect(await budget.growRendered(1, 30)).toBe(false)
+  delay = false
+  const later = budget.growRendered(1, 30)
+  await settle()
   expect(plan.retiredTreeMax).toBe(100)
   expect(budget.snapshot().rendered).toBe(100)
+  expect(totals).toEqual([110, 160])
   budget.cancelTransition(plan)
-  delay = false
-  expect(await budget.growRendered(1, 30)).toBe(true)
-  expect(budget.snapshot().rendered).toBe(130)
+  expect(await Promise.all([growing, later])).toEqual([true, true])
+  expect(totals).toEqual([110, 160, 160, 190])
+  expect(budget.snapshot().rendered).toBe(180)
 })
 
-it('tells a hand-off freeze or a gone generation from the ledger refusing a share', async () => {
+it('what a holder gives back while a hand-off that fails is out is off the ledger after it', async () => {
+  const totals: number[] = []
+  const budget = new LensBudget({ call: async (_, p) => { totals.push(p.bytes); return true } }, 1, 1, 1, 10, 10)
+  await budget.growModel(1, 64)
+  await budget.reserveCopy(1, 32)
+  const plan = budget.reloadReservation(10)
+  const given = [budget.growModel(1, -64), budget.reserveCopy(1, 0)]
+  budget.cancelTransition(plan)
+  expect(await Promise.all(given)).toEqual([true, true])
+  expect(totals.at(-1)).toBe(10)
+  expect(budget.snapshot().total).toBe(10)
+})
+
+it.each(['adopted', 'invalidated'])('a share asked for in a hand-off is refused, and never asked of the ledger, once its generation is %s', async end => {
+  const totals: number[] = []
+  const budget = new LensBudget({ call: async (_, p) => { totals.push(p.bytes); return true } }, 1, 1, 1, 10, 10)
+  const plan = budget.reloadReservation(10)
+  const asked = [budget.growRendered(1, 50), budget.reserveCopy(1, 5)]
+  await settle()
+  if (end === 'adopted') expect(budget.adopt(2, plan.bytes, plan)).toBe(true)
+  else budget.invalidate()
+  expect(await Promise.all(asked)).toEqual([false, false])
+  expect(totals).toEqual([])
+})
+
+it("a hand-off refuses Raw's share at once, behind one that waits too, and one whose answer comes in it: Raw shows what it holds", async () => {
+  const delayed = pending()
+  const budget = new LensBudget({ call: () => delayed.promise }, 1, 1, 1, 10, 10)
+  const asked = budget.reserveRaw(1, 20)
+  await settle()
+  const plan = budget.reloadReservation(10)
+  delayed.resolve(true)
+  expect(await asked).toBe(false)
+  const image = budget.growRendered(1, 50)
+  expect(await budget.reserveRaw(1, 20)).toBe(false)
+  budget.cancelTransition(plan)
+  expect(await image).toBe(true)
+  expect(await budget.reserveRaw(1, 20)).toBe(true)
+  expect(budget.snapshot()).toMatchObject({ raw: 20, rendered: 50, total: 70 })
+})
+
+it('is frozen while a hand-off is out and once its generation is gone, not when the ledger refuses a share', async () => {
   const budget = new LensBudget({ call: async () => false }, 1, 1, 1, 10, 10)
   expect(await budget.reserveGrid(1, 32)).toBe(false)
   expect(budget.frozen(1)).toBe(false)
   const refused = budget.reloadReservation(10)
-  expect(await budget.reserveGrid(1, 32)).toBe(false)
   expect(budget.frozen(1)).toBe(true)
   budget.cancelTransition(refused)
   expect(budget.frozen(1)).toBe(false)
@@ -124,18 +168,20 @@ it('tells a hand-off freeze or a gone generation from the ledger refusing a shar
 it('stays frozen until every hand-off plan out has ended, whichever ends first', async () => {
   const totals: number[] = []
   const budget = new LensBudget({ call: async (_, p) => { totals.push(p.bytes); return true } }, 1, 1, 1, 10, 10)
-  for (const [first, second] of [[0, 1], [1, 0]]) {
-    const plans = [budget.reloadReservation(10), budget.reloadReservation(10)]
+  for (const [first, second, bytes] of [[0, 1, 32], [1, 0, 64]]) {
+    const before = [...totals], plans = [budget.reloadReservation(10)], asked = budget.reserveGrid(1, bytes)
+    await settle() // it waits on the first plan when the second goes out
+    plans.push(budget.reloadReservation(10))
     budget.cancelTransition(plans[first])
     budget.cancelTransition(plans[first])
+    await settle()
     expect(budget.frozen(1)).toBe(true)
-    expect(await budget.reserveGrid(1, 32)).toBe(false)
+    expect(totals).toEqual(before)
     budget.cancelTransition(plans[second])
     expect(budget.frozen(1)).toBe(false)
+    expect(await asked).toBe(true)
+    expect(totals).toEqual([...before, 10 + bytes])
   }
-  expect(totals).toEqual([])
-  expect(await budget.reserveGrid(1, 32)).toBe(true)
-  expect(totals).toEqual([42])
 })
 
 it('an adopted Reload ends every plan of its generation; an earlier plan neither adopts nor thaws the next one', () => {
@@ -211,9 +257,9 @@ it('Find has an independent charged share and retires with the replaced view', a
   expect(budget.snapshot()).toMatchObject({ raw: 20, rendered: 30, search: 40, total: 90 })
   const transition = budget.reloadReservation(10)
   expect(transition.bytes).toBe(150)
-  expect(await budget.reserveSearch(1, 0)).toBe(false)
+  const closed = budget.reserveSearch(1, 0)
   budget.cancelTransition(transition)
-  await budget.reserveSearch(1, 0)
+  expect(await closed).toBe(true)
   expect(budget.snapshot().total).toBe(50)
   expect(totals).toEqual([50, 60, 90, 50])
 })
@@ -230,9 +276,10 @@ it('large copies reserve a transient share, release it, and retire only while bu
   expect(budget.snapshot().total).toBe(120)
   expect(await budget.reserveCopy(1, 13 << 20)).toBe(true)
   expect(budget.reloadReservation(20).retiredTreeMax).toBe(100 + (13 << 20))
-  expect(await budget.reserveCopy(1, 0)).toBe(false)
+  const given = budget.reserveCopy(1, 0)
   const next = budget.reloadReservation(20)
   expect(budget.adopt(2, next.bytes, next)).toBe(true)
+  expect(await given).toBe(false)
   expect(budget.snapshot()).toMatchObject({ grid: 0, retired: 2 * (100 + (13 << 20)) })
   expect(budget.snapshot()).not.toHaveProperty('copy')
   expect(totals).toEqual([120, 20 + 100 + (12 << 20), 20 + 100 + (13 << 20), 120, 20 + 100 + (13 << 20)])

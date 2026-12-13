@@ -22,8 +22,9 @@ export class LensBudget {
   private search = 0
   private copy = 0
   private model = 0
-  /** Epochs of the hand-off plans still out (`reloadReservation`, until `cancelTransition` or `adopt`). */
-  private readonly plans = new Set<number>()
+  /** The hand-off plans still out, by epoch (`reloadReservation`, until `end`): what a share asked for meanwhile waits on,
+   *  and what settles that. */
+  private readonly plans = new Map<number, { ended: Promise<void>; settle: () => void }>()
   /** Grants stay frozen while any hand-off's plan is out, not only the latest one's. */
   private get transitioning(): boolean { return this.plans.size > 0 }
 
@@ -42,7 +43,7 @@ export class LensBudget {
     return this.active && this.generation === generation
   }
 
-  /** A hand-off froze grants (`reloadReservation`), or this generation's budget is gone: its refusal isn't the ledger's. */
+  /** A hand-off froze grants (`reloadReservation`), or this generation's budget is gone, which refuses without the ledger. */
   frozen(generation: number): boolean {
     return this.transitioning || !this.current(generation)
   }
@@ -59,8 +60,10 @@ export class LensBudget {
     return { generation: this.generation, raw: this.raw, rendered: this.rendered, grid: this.grid, ...(this.search ? { search: this.search } : {}), ...(this.copy ? { copy: this.copy } : {}), ...(this.model ? { model: this.model } : {}), retired: 2 * this.treeMax, total: this.held }
   }
 
+  /** The one share a hand-off's freeze refuses: Raw loads no rows until it has an answer, shows what its held share covers
+   *  on a refusal, and sizes itself again when the hand-off fails (`resumeReservation`). */
   reserveRaw(generation: number, bytes: number): Promise<boolean> {
-    return this.change(generation, 'raw', bytes)
+    return this.transitioning ? Promise.resolve(false) : this.change(generation, 'raw', bytes)
   }
 
   reserveRendered(generation: number, bytes: number): Promise<boolean> {
@@ -95,26 +98,35 @@ export class LensBudget {
     return this.change(generation, 'rendered-add', bytes)
   }
 
-  /** Freeze grants before the handoff snapshot: a late image grant must not allocate an uncounted retired Blob. */
+  /** Freeze grants before the handoff snapshot: a late image grant must not allocate an uncounted retired Blob. What is
+   *  asked for, or given back, meanwhile waits for the hand-off's end (`change`). */
   reloadReservation(raw: number): ReloadReservation {
     this.epoch++
-    this.plans.add(this.epoch)
-    this.serial = Promise.resolve()
+    let settle = (): void => {}
+    const ended = new Promise<void>(done => { settle = done })
+    this.plans.set(this.epoch, { ended, settle })
     const retiredTreeMax = Math.max(this.treeMax, this.rendered + this.grid + this.search + this.copy + this.model)
     return { generation: this.generation, epoch: this.epoch, raw, retiredTreeMax, bytes: raw + 2 * retiredTreeMax }
   }
 
-  /** A refused handoff keeps the old generation usable, without reviving any pre-snapshot grants. Another hand-off's
-   *  plan still out keeps grants frozen. */
+  /** A refused handoff keeps the old generation usable: what waited for its end is asked of the ledger now. Another
+   *  hand-off's plan still out keeps grants frozen. */
   cancelTransition(plan: ReloadReservation): void {
-    if (this.current(plan.generation)) this.plans.delete(plan.epoch)
+    if (this.current(plan.generation)) this.end(plan.epoch)
+  }
+
+  /** The one way out of `plans`: what waits on a plan goes on as it leaves. (`change` would spin on a settled one left in.) */
+  private end(epoch: number): void {
+    const plan = this.plans.get(epoch)
+    this.plans.delete(epoch)
+    plan?.settle()
   }
 
   /** The core's Reload already reserved `held`. Older queued work cannot update this generation's shares. */
   adopt(generation: number, held: number, plan: ReloadReservation, view?: ViewRef): boolean {
     if (!this.current(plan.generation) || plan.epoch !== this.epoch || generation <= this.generation) return false
     this.epoch++
-    this.plans.clear()
+    for (const epoch of this.plans.keys()) this.end(epoch)
     this.generation = generation
     this.view = view
     this.raw = plan.raw
@@ -132,29 +144,38 @@ export class LensBudget {
   invalidate(): void {
     this.active = false
     this.epoch++
+    for (const epoch of this.plans.keys()) this.end(epoch)
   }
 
+  /** False when the ledger refuses, or the generation is gone. A hand-off's freeze refuses nothing but Raw's share: any
+   *  other change asked for in it, or whose answer came in it, is asked when it ends. */
   private change(generation: number, share: 'raw' | 'rendered' | 'rendered-min' | 'rendered-add' | 'grid' | 'search' | 'copy' | 'model-add', bytes: number): Promise<boolean> {
-    const epoch = this.epoch
     const changed = this.serial.then(async () => {
-      if (this.transitioning || !this.current(generation) || epoch !== this.epoch) return false
-      const raw = share === 'raw' ? bytes : this.raw
-      const rendered = share === 'rendered' ? bytes : share === 'rendered-min' ? Math.max(this.rendered, bytes) : share === 'rendered-add' ? this.rendered + bytes : this.rendered
-      const grid = share === 'grid' ? Math.max(this.grid, bytes) : this.grid
-      const search = share === 'search' ? bytes : this.search
-      const copy = share === 'copy' ? bytes : this.copy
-      const model = share === 'model-add' ? this.model + bytes : this.model
-      const total = raw + rendered + grid + search + copy + model + 2 * this.treeMax
-      const granted = total === this.held || await this.core.call('reserve', this.view ? { view: this.view, bytes: total } : { doc: this.doc, gen: generation, bytes: total }).catch(() => false)
-      if (!granted || this.transitioning || !this.current(generation) || epoch !== this.epoch) return false
-      this.raw = raw
-      this.rendered = rendered
-      this.grid = grid
-      this.search = search
-      this.copy = copy
-      this.model = model
-      this.held = total
-      return true
+      while (this.current(generation)) {
+        const [out] = this.plans.values()
+        if (out && share === 'raw') return false
+        if (out) { await out.ended; continue }
+        const epoch = this.epoch
+        const raw = share === 'raw' ? bytes : this.raw
+        const rendered = share === 'rendered' ? bytes : share === 'rendered-min' ? Math.max(this.rendered, bytes) : share === 'rendered-add' ? this.rendered + bytes : this.rendered
+        const grid = share === 'grid' ? Math.max(this.grid, bytes) : this.grid
+        const search = share === 'search' ? bytes : this.search
+        const copy = share === 'copy' ? bytes : this.copy
+        const model = share === 'model-add' ? this.model + bytes : this.model
+        const total = raw + rendered + grid + search + copy + model + 2 * this.treeMax
+        const granted = total === this.held || await this.core.call('reserve', this.view ? { view: this.view, bytes: total } : { doc: this.doc, gen: generation, bytes: total }).catch(() => false)
+        if (epoch !== this.epoch) continue
+        if (!granted) return false
+        this.raw = raw
+        this.rendered = rendered
+        this.grid = grid
+        this.search = search
+        this.copy = copy
+        this.model = model
+        this.held = total
+        return true
+      }
+      return false
     })
     this.serial = changed.then(() => {})
     return changed

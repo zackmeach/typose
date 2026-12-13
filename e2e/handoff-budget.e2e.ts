@@ -226,6 +226,25 @@ test('Rendered that a failed hand-off froze finishes its build, and its tab show
   expect(l.pageErrors).toEqual([])
 })
 
+test('a YAML Tree that asks for its memory while a Reopen is out appears once that Reopen fails', async () => {
+  const l = await launch({ hooks: true })
+  const { win } = l
+  await closedAndDeleted(l, 'handoff-gone-yaml.txt')
+  // The file's first share is held, so the Tree's is still undecided when Reopen freezes the budget.
+  await hold(win, 'reserve', 'releaseReserve')
+  await send(l, 'open-path', fixture('handoff-tree.yaml', 'title: Handoff\nitems:\n  - one\n'))
+  await held(win, 'releaseReserve')
+  await hold(win, 'open', 'releaseOpen')
+  await send(l, 'command', 'reopen-tab')
+  await held(win, 'releaseOpen')
+  await release(win, 'releaseReserve')
+  await frames(win)
+  await release(win, 'releaseOpen')
+  await expect(win.locator('.banner')).toContainText('Cannot reopen')
+  await expect(win.locator('[data-lens="tree"]')).toBeVisible({ timeout: 10_000 })
+  expect(l.pageErrors).toEqual([])
+})
+
 test('a Reopen that fails during a Reload leaves the Reload\'s freeze on: nothing is granted or rendered until it lands', async () => {
   const l = await launch({ hooks: true })
   const { win } = l
