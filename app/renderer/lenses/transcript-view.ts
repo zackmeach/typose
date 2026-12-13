@@ -1,6 +1,6 @@
 import type { Opened, SourceSpan, StructuredNode, TranscriptItem, TranscriptText, TranscriptTool } from '../../shared/protocol'
 import { CoreCallError, type CoreClient } from '../core'
-import type { LocalGesture } from '../reader-window'
+import { type LocalGesture, linkGesture } from '../reader-window'
 import type { StructuredSource } from './structured-source'
 import { RENDERED_PER_UNIT } from './rendered-charge'
 import type { RenderedImages } from './images'
@@ -546,8 +546,7 @@ export class TranscriptView {
     link.setAttribute('href', '#')
     link.addEventListener('click', (event) => {
       event.preventDefault()
-      const gesture: LocalGesture = { mode: event.shiftKey ? 'side' : event.ctrlKey || event.metaKey ? 'tab' : 'peek', trigger: link }
-      void open(path, path, gesture, true).then(
+      void open(path, path, linkGesture(event, link), true).then(
         (opened) => { if (!opened) link.title = `Not opened: ${path}` },
         (error: unknown) => {
           if (error instanceof CoreCallError && error.code === 'Frozen') return this.options.frozen(error)
@@ -782,19 +781,9 @@ export class TranscriptView {
       const anchor = (event.target as HTMLElement).closest<HTMLElement>('a')
       if (!anchor) return
       event.preventDefault()
-      // Only `data-href` names a target: the sanitizer leaves a dropped one (javascript:, data:) a bare `href="#"`.
-      const target = anchor.dataset.href
-      if (target && this.options.openLocal)
-        void this.options
-          .openLocal(target, this.opened.path ?? '', {
-            mode: (event as MouseEvent).shiftKey
-              ? 'side'
-              : (event as MouseEvent).ctrlKey || (event as MouseEvent).metaKey
-                ? 'tab'
-                : 'peek',
-            trigger: anchor
-          })
-          .catch(this.options.frozen)
+      // The core opens a link only from a Markdown file, so none of these can open. The sanitizer leaves a dropped target
+      // (javascript:, data:) a bare `href="#"`, with no `data-href`.
+      if (anchor.dataset.href) this.options.notice("Typose doesn't open links in a Transcript's messages yet")
     })
     await load(0)
   }

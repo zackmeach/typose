@@ -580,9 +580,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
       return opened
     } catch (error) {
       if (freshPreview) previewCloseRequested.current = true
-      if (error instanceof CoreCallError && (error.code === 'Frozen' || error.code === 'NotFound')) throw error
-      handles.current.get(sourceId)?.notice('Cannot open local link · ' + String(error))
-      return false
+      throw error // said by the lens that was clicked: a preview or a new side card closes with whatever it says
     } finally {
       pendingSplit.current = 0
       splitBusy.current = false

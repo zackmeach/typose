@@ -951,16 +951,8 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         return true
       } catch (e) {
         workspace.cancel(ticket)
-        setWorkspaceNotice('Cannot open local file · ' + (e instanceof Error ? e.message : String(e)))
-        if (workspace.selected(selection) && e instanceof CoreCallError && e.code === 'Frozen')
-          setCard((d) => d.kind === 'open' && d.opened === source ? { ...d, frozen: d.frozen ?? e.message } : d)
-        if (e instanceof CoreCallError && e.code === 'NotFound') throw e // the source lens marks its link unresolved
-        return false
+        throw e
       }
-    } catch (e) {
-      setWorkspaceNotice('Cannot open local file · ' + (e instanceof Error ? e.message : String(e)))
-      if (e instanceof CoreCallError && e.code === 'NotFound') throw e
-      return false
     } finally {
       if (captured) shared.releaseLocation(captured)
       if (pendingWorkspace.current.get(id) === pending) pendingWorkspace.current.delete(id)
@@ -972,13 +964,14 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
   function routeLocal(source: Opened, target: string, path: string, gesture: LocalGesture, tool?: true): Promise<boolean> {
     const current = latest.current.card
     if (current.kind !== 'open' || current.opened !== source || navigating.current || closing.current) return Promise.resolve(false)
-    const session = currentSession.current
+    const session = currentSession.current, tab = workspace.getSnapshot().selected
+    if (tab) clearNotice(tab) // an earlier link's words: a lens's notice never replaces the card's own
     return shared.openLink(id, source, target, path, gesture, tool).catch(error => {
-      if (error instanceof CoreCallError && error.code === 'Frozen') {
-        workspace.updateDocument({ session, doc: source.doc, gen: source.gen }, stored => ({ ...stored, frozen: stored.frozen ?? error.message }))
-        setCard(card => card.kind === 'open' && card.opened === source ? { ...card, frozen: card.frozen ?? error.message } : card)
-      }
-      if (error instanceof CoreCallError && error.code === 'NotFound') throw error // Rendered marks the link unresolved
+      const code = error instanceof CoreCallError ? error.code : undefined
+      if (code === 'Memory') throw new CoreCallError('Memory', "Typose's memory budget is full. Close a file, then try again")
+      if (code !== 'Frozen') throw error // the lens says why, and marks the link
+      workspace.updateDocument({ session, doc: source.doc, gen: source.gen }, stored => ({ ...stored, frozen: stored.frozen ?? error.message }))
+      setCard(card => card.kind === 'open' && card.opened === source ? { ...card, frozen: card.frozen ?? error.message } : card)
       return false
     })
   }
@@ -989,18 +982,21 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     if (!l || !surface.current || !recharged.current || closing.current || navigating.current || source.view?.session !== ownerSession) return false
     // Like a manual open of a file already in a tab: select it, open nothing. Only this card's tabs are searched, and only
     // tabs that are open or that a manual open would find: a restart leaves a link's tab a dead 'reselect:' or gone card.
-    // A tool path's resolved form is known only after its open, and a non-Markdown source (a transcript) passes its own
-    // path, so neither is matched here.
-    const existing = tool || source.format !== 'markdown' ? undefined : workspace.getSnapshot().tabs.find(tab =>
+    // A tool path's resolved form is known only after its open, so it is matched then.
+    const existing = tool ? undefined : workspace.getSnapshot().tabs.find(tab =>
       tab.path === resolvedPath && (tab.card.kind === 'open' || tab.key === manualKey(tab.path)))
     if (existing) { void selectTab(existing.id); return true }
     navigate(l)
     let candidate: Opened | undefined
     const owner = budget.current
     let plan: ReloadReservation | undefined
+    let held: TabId | undefined
     try {
       const placeholder = { key: 'local:' + ownerSession + ':' + Number.MAX_SAFE_INTEGER, path: resolvedPath }
-      if (!await metadata(current => chargeWorkspace([...workspace.getSnapshot().tabs, placeholder], current))) return false
+      const paid = await metadata(current => chargeWorkspace([...workspace.getSnapshot().tabs, placeholder], current))
+      // The window says so too, but closing this preview or side card clears that.
+      if (paid === false) throw new CoreCallError('Memory', "Typose's memory budget is full")
+      if (!paid) return false
       const rawBytes = viewportCap(l, window.innerHeight)
       plan = owner?.reloadReservation(rawBytes)
       const retired = Math.max(retiredRendered.current, plan?.retiredTreeMax ?? 0)
@@ -1008,6 +1004,9 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         : ownerCall('openLocal', { doc: source.doc, gen: source.gen, target, count: firstCount(l), bytes: rawBytes + 2 * retired }))
       if (tool) resolvedPath = candidate.path ?? '' // it came as written: the card names the core's normal form, which it opened
       if (closing.current || currentSession.current !== ownerSession || candidate.path !== resolvedPath) return false
+      // Its file opens, so only an open tab that still reads it holds it. Selected below, once the second copy is closed.
+      if (tool) held = workspace.getSnapshot().tabs.find(tab => tab.path === resolvedPath && tab.card.kind === 'open' && !tab.card.frozen)?.id
+      if (held) return true
       const key = 'local:' + ownerSession + ':' + candidate.doc
       const result = workspace.beginOpen(key, resolvedPath)
       if (result.kind !== 'open') return false
@@ -1020,18 +1019,15 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       restoreFocus.current = true
       show(result.ticket.tab, opened, workspace.tab(result.ticket.tab)!, rawBytes, undefined, retired)
       return true
-    } catch (error) {
-      if (error instanceof CoreCallError && error.code === 'Frozen') throw error
-      setWorkspaceNotice('Cannot open local file · ' + String(error))
-      // The source lens marks its link unresolved. A tool-call path's refusal comes only from its open, and openLink
-      // says it, as this card may be a preview or side card that closes with it.
-      if (error instanceof CoreCallError && (error.code === 'NotFound' || tool)) throw error
-      return false
     } finally {
       if (candidate && ownerSession === currentSession.current) void core.call('close', { surface: surface.current!, doc: candidate.doc }).catch(() => {})
       if (plan) owner?.cancelTransition(plan)
       lens.current?.resumeReservation()
       navigated()
+      if (held) {
+        restoreFocus.current = true
+        void selectTab(held, true) // even one on screen: the second copy took this card's view, and closed with it
+      }
     }
   }
 

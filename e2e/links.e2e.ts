@@ -1,5 +1,5 @@
 import { type Page, expect } from '@playwright/test'
-import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { FIXTURES, type TestHooks, assertNetLog, axe, debugStats, finish, fixture, holdReply, killCore, launch, stubExternal, stubOpenDialog, test, waitRendered } from './app'
@@ -418,6 +418,13 @@ test('a tool call path opens through the open folder it lies in, scoped to it, a
     await waitRendered(card)
     await expect(card.getByRole('heading', { name: 'Tool path notes', exact: true })).toBeVisible()
     await expect(card.locator('.card-parent')).toContainText(`${basename(root)} / src`)
+    // Its file is in a tab now: the same link selects that tab.
+    await win.getByRole('tab', { name: 'session.jsonl', exact: true }).click()
+    await expect(card.locator('[data-lens="transcript"]')).toBeVisible({ timeout: 30_000 })
+    await call.locator('> summary').click()
+    await link.click({ modifiers: ['ControlOrMeta'] })
+    await expect(card.locator('.card-name')).toHaveText('notes.md')
+    await expect(win.locator('.file-tab')).toHaveCount(2)
     expect(l.pageErrors).toEqual([])
   } finally {
     await finish(l)
@@ -425,35 +432,138 @@ test('a tool call path opens through the open folder it lies in, scoped to it, a
   }
 })
 
-test('Ctrl+click on a link in a transcript opened from the sidebar still says local links need a Markdown source', async () => {
+test('a tool call path clicked again leaves the side card that shows its file live', async () => {
   test.skip(process.platform !== 'win32', 'folder browsing is currently Windows-only')
-  const root = mkdtempSync(join(FIXTURES, 'transcript-link-'))
-  writeFileSync(join(root, 'notes.md'), '# Notes\n')
-  writeFileSync(join(root, 'session.jsonl'), [
-    { type: 'user', uuid: 'u1', parentUuid: null, message: { role: 'user', content: 'Read [the notes](notes.md)' } },
-    { type: 'assistant', uuid: 'a1', parentUuid: 'u1', message: { role: 'assistant', content: 'Reply fixture' } },
-    { type: 'user', uuid: 'u2', parentUuid: 'a1', message: { role: 'user', content: 'Done fixture' } }
-  ].map((record) => JSON.stringify(record) + '\n').join(''))
-  const l = await launch({ hooks: true })
+  const root = mkdtempSync(join(FIXTURES, 'tool-again-')), file = join(root, 'grow.txt')
+  writeFileSync(file, 'first line\n')
+  const l = await launch({ hooks: true, file: toolSession(root, file) })
   try {
     const { win } = l
+    await (await l.app.browserWindow(win)).evaluate((w) => w.setSize(1500, 900))
     await win.getByRole('button', { name: 'Show sidebar', exact: true }).click()
     await stubOpenDialog(l.app, root, 'folder-dialog')
     await win.getByRole('button', { name: /Add folder/ }).click()
-    const item = win.getByRole('treeitem', { name: 'session.jsonl', exact: true })
-    await expect(item).toBeVisible()
-    await item.focus()
-    await win.keyboard.press('Enter')
-    const card = win.locator('.reader-card').first()
-    await expect(card.locator('[data-lens="transcript"]')).toBeVisible({ timeout: 30_000 })
-    await card.locator('.transcript-markdown a', { hasText: 'the notes' }).click({ modifiers: ['ControlOrMeta'] })
-    await expect(card.locator('.banner')).toContainText('local links require a Markdown source')
-    await expect(win.locator('.file-tab')).toHaveCount(1)
+    await expect(win.getByRole('treeitem', { name: basename(root), exact: true })).toBeVisible()
+    const call = win.locator('.reader-card').first().locator('.transcript-tool[data-tool-id="t1"]'), side = win.locator('.reader-card').nth(1)
+    await call.locator('> summary').click()
+    const link = call.getByRole('link', { name: file, exact: true })
+    await link.click({ modifiers: ['Shift'] })
+    await expect(side.locator('.vl-row .text').first()).toHaveText('first line')
+    // The second copy opens on the side card's own surface and closes again: the tab on screen has to get its view back.
+    await win.evaluate(() => {
+      const core = (window as unknown as { typoseTest: TestHooks }).typoseTest.core, call = core.call.bind(core)
+      const methods: string[] = (window as unknown as { methods: string[] }).methods = []
+      core.call = (method, params) => { const reply = call(method, params); void reply.finally(() => methods.push(method)).catch(() => {}); return reply }
+    })
+    await link.click({ modifiers: ['Shift'] })
+    await expect.poll(() => win.evaluate(() => (window as unknown as { methods: string[] }).methods)).toContain('close')
+    appendFileSync(file, 'second line\n')
+    await expect(side.locator('.vl-row .text', { hasText: 'second line' })).toBeVisible()
+    await expect(side.locator('.file-tab')).toHaveCount(1)
+    await expect(side.locator('.vl-scroller')).toBeFocused()
+    // The file rewritten: the tab keeps the old text, so the link opens the new one beside it.
+    writeFileSync(file, 'rewritten line\n')
+    await expect(side.locator('.banner')).toContainText('Changed on disk')
+    await link.click({ modifiers: ['Shift'] })
+    await expect(side.locator('.vl-row .text').first()).toHaveText('rewritten line')
+    await expect(side.locator('.file-tab')).toHaveCount(2)
     expect(l.pageErrors).toEqual([])
   } finally {
     await finish(l)
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('a tool call path whose file opens is not shown as an earlier File not found tab', async () => {
+  test.skip(process.platform !== 'win32', 'folder browsing is currently Windows-only')
+  const root = mkdtempSync(join(FIXTURES, 'tool-late-')), file = join(root, 'late.md')
+  const l = await launch({ hooks: true, file: [file, toolSession(root, file)] })
+  try {
+    const { win } = l, card = win.locator('.reader-card').first()
+    await win.getByRole('tab', { name: 'late.md', exact: true }).click()
+    await expect(card.locator('.card-state')).toContainText('File not found')
+    writeFileSync(file, '# Late notes\n')
+    await win.getByRole('button', { name: 'Show sidebar', exact: true }).click()
+    await stubOpenDialog(l.app, root, 'folder-dialog')
+    await win.getByRole('button', { name: /Add folder/ }).click()
+    await expect(win.getByRole('treeitem', { name: basename(root), exact: true })).toBeVisible()
+    await win.getByRole('tab', { name: 'session.jsonl', exact: true }).click()
+    const call = card.locator('.transcript-tool[data-tool-id="t1"]')
+    await call.locator('> summary').click()
+    await call.getByRole('link', { name: file, exact: true }).click({ modifiers: ['ControlOrMeta'] })
+    await expect(card.getByRole('heading', { name: 'Late notes', exact: true })).toBeVisible()
+    expect(l.pageErrors).toEqual([])
+  } finally {
+    await finish(l)
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a link in a Transcript message says Typose does not open it, and sends nothing to the core', async () => {
+  const file = fixture('transcript-message-link.jsonl', [
+    { type: 'user', uuid: 'u1', parentUuid: null, message: { role: 'user', content: 'Read [the notes](notes.md)' } },
+    { type: 'assistant', uuid: 'a1', parentUuid: 'u1', message: { role: 'assistant', content: 'Reply fixture' } },
+    { type: 'user', uuid: 'u2', parentUuid: 'a1', message: { role: 'user', content: 'Done fixture' } }
+  ].map((record) => JSON.stringify(record) + '\n').join(''))
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  const card = win.locator('.reader-card').first()
+  await expect(card.locator('[data-lens="transcript"]')).toBeVisible({ timeout: 30_000 })
+  await win.evaluate(() => {
+    const core = (window as unknown as { typoseTest: TestHooks }).typoseTest.core, call = core.call.bind(core)
+    const methods: string[] = (window as unknown as { methods: string[] }).methods = []
+    core.call = (method, params) => { methods.push(method); return call(method, params) }
+  })
+  await card.locator('.transcript-markdown a', { hasText: 'the notes' }).click()
+  await expect(card.locator('.banner')).toHaveText("Typose doesn't open links in a Transcript's messages yet")
+  await expect(win.locator('.reader-card')).toHaveCount(1)
+  expect(await win.evaluate(() => (window as unknown as { methods: string[] }).methods)).not.toContain('openLocal')
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('a link whose file is refused only at its open says why on the card that was clicked, for every gesture', async () => {
+  test.skip(process.platform !== 'win32', 'local capability backend is currently Windows-only')
+  // A folder with a document's name: resolve only normalizes the path, so the open is the first to refuse it.
+  const source = fixture('refused-open.md', '# Refused\n\n[Folder](refused-folder.md)\n\n[Nowhere](#nowhere)\n')
+  mkdirSync(join(dirname(source), 'refused-folder.md'), { recursive: true })
+  const l = await launch({ file: source })
+  const { win } = l
+  const card = win.locator('.reader-card').first(), link = win.getByRole('link', { name: 'Folder', exact: true })
+  await waitRendered(win)
+  const gestures: ('Shift' | 'ControlOrMeta')[][] = [[], ['Shift'], ['ControlOrMeta']]
+  for (const modifiers of gestures) {
+    // Another notice between, so each refusal has to say itself.
+    await win.getByRole('link', { name: 'Nowhere', exact: true }).click()
+    await expect(card.locator('.banner')).toHaveText('Heading or footnote not found in this file')
+    await link.click({ modifiers })
+    await expect(card.locator('.banner')).toContainText('Cannot open link · ')
+    await expect(link).toHaveAttribute('title', 'Not opened: refused-folder.md')
+    await expect(win.locator('.reader-card')).toHaveCount(1) // no preview and no side card left behind
+  }
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+for (const [gesture, modifiers] of [['click', []], ['Shift+click', ['Shift']]] as [string, 'Shift'[]][]) test(`with memory nearly full, a ${gesture} on a link says why on the card that was clicked`, async () => {
+  test.skip(process.platform !== 'win32', 'local capability backend is currently Windows-only')
+  fixture('memory-target.md', '# Target\n')
+  const l = await launch({ hooks: true, file: fixture('memory-link.md', '# Memory\n\n[Target](memory-target.md)\n') })
+  const { win } = l
+  await (await l.app.browserWindow(win)).evaluate((w) => w.setSize(1500, 900))
+  const card = win.locator('.reader-card').first()
+  await waitRendered(win)
+  await expect.poll(async () => (await debugStats(win)).tasks).toBe(0)
+  // Enough for the new card, and too little for what it needs next. Closing it clears what the window said about that.
+  // One gesture per launch: the first leaves the window's share paid, so a second never meets this refusal.
+  const { limit, used } = (await debugStats(win)).ledger
+  await debugStats(win, { limit: used + (50 << 20) })
+  await win.getByRole('link', { name: 'Target', exact: true }).click({ modifiers })
+  await expect(card.locator('.banner')).toHaveText("Cannot open link · Typose's memory budget is full. Close a file, then try again")
+  await expect(win.locator('.reader-card')).toHaveCount(1)
+  await debugStats(win, { limit })
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
 })
 
 test('off Windows a tool call path is drawn as a link whose click says local file links are not supported', async () => {
