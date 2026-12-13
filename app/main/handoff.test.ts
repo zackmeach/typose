@@ -177,7 +177,7 @@ describe('Z79: Open with… hands off only documents and media', () => {
     })
 
   it('opens allowlisted documents and media, whatever the extension’s case', async () => {
-    for (const path of ['C:\\kit\\a.pdf', 'C:\\kit\\b.PNG', 'C:\\kit\\c.Jpeg', 'C:\\kit\\d.docx', 'C:\\kit\\e.zip', 'C:\\kit\\f.md', 'C:\\kit\\g.tar.gz']) {
+    for (const path of ['C:\\kit\\a.pdf', 'C:\\kit\\b.PNG', 'C:\\kit\\c.Jpeg', 'C:\\kit\\d.docx', 'C:\\kit\\e.zip', 'C:\\kit\\f.md', 'C:\\kit\\g.tar.gz', 'C:\\kit\\h.jsonc', 'C:\\kit\\i.NDJSON']) {
       const d = deps({ resolve: vi.fn(async () => path) })
       expect(await ask('open', DOC, d), path).toEqual({ ok: true })
       expect(d.run.mock.calls).toEqual([openAs(path)])

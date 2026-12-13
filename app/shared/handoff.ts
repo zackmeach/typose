@@ -27,7 +27,7 @@ export const openWithLabel = (chooser: boolean): string => chooser ? 'Open withâ
 const OPENABLE = new Set([
   '.pdf', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff', '.ico',
   '.mp3', '.wav', '.flac', '.ogg', '.m4a', '.mp4', '.mov', '.mkv', '.webm', '.avi',
-  '.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.jsonl', '.yaml', '.yml', '.toml', '.log', '.rtf',
+  '.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.jsonc', '.jsonl', '.ndjson', '.yaml', '.yml', '.toml', '.log', '.rtf',
   '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.odt', '.ods', '.odp', '.epub', '.zip', '.7z', '.tar', '.gz'
 ])
 
