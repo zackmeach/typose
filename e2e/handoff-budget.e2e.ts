@@ -286,3 +286,37 @@ test('a Reopen that fails during a Reload leaves the Reload\'s freeze on: nothin
   expect(await win.locator('.structured-problem').allTextContents()).toEqual([])
   expect(l.pageErrors).toEqual([])
 })
+
+test('a card close that is refused while the card\'s Reopen is out leaves the card free once the Reopen lands', async () => {
+  const again = fixture('handoff-close-again.txt', 'Opened again\n')
+  const l = await launch({ file: fixture('handoff-close-kept.txt', 'Kept\n'), hooks: true })
+  const { win } = l
+  await expect(win.locator('.card-name')).toHaveText('handoff-close-kept.txt')
+  await send(l, 'command', 'split-right')
+  const right = win.getByRole('region', { name: 'Reader card 2', exact: true })
+  const closeTab = right.getByRole('button', { name: 'Close handoff-close-again.txt', exact: true })
+  await expect(right).toHaveAttribute('data-focused', 'true')
+  await send(l, 'open-path', again)
+  await expect(right.locator('.card-name')).toHaveText('handoff-close-again.txt')
+  await closeTab.click()
+  await expect(right.locator('.card-name')).toHaveText('handoff-close-kept.txt')
+  // The core has opened the file again; its answer waits in the page, and the card is busy until it lands.
+  await hold(win, 'open', 'releaseOpen')
+  await send(l, 'command', 'reopen-tab')
+  await held(win, 'releaseOpen')
+  // No room for what closing the card charges, and that refusal waits until the Reopen has landed.
+  const { ledger } = await debugStats(win)
+  await debugStats(win, { limit: ledger.used + 1 })
+  await hold(win, 'reserveWorkspace', 'releaseCharge')
+  await right.getByRole('button', { name: 'Close card', exact: true }).click()
+  await held(win, 'releaseCharge')
+  await release(win, 'releaseOpen')
+  await expect(right.locator('.card-name')).toHaveText('handoff-close-again.txt')
+  await release(win, 'releaseCharge')
+  await expect(win.locator('.banner').first()).toHaveText("Cannot open the view · Typose's memory budget is full")
+  await debugStats(win, { limit: ledger.limit })
+  // A busy card closes no tab, and the window saves no session.
+  await closeTab.click()
+  await expect(right.locator('.card-name')).toHaveText('handoff-close-kept.txt')
+  expect(l.pageErrors).toEqual([])
+})

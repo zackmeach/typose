@@ -1719,8 +1719,8 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         return { bytes: Math.max(bytes, plan?.bytes ?? 0), cancel: () => {
           if (plan) owner?.cancelTransition(plan)
           lens.current?.resumeReservation()
-          navigating.current = wasNavigating
-          setNavigationBusy(wasNavigating)
+          // A card that was busy already is freed by the open that made it so, which may have ended by now.
+          if (!wasNavigating) { navigating.current = false; setNavigationBusy(false) }
         } }
       },
       resume: async () => {
