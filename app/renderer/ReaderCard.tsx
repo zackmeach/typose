@@ -1060,6 +1060,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     navigate(l)
     const ownerSession = currentSession.current
     const source = replace ? workspace.tab(replace) : undefined
+    let previous = source // the tab this fills, whose own document it replaces
     let candidate: Opened | undefined
     let owner: LensBudget | null = null
     let plan: ReloadReservation | undefined
@@ -1094,7 +1095,9 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         bytes: 0, indexed: candidate.indexed, atLine: entry.anchor, lens: 'raw', csvOptions: entry.csvOptions }
       const ticket = replace ? workspace.begin(replace) : (() => {
         const opened = workspace.beginOpen(key, path, index)
-        return opened.kind === 'open' ? opened.ticket : null
+        if (opened.kind !== 'existing') return opened.kind === 'open' ? opened.ticket : null
+        previous = workspace.tab(opened.tab) // a tab that failed or stopped holds this path: the file reopens in it
+        return workspace.begin(opened.tab)
       })()
       if (!ticket) return false
       if (!workspace.complete(ticket, key, next, { ...(replace ? { pop: true } : {}), restore: entry })) return false
@@ -1103,7 +1106,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       candidate = undefined
       restoreFocus.current = true
       show(ticket.tab, opened, workspace.tab(ticket.tab)!, rawBytes, undefined, retired)
-      if (source) closeNative(source)
+      if (previous) closeNative(previous)
       return true
     } catch (e) {
       setWorkspaceNotice((replace ? 'Cannot go Back · ' : 'Cannot reopen · ') + (e instanceof Error ? e.message : String(e)))
