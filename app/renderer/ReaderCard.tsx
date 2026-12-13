@@ -1218,8 +1218,12 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     place.current = undefined
     jumpTo.current = undefined
     const saved = tab.card.kind === 'open' ? tab.card : undefined
+    // Rendered, Grid and a JSON Tree come back as they were built, from the length the file had then. Anything else is
+    // built from `opened`, which has today's.
+    const kept = saved && (saved.build || saved.csv || saved.structured && opened.format === 'json')
+    const builtAt = kept ? saved.builtAt ?? saved.opened.size : opened.size
     display(id, { ...saved, kind: 'open', path: tab.path, opened, lines: saved?.lines ?? opened.lines,
-      bytes: saved?.bytes ?? 0, indexed: saved?.indexed ?? opened.indexed, atLine: tab.anchor ?? saved?.atLine, lens: 'raw', rendering: false })
+      bytes: saved?.bytes ?? 0, indexed: saved?.indexed ?? opened.indexed, builtAt, atLine: tab.anchor ?? saved?.atLine, lens: 'raw', rendering: false })
   }
 
   async function openFolderChild(rootId: string, nodeId: string, provided?: FolderEntry, restored?: SessionTab): Promise<void> {
