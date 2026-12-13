@@ -448,6 +448,29 @@ test('a link in a Transcript message says Typose does not open it, and sends not
   await finish(l)
 })
 
+test('a link whose file is refused only at its open says why on the card that was clicked, for every gesture', async () => {
+  test.skip(process.platform !== 'win32', 'local capability backend is currently Windows-only')
+  // A folder with a document's name: resolve only normalizes the path, so the open is the first to refuse it.
+  const source = fixture('refused-open.md', '# Refused\n\n[Folder](refused-folder.md)\n\n[Nowhere](#nowhere)\n')
+  mkdirSync(join(dirname(source), 'refused-folder.md'), { recursive: true })
+  const l = await launch({ file: source })
+  const { win } = l
+  const card = win.locator('.reader-card').first(), link = win.getByRole('link', { name: 'Folder', exact: true })
+  await waitRendered(win)
+  const gestures: ('Shift' | 'ControlOrMeta')[][] = [[], ['Shift'], ['ControlOrMeta']]
+  for (const modifiers of gestures) {
+    // Another notice between, so each refusal has to say itself.
+    await win.getByRole('link', { name: 'Nowhere', exact: true }).click()
+    await expect(card.locator('.banner')).toHaveText('Heading or footnote not found in this file')
+    await link.click({ modifiers })
+    await expect(card.locator('.banner')).toContainText('Cannot open link · ')
+    await expect(link).toHaveAttribute('title', 'Not opened: refused-folder.md')
+    await expect(win.locator('.reader-card')).toHaveCount(1) // no preview and no side card left behind
+  }
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
 test('off Windows a tool call path is drawn as a link whose click says local file links are not supported', async () => {
   test.skip(process.platform === 'win32', 'the platform refusal is for systems without the local capability backend')
   const root = mkdtempSync(join(FIXTURES, 'tool-path-'))
