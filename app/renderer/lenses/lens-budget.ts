@@ -87,6 +87,17 @@ export class LensBudget {
   /** Worker-owned CST/source maps have a separate lifetime from mounted/retired lens DOM. Each worker adds its own and
    *  gives it back (negative `bytes`): a Tree's rebuild (Z95) is charged beside the one it replaces until the swap. */
   growModel(generation: number, bytes: number): Promise<boolean> { return this.change(generation, 'model-add', bytes) }
+  /** One print's own charge, from its first reservation to its `release`: the function sets it to `bytes`. It is added to
+   *  the worker models' share, as each worker's is, so neither a copy nor a second print, begun while a cancelled one
+   *  still finishes, can overwrite it. */
+  printCharge(generation: number): (bytes: number) => Promise<boolean> {
+    let held = 0
+    return async bytes => {
+      const granted = await this.growModel(generation, bytes - held)
+      if (granted) held = bytes
+      return granted
+    }
+  }
 
   /** A retained tree keeps its image leases when the lens switch asks for its base allowance again. */
   ensureRendered(generation: number, bytes: number): Promise<boolean> {
