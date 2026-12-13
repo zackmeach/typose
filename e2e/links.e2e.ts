@@ -418,6 +418,13 @@ test('a tool call path opens through the open folder it lies in, scoped to it, a
     await waitRendered(card)
     await expect(card.getByRole('heading', { name: 'Tool path notes', exact: true })).toBeVisible()
     await expect(card.locator('.card-parent')).toContainText(`${basename(root)} / src`)
+    // Its file is in a tab now: the same link selects that tab.
+    await win.getByRole('tab', { name: 'session.jsonl', exact: true }).click()
+    await expect(card.locator('[data-lens="transcript"]')).toBeVisible({ timeout: 30_000 })
+    await call.locator('> summary').click()
+    await link.click({ modifiers: ['ControlOrMeta'] })
+    await expect(card.locator('.card-name')).toHaveText('notes.md')
+    await expect(win.locator('.file-tab')).toHaveCount(2)
     expect(l.pageErrors).toEqual([])
   } finally {
     await finish(l)

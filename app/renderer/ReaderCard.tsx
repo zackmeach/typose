@@ -982,10 +982,10 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     if (!l || !surface.current || !recharged.current || closing.current || navigating.current || source.view?.session !== ownerSession) return false
     // Like a manual open of a file already in a tab: select it, open nothing. Only this card's tabs are searched, and only
     // tabs that are open or that a manual open would find: a restart leaves a link's tab a dead 'reselect:' or gone card.
-    // A tool path's resolved form is known only after its open, and a non-Markdown source (a transcript) passes its own
-    // path, so neither is matched here.
-    const existing = tool || source.format !== 'markdown' ? undefined : workspace.getSnapshot().tabs.find(tab =>
-      tab.path === resolvedPath && (tab.card.kind === 'open' || tab.key === manualKey(tab.path)))
+    // A tool path's resolved form is known only after its open, so it is matched then.
+    const holding = (path: string) => workspace.getSnapshot().tabs.find(tab =>
+      tab.path === path && (tab.card.kind === 'open' || tab.key === manualKey(tab.path)))
+    let existing = tool ? undefined : holding(resolvedPath)
     if (existing) { void selectTab(existing.id); return true }
     navigate(l)
     let candidate: Opened | undefined
@@ -1001,6 +1001,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         : ownerCall('openLocal', { doc: source.doc, gen: source.gen, target, count: firstCount(l), bytes: rawBytes + 2 * retired }))
       if (tool) resolvedPath = candidate.path ?? '' // it came as written: the card names the core's normal form, which it opened
       if (closing.current || currentSession.current !== ownerSession || candidate.path !== resolvedPath) return false
+      if (tool && (existing = holding(resolvedPath))) return true // selected below, once the second copy is closed
       const key = 'local:' + ownerSession + ':' + candidate.doc
       const result = workspace.beginOpen(key, resolvedPath)
       if (result.kind !== 'open') return false
@@ -1018,6 +1019,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       if (plan) owner?.cancelTransition(plan)
       lens.current?.resumeReservation()
       navigated()
+      if (existing) void selectTab(existing.id)
     }
   }
 
