@@ -4,7 +4,7 @@ import { renderedCharge } from './rendered-charge'
 import { viewportCap } from './raw'
 import type { LensBudget } from './lens-budget'
 import { RenderedImages } from './images'
-import type { LocalGesture } from '../reader-window'
+import { type LocalGesture, linkGesture } from '../reader-window'
 import { RenderedFind } from './rendered-find'
 import { markdownRichPrintNodes } from './markdown-rich-print'
 import { PRINT_LINES_PER_PAGE, type PrintPayload, type PrintPlan } from '../print'
@@ -442,9 +442,7 @@ export class RenderedLens {
     const a = t.closest('a')
     if (!a || !this.scroller.contains(a)) return
     e.preventDefault()
-    if (e.type === 'click' && (!(e instanceof MouseEvent) || e.button === 0)) void this.follow(a, {
-      mode: e instanceof MouseEvent && (e.ctrlKey || e.metaKey) ? 'tab' : e instanceof MouseEvent && e.shiftKey ? 'side' : 'peek', trigger: a
-    })
+    if (e.type === 'click' && (!(e instanceof MouseEvent) || e.button === 0)) void this.follow(a, linkGesture(e as MouseEvent, a))
   }
 
   /** Rendered's right-click menu (brief §5.2), on a shown image, a drawn diagram or a formula; anywhere else there is

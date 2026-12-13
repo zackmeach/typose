@@ -9,6 +9,9 @@ import type { SessionCard } from '../shared/session'
 export interface ReaderGroup { id: string; workspace: WorkspaceStore; weight: number }
 export interface ClosedLocation { entry: SavedLocation; index: number; cardId: string }
 export interface LocalGesture { mode: 'peek' | 'tab' | 'side'; trigger: HTMLElement }
+/** Which way a link opens (brief §4.4), in every lens: Ctrl or Cmd wins over Shift. */
+export const linkGesture = (event: Pick<MouseEvent, 'ctrlKey' | 'metaKey' | 'shiftKey'>, trigger: HTMLElement): LocalGesture =>
+  ({ mode: event.ctrlKey || event.metaKey ? 'tab' : event.shiftKey ? 'side' : 'peek', trigger })
 export interface ReaderHandle {
   ready(): Promise<void>
   open(path: string): void

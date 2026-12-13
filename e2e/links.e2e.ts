@@ -425,35 +425,27 @@ test('a tool call path opens through the open folder it lies in, scoped to it, a
   }
 })
 
-test('Ctrl+click on a link in a transcript opened from the sidebar still says local links need a Markdown source', async () => {
-  test.skip(process.platform !== 'win32', 'folder browsing is currently Windows-only')
-  const root = mkdtempSync(join(FIXTURES, 'transcript-link-'))
-  writeFileSync(join(root, 'notes.md'), '# Notes\n')
-  writeFileSync(join(root, 'session.jsonl'), [
+test('a link in a Transcript message says Typose does not open it, and sends nothing to the core', async () => {
+  const file = fixture('transcript-message-link.jsonl', [
     { type: 'user', uuid: 'u1', parentUuid: null, message: { role: 'user', content: 'Read [the notes](notes.md)' } },
     { type: 'assistant', uuid: 'a1', parentUuid: 'u1', message: { role: 'assistant', content: 'Reply fixture' } },
     { type: 'user', uuid: 'u2', parentUuid: 'a1', message: { role: 'user', content: 'Done fixture' } }
   ].map((record) => JSON.stringify(record) + '\n').join(''))
-  const l = await launch({ hooks: true })
-  try {
-    const { win } = l
-    await win.getByRole('button', { name: 'Show sidebar', exact: true }).click()
-    await stubOpenDialog(l.app, root, 'folder-dialog')
-    await win.getByRole('button', { name: /Add folder/ }).click()
-    const item = win.getByRole('treeitem', { name: 'session.jsonl', exact: true })
-    await expect(item).toBeVisible()
-    await item.focus()
-    await win.keyboard.press('Enter')
-    const card = win.locator('.reader-card').first()
-    await expect(card.locator('[data-lens="transcript"]')).toBeVisible({ timeout: 30_000 })
-    await card.locator('.transcript-markdown a', { hasText: 'the notes' }).click({ modifiers: ['ControlOrMeta'] })
-    await expect(card.locator('.banner')).toContainText('local links require a Markdown source')
-    await expect(win.locator('.file-tab')).toHaveCount(1)
-    expect(l.pageErrors).toEqual([])
-  } finally {
-    await finish(l)
-    rmSync(root, { recursive: true, force: true })
-  }
+  const l = await launch({ hooks: true, file })
+  const { win } = l
+  const card = win.locator('.reader-card').first()
+  await expect(card.locator('[data-lens="transcript"]')).toBeVisible({ timeout: 30_000 })
+  await win.evaluate(() => {
+    const core = (window as unknown as { typoseTest: TestHooks }).typoseTest.core, call = core.call.bind(core)
+    const methods: string[] = (window as unknown as { methods: string[] }).methods = []
+    core.call = (method, params) => { methods.push(method); return call(method, params) }
+  })
+  await card.locator('.transcript-markdown a', { hasText: 'the notes' }).click()
+  await expect(card.locator('.banner')).toHaveText("Typose doesn't open links in a Transcript's messages yet")
+  await expect(win.locator('.reader-card')).toHaveCount(1)
+  expect(await win.evaluate(() => (window as unknown as { methods: string[] }).methods)).not.toContain('openLocal')
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
 })
 
 test('off Windows a tool call path is drawn as a link whose click says local file links are not supported', async () => {
