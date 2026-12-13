@@ -441,6 +441,8 @@ test('the Outline moves the column only as far as its rail needs: not at all on 
     const box = el.getBoundingClientRect(), col = el.querySelector('.md-column')!.getBoundingClientRect()
     return { left: Math.round(col.left - box.left), gap: Math.round(box.left + el.clientWidth - col.right) }
   })
+  /** The reading width in px: so many ch of whichever font the app started with, its own or, after a slow start, the system's. */
+  const reading = () => scroller.evaluate(el => Number.parseFloat(getComputedStyle(el.querySelector('.md-column')!).maxWidth))
   const toggle = () => summary.evaluate(el => (el as HTMLElement).click())
   await width(1400)
   await expect.poll(() => scroller.evaluate(el => el.clientWidth)).toBe(1400)
@@ -454,7 +456,9 @@ test('the Outline moves the column only as far as its rail needs: not at all on 
   await expect.poll(async () => (await column()).gap).toBe(232)
   await expect(scroller).toHaveAttribute('data-outline-column', '1')
   // At another reading width the same holds, and the rail takes its column once the card holds that column and the rail.
+  const at70 = await reading()
   await live.win.getByRole('slider', { name: 'Width' }).fill('100')
+  expect(Math.abs(await reading() - at70 * 100 / 70)).toBeLessThan(1)
   await toggle()
   await width(2000)
   await expect.poll(() => scroller.evaluate(el => el.clientWidth)).toBe(2000)
@@ -463,8 +467,7 @@ test('the Outline moves the column only as far as its rail needs: not at all on 
   await expect(scroller).toHaveAttribute('data-outline-column', '1')
   expect((await column()).left).toBe(wide.left)
   expect(wide.gap).toBeGreaterThanOrEqual(232)
-  const fits = await scroller.evaluate(el => Math.floor(Number.parseFloat(getComputedStyle(el.querySelector('.md-column')!).maxWidth) + 232))
-  expect(fits).toBeGreaterThan(1200)
+  const fits = Math.floor(await reading() + 232)
   await width(fits)
   await expect.poll(async () => (await column()).gap).toBe(232)
   await expect(scroller).toHaveAttribute('data-outline-column', '1')
