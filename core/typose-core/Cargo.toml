@@ -41,4 +41,5 @@ harness = false
 
 [features]
 # Plan m8: the test-hooks addon's behaviour-changing hooks (a per-read delay, debug stats). Never in a release build.
+# A test that needs it runs only if `npm run test:hooks` (package.json) names it.
 test-hooks = []

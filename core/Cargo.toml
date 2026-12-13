@@ -20,6 +20,9 @@ opt-level = 3
 [profile.dev.package.xxhash-rust]
 opt-level = 3
 
+[profile.dev.package.encoding_rs]
+opt-level = 3
+
 [patch.crates-io]
 zune-jpeg = { path = "vendor/zune-jpeg" }
 csv-core = { path = "vendor/csv-core" }
