@@ -625,6 +625,7 @@ for (const [lens, name, text, appended] of [
   const l = await launch({ hooks: true, file: [file, fixture('live-tail-back-other.txt', 'other\n')] })
   const { win } = l
   const back = win.getByRole('tab', { name, exact: true }), host = win.locator(lens === 'Grid' ? '.grid-host' : '.md-scroller')
+  await expect(win.locator('.vl-row .text').first()).toHaveText('other') // the second file has opened, and is the one shown
   await back.click()
   await expect(host).toContainText('first', { timeout: 30_000 })
   await settled(win)
@@ -638,6 +639,67 @@ for (const [lens, name, text, appended] of [
   await expect(grew(win)).toBeVisible()
   await grew(win).getByRole('button', { name: 'Refresh' }).click()
   await expect(host).toContainText('second')
+  await expect(win.locator('.banner')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('a JSON Tree still says the file grew after another tab was shown, before and after a Refresh', async () => {
+  const file = fixture('live-tail-back.json', '{"a":1}\n')
+  const l = await launch({ hooks: true, file: [file, fixture('live-tail-back-json-other.txt', 'other\n')] })
+  const { win } = l
+  const back = win.getByRole('tab', { name: 'live-tail-back.json', exact: true })
+  await expect(win.locator('.vl-row .text').first()).toHaveText('other')
+  await back.click()
+  await expect(win.locator('[data-lens="tree"] .tree-row').first()).toBeVisible({ timeout: 30_000 })
+  await settled(win)
+  for (const appended of ['{"b":2}\n', '{"c":3}\n']) {
+    appendFileSync(file, appended)
+    await expect(grew(win)).toBeVisible()
+    await win.getByRole('tab', { name: 'live-tail-back-json-other.txt', exact: true }).click()
+    await expect(win.locator('.vl-row .text').first()).toHaveText('other')
+    await back.click()
+    await expect(win.locator('[data-lens="tree"] .tree-row').first()).toBeVisible()
+    await expect(grew(win)).toBeVisible()
+    await grew(win).getByRole('button', { name: 'Refresh' }).click()
+    await expect(win.locator('.structured-problem').filter({ hasText: 'unexpected data after the value' })).toBeVisible()
+    await expect(win.locator('.banner')).toHaveCount(0)
+    await settled(win)
+  }
+  expect(l.pageErrors).toEqual([])
+  await finish(l)
+})
+
+test('a Markdown tab left before its first build comes back without the banner once it shows the whole file, and Copy takes all of it', async () => {
+  const file = fixture('live-tail-left-early.md', '# One\n\nfirst\n')
+  const l = await launch({ hooks: true, file: fixture('live-tail-left-early-other.txt', 'other\n') })
+  const { win } = l
+  const clipboard = await recordClipboard(l.app)
+  const other = win.getByRole('tab', { name: 'live-tail-left-early-other.txt', exact: true }), back = win.getByRole('tab', { name: 'live-tail-left-early.md', exact: true })
+  const rendered = win.locator('.md-scroller')
+  await waitOpen(win)
+  await holdReply(win, 'render', 'releaseRender', true)
+  await (await l.app.browserWindow(win)).evaluate((w, path) => w.webContents.send('open-path', path), file)
+  await win.waitForFunction(() => typeof (window as unknown as Record<string, unknown>).releaseRender === 'function')
+  appendFileSync(file, '\nsecond\n')
+  await expect(win.locator('.vl-row .text', { hasText: 'second' })).toBeVisible() // Raw, while the build is out
+  await other.click()
+  await expect(win.locator('.vl-row .text').first()).toHaveText('other')
+  await win.evaluate(() => (window as unknown as Record<string, () => void>).releaseRender!())
+  for (let visit = 0; visit < 2; visit++) {
+    await back.click()
+    await expect(rendered).toContainText('second')
+    if (visit === 0) {
+      await other.click()
+      await expect(win.locator('.vl-row .text').first()).toHaveText('other')
+    }
+  }
+  await settled(win)
+  await rendered.click()
+  await win.keyboard.press('ControlOrMeta+a')
+  await win.keyboard.press('ControlOrMeta+c')
+  await expect(win.locator('.md-copy-status')).toHaveText('Copied source text')
+  expect((await clipboard()).at(-1)).toBe('# One\n\nfirst\n\nsecond\n')
   await expect(win.locator('.banner')).toHaveCount(0)
   expect(l.pageErrors).toEqual([])
   await finish(l)
