@@ -99,7 +99,13 @@ for (const sampleCase of CASES)
         throw new Error(`${stage}: no stable bracketed reservation sample`)
       }
       const stats = () => win.evaluate(() => (window as unknown as { typoseTest: TestHooks }).typoseTest.client.rendered?.() ?? null)
-      const ready = () => expect(win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 120_000 })
+      // Not `toHaveAttribute`: each poll of it that comes too early has Playwright take an accessibility snapshot of the
+      // element. Over a whole document that lays out every block, and its garbage counts against the bound.
+      const until = (selector: string, name: string, value: string) => win.waitForFunction(([selector, name, value]) => {
+        const found = document.querySelectorAll(selector)
+        return found.length === 1 && found[0].getAttribute(name) === value
+      }, [selector, name, value], { timeout: 120_000 })
+      const ready = () => until('.md-scroller', 'data-ready', '1')
       const frames = () => win.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
       await stableSample()
       watching = true
@@ -147,7 +153,7 @@ for (const sampleCase of CASES)
           }, on)
           console.log(`accessibility requested ${on}, native query ${native}, ${Date.now() - requested} ms`)
         }
-        await expect(win.locator('html')).toHaveAttribute('data-a11y', on ? 'on' : 'off', { timeout: 120_000 })
+        await until('html', 'data-a11y', on ? 'on' : 'off')
         await win.locator('.md-scroller').evaluate((el) => el.scrollHeight)
         await frames()
         await stableSample()
@@ -189,7 +195,7 @@ for (const sampleCase of CASES)
             await win.keyboard.press('ControlOrMeta+R')
           }
         }
-        await expect(win.locator('[data-lens="rendered"]')).toHaveAttribute('data-gen', String(gen), { timeout: 120_000 })
+        await until('[data-lens="rendered"]', 'data-gen', String(gen))
         await ready()
         console.log(`Reload generation ${gen} ready after ${Date.now() - requested} ms`)
         const current = (await stats())!
