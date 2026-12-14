@@ -146,7 +146,7 @@ export async function closePackaged(l: PackagedLaunch): Promise<Exit> {
   const closed = await Promise.race([l.exited, new Promise<null>((ok) => setTimeout(() => ok(null), 15_000))])
   clearInterval(resend)
   const lingered = closed ? null : diagnoseLinger(l.pid, l.userData, l.stderr())
-  const meanwhile = lingered ? await exitedMeanwhile(l.exited) : null // then the kill below, through the handle, does nothing
+  const meanwhile = lingered ? await exitedMeanwhile(l.exited, lingered) : null // then the kill below, through the handle, does nothing
   const exit = closed ?? (l.proc.kill('SIGKILL'), await l.exited)
   keepEvidence(l.userData, l.pid, exit, false)
   if (lingered) settleLinger(lingered, meanwhile, l.stderr())
