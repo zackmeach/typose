@@ -23,7 +23,7 @@ A release is a `vX.Y.Z` tag on `main`. Pushing it runs [`release.yml`](../.githu
    - Drop a file, then a folder, from File Explorer onto the window.
    - With Typose open, open a second file from File Explorer through **Open with → Typose**: it opens in the running window.
    - Uninstall it from **Settings → Apps**: Typose leaves Open with.
-9. **Known issues, final.** Add to the entry's `### Known issues`, and to README's known-issues section: the findings step 3 left open, and what steps 5 to 8 found that a user can meet. A change to the notes alone needs no second dry run: the notes PR's own checks pass, and the tag's release run checks the tagged commit before it publishes.
+9. **Known issues, final.** Add to the entry's `### Known issues`: the findings step 3 left open, and what steps 5 to 8 found that a user can meet. README links to that list and repeats only a few of its lines, under Status: change those, and the version in its download links, if they no longer hold. A change to the notes alone needs no second dry run: the notes PR's own checks pass, and the tag's release run checks the tagged commit before it publishes.
 10. Delete the dry run: `gh release delete dry-run/vX.Y.Z --yes --cleanup-tag`.
 
 A release blocker is data loss, a security problem, an app that can't install or launch, a crash or a multi-second freeze on a supported file, or a quiet-machine bound whose failure points at a much larger problem (step 5). Everything else goes in the entry's known issues.

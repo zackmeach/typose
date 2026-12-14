@@ -1,26 +1,45 @@
 # Typose
 
-Typose is a fast, local viewer for files and workspaces relevant for the agentic era.
+**A fast, read-only desktop viewer for the files agents read and write:** Markdown, JSONL sessions, CSV, JSON and YAML, each in a view built for it. Everything stays on your machine: Typose makes no network requests.
 
-It's a read-only desktop viewer for Markdown, text, CSV, TSV, JSON, JSONL, and YAML files on your machine. Open a file directly, browse a folder, or keep related files side by side. Switch to Raw when you need to see the source.
+**[Download Typose 0.2.0 for Windows](https://github.com/zackmeach/typose/releases/download/v0.2.0/Typose-0.2.0-setup.exe)** (x64, pre-release) · [How to install](#install-on-windows) · [All releases](https://github.com/zackmeach/typose/releases) · [Changelog](CHANGELOG.md)
+
+![Typose showing a Markdown report, with a table and a diagram, beside the agent session that wrote it](docs/screenshot.png)
+
+## Why Typose
+
+- **Read an agent session as a conversation.** A Claude Code, Codex CLI or OpenAI chat `.jsonl` file opens as a Transcript: messages under their roles, thinking folded away, and each tool call with its output under it. A file path in a tool call is a link.
+- **Watch a file while it's written.** A log, or the session of an agent that's still running, grows on screen with no reload.
+- **Keep a whole run in one window.** Open a folder, keep files in tabs or side by side, and follow the links between them: a click previews the target, Ctrl+click opens it in a tab, and Shift+click opens it alongside.
+- **See each format as what it is.** Rendered Markdown with tables, math and Mermaid diagrams; a grid for CSV and TSV; a tree for JSON and YAML; rows and a table for JSONL. Raw is one click away in every file.
+- **Open big files.** The Rust core reads a file in pages and indexes it in the background instead of loading it whole. The tests open a 1 GiB file and jump to its last line.
+- **Private and read-only.** Typose never writes to a file it shows, and nothing in it touches the network: no telemetry, no update checks, no web images.
+
+It's open source, under the MIT or Apache 2.0 license.
+
+## What it opens
 
 | File type | What you can do |
 | --- | --- |
-| Markdown | Read rendered Markdown, up to 8 MB a file, with tables, math, Mermaid diagrams, and supported local images. Images on the web aren't loaded: Typose makes no network requests. |
+| Markdown | Read rendered Markdown, up to 8 MB a file, with tables, math, Mermaid diagrams, and supported local images. Images on the web aren't loaded. |
 | CSV and TSV | Browse a grid, choose the delimiter and header behavior, and copy cells or ranges. |
 | JSON and YAML | Expand a tree to inspect keys, values, and nested structures. |
 | JSONL | Browse records by row. Recognized Claude Code sessions, OpenAI chat records and Codex sessions also have a Transcript view. |
 | Plain text | Read, search, and jump to a line in Raw. |
 
-Typose reads files on your machine and leaves the originals untouched. Its Rust core reads large files in pages and indexes them in the background. Raw is the fallback when a richer view reaches a format or memory limit.
+Raw is the fallback when a richer view reaches a format or memory limit: Typose keeps to a memory budget and says so when a view won't fit.
 
 ## Install on Windows
 
-Download `Typose-0.2.0-setup.exe` from the [latest release](https://github.com/zackmeach/typose/releases) and run it. It installs for your Windows account only, with no administrator prompt. A first install also adds Typose to the Start menu and puts a shortcut to it on your desktop.
+1. Download [`Typose-0.2.0-setup.exe`](https://github.com/zackmeach/typose/releases/download/v0.2.0/Typose-0.2.0-setup.exe) and run it.
+2. Windows shows "Windows protected your PC", because Typose [isn't code-signed yet](#typose-isnt-code-signed-yet). Select **More info**, then **Run anyway**.
+3. Open Typose from the Start menu or its desktop shortcut, and drop a file or a folder on the window. Or right-click a file in File Explorer and choose **Open with**, then **Typose**.
+
+It installs for your Windows account only, with no administrator prompt.
 
 The installer adds Typose to **Open with** for Markdown, text, log, CSV, TSV, JSON, JSONL, and YAML files. It never sets Typose as their default app. A file type you've chosen an app for keeps it; for a type you haven't, Windows may open Typose or ask which app to use. To remove Typose, uninstall it in **Settings → Apps → Installed apps**.
 
-To run Typose without installing it, download `Typose-0.2.0-win-x64.zip`, unzip it, and run `Typose.exe`. Keep the files beside it together.
+To run Typose without installing it, download [`Typose-0.2.0-win-x64.zip`](https://github.com/zackmeach/typose/releases/download/v0.2.0/Typose-0.2.0-win-x64.zip), unzip it, and run `Typose.exe`. Keep the files beside it together.
 
 ### Typose isn't code-signed yet
 
@@ -31,63 +50,25 @@ Windows can't confirm who published an unsigned app:
 
 0.2.0 isn't signed either, and no release has a date for signing yet. See the [code signing policy](docs/code-signing-policy.md).
 
-## Systems
+## Status
+
+Typose is a pre-release.
 
 | System | Release | What works |
 | --- | --- | --- |
 | Windows x64 | 0.2.0: installer and zip | Everything in this README |
 | macOS and Linux | Not released yet | Built from source: single files only. Folders, links between local files, and local images in Markdown work on Windows only for now. |
 
-## Known issues in 0.2.0
+The limits you're most likely to meet in 0.2.0:
 
-- On a PC with 8 GB of RAM, a large Markdown file opens as plain text only: its Rendered tab stays off, with "Typose's memory budget is full". How large depends on the length of its paragraphs. In a test, Rendered was on up to the first size and off at the second: paragraphs of about 85 bytes, 1.5 MB and 1.55 MB; 130 bytes, 2 MB and 2.5 MB; 200 bytes, 3.1 MB and 3.2 MB; about 4 KB, 6 MB and 6.5 MB. With 300-byte paragraphs it was still on at 4 MB, the largest size tried.
-- When Typose's memory budget is full, another file won't open ("Typose's memory budget is full. Close a file, then Retry."). Typose doesn't close files to make room.
-- In Rendered Markdown, HTML comments and most HTML tags, such as `<div>` or `<p align="center">`, show as literal text.
-- WebP images, and images over 8 MiB, show a placeholder instead of the picture.
-- Task-list checkboxes (`- [x]`, `- [ ]`) are drawn in faint grey, so done and not-done items are hard to tell apart.
-- Mermaid diagrams:
-  - A diagram too large to draw takes up to 5 seconds to be stopped, and diagrams draw one at a time, so the diagrams after it wait. The window answers meanwhile.
-  - A kanban diagram with a card whose id is its column's, or two columns each holding a card with the other's id, shows its source. Its problem marker's tooltip says "Diagram source kept · a group in it contains itself".
-  - A diagram of 32,768 characters or more shows its source. Its tooltip says "Diagram source kept · rendering budget exceeded", not that the diagram is too long.
-- Links:
-  - `[[Wiki links]]` show as broken and don't open.
-  - `![[...]]` embeds work only for an image file at that exact path; other embeds show a placeholder.
-  - A link to a heading in another file (`other.md#section`) opens that file at its top, not at the heading.
-  - Ctrl+clicking a link to a file that's already open opens it again in a second tab when the link writes its path differently from the tab, for example in another letter case. A tool-call path link always opens a new tab.
-  - A link or image to a file that isn't inside a folder open in the sidebar doesn't open, unless it is a relative one that stays in the folder of a file opened by itself, or below it. Typose says "Not inside an open folder · add its folder to open it".
-  - From a file in a folder open in the sidebar, a relative link or image that leads out of that folder doesn't open, even into another open folder; the message includes "local path escapes the selected folder". Write it as an absolute path (`file:///C:/…`) instead.
-  - A link in a Transcript's messages doesn't open. For a link to a local file the message includes "local links require a Markdown source"; open that file from the folder or with Open file… instead.
-- Quick open searches only the first 3,500 files and subfolders of each open folder (1,500 each when 16 folders are open), so files deep in a large folder may not appear. It also leaves out names Typose can't show, without saying so.
-- You can open at most 16 folders, and the sidebar loads at most 4,096 entries of a top-level folder.
-- A folder you add that is already in the sidebar is listed twice.
-- HTML files open as source text, not as web pages.
-- Each Ctrl+scroll step zooms by 10%, however small the movement, so a touchpad pinch jumps quickly between 50% and 200%.
-- If Reopen closed tab, Back, or opening a file from a folder fails (for example because that file was deleted) just as a YAML file's Tree is being prepared, the YAML file's Tree tab can stay at "Preparing Tree…". Reload the YAML file (Ctrl+R), or select another file's tab, then the YAML file's tab again.
-- If Reopen closed tab, Back, or opening a link or a file from a folder fails just as a Markdown file's images or diagrams, or a transcript's items, are loading, some images can say "Memory budget is full", a diagram or formula can stay as its source text, and transcript items can say the memory budget is exceeded, though memory isn't short. Select another file's tab, then this one again.
-- A file another program is still writing is followed only while it grows at its end. Raw, and a JSONL file's Rows, Table and Transcript, follow it; Grid, Tree and Rendered keep what they built and say "File grew · Refresh". Following stops with "Changed on disk · Reload (Ctrl+R)" when the file is cut shorter, deleted, replaced by another file at its path (as when a log is rotated), rewritten at its old end, or given a new modified time at the same size; press Ctrl+R to read it again. When the memory budget can't hold the growth, the card keeps what it had and says "Can't follow · memory budget is full · Retry". On Windows, a file on a network share (a UNC path, a mapped network drive, or a link to either) isn't checked on the timer: it grows only when Typose next reads from it, for example as you scroll. A file that opened as "Empty file" stays so; press Ctrl+R once it has lines.
-- In a JSONL file's Rows, an expanded last row closes when the file grows, and keyboard focus inside its details is lost.
-- In a JSONL file's Table, a record opened with Inspect record closes when the file grows, if Table is on its last page or the new records add columns, and keyboard focus inside the record moves to its row.
-- In Rows, a JSONL file that another program is still writing can keep showing a record as it was before it was finished, or show newly added lines as blank rows. Press Ctrl+R to read the file again.
-- In Table, while Typose reads records another program has just added to a JSONL file, columns for their new keys can appear late, without the "discovering keys…" note Table shows when a file is first read.
-- When Typose's memory budget is full while it follows a file that another program is writing, "Can't follow · memory budget is full · Retry" can go away by itself while the newest lines are still missing. They show once the file grows again, if the memory budget has room for them by then; if not, the notice comes back.
-- A text file of 1 MiB or less that Typose opens while another program is part-way through writing an accented letter or emoji at its end can be read in the wrong encoding, so its non-English characters show garbled, and it may later stop with "Changed on disk". Press Ctrl+R to read it again.
-- A message about printing, or about the window as a whole, such as "Cannot add folder · …", isn't tied to a tab: it shows on the tab in front until another message replaces it, and doesn't say which file it is about.
-- In Raw, a file whose lines are very long runs of emoji can freeze the window when it first opens: 1.8 seconds on a Core i7-12700K for a test file of 40 lines, each about 30,000 UTF-16 units of emoji, and longer on a slower PC.
-- In Raw with Wrap lines on, after the wrapped width changes on a long file (the reading width, the size of the card, or Wrap lines turned on), Ctrl+End can stop short of the end. Press Ctrl+End again.
-- In Grid, pressing Row while a column sort that started from file order is still running does nothing. Press Row again once the sort has finished to put the rows back in file order.
-- In Rendered Markdown, on a card only a little wider than the reading column plus the Outline, opening the Outline makes the text column narrower and the text rewraps.
-- In Rendered Markdown, a right-click menu stays open after Alt or F10 moves the focus to the menu bar.
-- Printing:
-  - Printed Markdown leaves out images and task checkboxes. Mermaid diagrams do print.
-  - A document printed with Microsoft Print to PDF has no selectable text and is large: 2,000 lines of plain text made a 34-page, 17.7 MB PDF.
-  - A print job over 1,000 pages is refused.
-  - A file that has grown since Grid, Tree or Rendered laid it out isn't printed from them until you press Refresh: printing fails with "Print failed · the file grew since this was laid out · Refresh, then print". From Raw, Rows, Table or Transcript, printing fails with "Print failed · the file grew since this was laid out · try again" if the file grew since Typose last checked it.
-  - After a print, the status line can say "Print dialog closed" though the job goes on to print or save. It does with Microsoft Print to PDF, which asks where to save the file after the print dialog has closed.
-  - Save image as… or Save as image…, chosen while a print is being prepared or sent, is refused with "Saving needs a click or key press on a Typose control" if the print is still going a minute later (its print dialog left open, say). Choose it again once the print is done.
-  - If you switch to another lens or tab while Print is waiting behind a Save as image… or Copy as image that is still drawing a diagram, printing ends with "Print failed · The Markdown print range is no longer available". Print again.
-- Uninstalling Typose while another program, such as a terminal, has Typose's install folder as its current folder takes about 10 seconds longer, with nothing on screen, and leaves the empty folder behind. Delete the folder once that program has let go of it.
+- Typose shows files; it doesn't edit them.
+- HTML inside Markdown shows as literal text, and an HTML file opens as its source.
+- `[[Wiki links]]` aren't followed.
+- WebP images, and images over 8 MiB, show a placeholder.
+- A link or image opens only when its file is inside a folder open in the sidebar, or in the folder of a file you opened by itself.
+- On a PC with 8 GB of RAM, a Markdown file of a few megabytes may open in Raw only.
 
-[`CHANGELOG.md`](CHANGELOG.md) lists what each release changed.
+The changelog has the [full list of known issues](CHANGELOG.md#known-issues) and what each release changed.
 
 ## Build from source
 
