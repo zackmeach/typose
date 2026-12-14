@@ -364,6 +364,11 @@ test('Copy image while a Reopen is out says it waits, and nothing of a full budg
   await expect(win.locator('.card-name')).toHaveText('handoff-image-again.txt')
   await frames(win)
   await expect(win.locator('.banner')).toHaveCount(0)
+  // The dropped copy no longer waits, and its own tab doesn't say it does.
+  await win.getByRole('tab', { name: 'handoff-image.md', exact: true }).click()
+  await waitRendered(win)
+  await frames(win)
+  await expect(win.locator('.banner')).toHaveCount(0)
   expect(l.pageErrors).toEqual([])
 })
 

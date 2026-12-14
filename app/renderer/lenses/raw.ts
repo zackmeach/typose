@@ -382,6 +382,7 @@ export class RawLens {
     if (this.stopped) return
     this.yielded = false
     this.sizedTo = ''
+    this.sizedRows = 0 // always asks: what was asked for in a hand-off's freeze was refused, whatever Raw then kept
     this.sizeCache()
   }
 

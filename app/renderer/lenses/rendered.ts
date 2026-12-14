@@ -573,8 +573,8 @@ export class RenderedLens {
       if (waits) this.options.notice('Waiting for a file to open…')
       const granted = await owner?.reserveCopy(generation, bytes)
       dropped = !!owner && !owner.current(generation)
-      if (dropped) throw DROPPED
       if (waits) this.options.notice('')
+      if (dropped) throw DROPPED
       if (!granted) throw new Error('the memory budget is full')
       return work()
     }, async () => { if (!dropped) await owner?.reserveCopy(generation, 0) })
