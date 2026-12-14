@@ -248,7 +248,8 @@ export class GridLens {
       this.valid(ref) && this.order?.id === order.id && owner?.current(generation) !== false
     if (!owner || !order || !current() || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end > this.rowCount ||
       (end - start) * this.columnCount > 30_000) throw new Error('The Grid print range is unavailable or too large')
-    if (!await owner.reserveCopy(generation, 512 << 10)) throw new Error('Print is unavailable · the memory budget is full')
+    const reserve = owner.printCharge(generation)
+    if (!await reserve(512 << 10)) throw new Error('Print is unavailable · the memory budget is full')
     let retained = true
     try {
       const children: PrintNode[] = []
@@ -261,7 +262,7 @@ export class GridLens {
         while (true) {
           bytes += utf8ByteLength(cell.text)
           cells++
-          if (bytes > MAX_PRINT_BYTES || cells > 30_000 || !await owner.reserveCopy(generation, (512 << 10) + bytes * 4 + cells * 96))
+          if (bytes > MAX_PRINT_BYTES || cells > 30_000 || !await reserve((512 << 10) + bytes * 4 + cells * 96))
             throw new Error('The selected Grid range exceeds the bounded print budget')
           parts.push(cell.text)
           if (!cell.next) break
@@ -298,16 +299,16 @@ export class GridLens {
       const blocks: PrintNode[] = [{ tag: 'table', children }]
       const serialized = JSON.stringify(blocks)
       const serializedBytes = utf8ByteLength(serialized)
-      if (!current() || serializedBytes > MAX_PRINT_BYTES || !await owner.reserveCopy(generation, (512 << 10) + bytes * 4 + serializedBytes * 2 + cells * 96))
+      if (!current() || serializedBytes > MAX_PRINT_BYTES || !await reserve((512 << 10) + bytes * 4 + serializedBytes * 2 + cells * 96))
         throw new Error('The selected Grid range exceeds the bounded print budget')
       retained = false
       let released = false
       return {
         blocks, pages: Math.ceil((end - start) / PRINT_LINES_PER_PAGE),
         verify: async checkSignal => !checkSignal.aborted && current() && !!this.opened.view && await this.core.call('sourceVerify', { view: this.opened.view, start: 0, end: this.opened.size }, checkSignal),
-        release: async () => { if (released) return; released = true; await owner.reserveCopy(generation, 0) }
+        release: async () => { if (released) return; released = true; await reserve(0) }
       }
-    } finally { if (retained) await owner.reserveCopy(generation, 0) }
+    } finally { if (retained) await reserve(0) }
   }
   setLineCount(_lines: number): void { this.request() }
   indexDone(): void { this.request() }
@@ -356,7 +357,7 @@ export class GridLens {
       if (!this.options.budget) { this.message('Grid is unavailable · its view budget is missing. Open in Raw.'); return }
       const bytes = this.gridBytes()
       const granted = await this.options.budget.reserveGrid(this.opened.gen, bytes)
-      // A hand-off froze the budget, not the ledger: no message, and nothing is laid out on the refused share.
+      // This generation's budget is gone, not full: no message, and nothing is laid out on the refused share.
       if (!this.valid() || !granted && this.options.budget.frozen(this.opened.gen)) return
       if (!granted) { this.message('Grid is unavailable · the viewport exceeds the memory budget. Open in Raw.'); return }
       this.reserved = bytes

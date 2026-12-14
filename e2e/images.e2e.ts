@@ -318,7 +318,7 @@ test('an image request rechecks its Markdown source and raises the source-change
   await finish(l)
 })
 
-for (const method of ['reload', 'openLocal'] as const) test(`${method} freezes late image growth before taking its retired allowance`, async () => {
+for (const [method, fails] of [['reload', false], ['openLocal', false], ['openLocal', true]] as const) test(`${method}${fails ? ' that fails' : ''} freezes late image growth before taking its retired allowance`, async () => {
   test.skip(process.platform !== 'win32', 'local capability backend is currently Windows-only')
   fixture(`image-handoff-${method}.png`, imagePng(128, 128))
   fixture(`image-handoff-${method}-target.md`, '# Navigation target\n')
@@ -326,13 +326,13 @@ for (const method of ['reload', 'openLocal'] as const) test(`${method} freezes l
   const l = await launch({ hooks: true })
   const { win } = l
   await expect(win.getByRole('button', { name: /^Open file…/ })).toBeVisible()
-  await win.evaluate((heldMethod) => {
+  await win.evaluate(([heldMethod, fails]) => {
     const core = (window as unknown as { typoseTest: TestHooks }).typoseTest.core
     const call = core.call.bind(core)
     const state = { first: true, chunks: 0, image: undefined as (() => void) | undefined, handoff: undefined as (() => void) | undefined }
     ;(window as unknown as { imageHandoff: typeof state }).imageHandoff = state
     core.call = async (method, params) => {
-      if (method === heldMethod) await new Promise<void>((done) => { state.handoff = done })
+      if (method === heldMethod) await new Promise<void>((done, fail) => { state.handoff = fails ? () => fail(new Error('The file is gone')) : done })
       if (method === 'imageChunk') state.chunks++
       const reply = await call(method, params)
       if (method === 'prepareImage' && state.first) {
@@ -341,7 +341,7 @@ for (const method of ['reload', 'openLocal'] as const) test(`${method} freezes l
       }
       return reply
     }
-  }, method)
+  }, [method, fails] as const)
   await open(l, source)
   await waitRendered(win)
   await expect.poll(() => win.evaluate(() => typeof (window as unknown as { imageHandoff: { image?: () => void } }).imageHandoff.image)).toBe('function')
@@ -349,11 +349,12 @@ for (const method of ['reload', 'openLocal'] as const) test(`${method} freezes l
   else await win.getByRole('link', { name: 'Next', exact: true }).click({ modifiers: ['Control'] })
   await expect.poll(() => win.evaluate(() => typeof (window as unknown as { imageHandoff: { handoff?: () => void } }).imageHandoff.handoff)).toBe('function')
   await win.evaluate(() => (window as unknown as { imageHandoff: { image: () => void } }).imageHandoff.image())
-  await expect(win.locator('.tp-img')).toContainText('Memory budget is full')
+  await debugStats(win) // a round trip to the core: an image given its memory has asked for its first bytes by now
+  await expect(win.locator('.tp-img')).toHaveText('Late image · Image not loaded')
   expect(await win.evaluate(() => (window as unknown as { imageHandoff: { chunks: number } }).imageHandoff.chunks)).toBe(0)
   await win.evaluate(() => (window as unknown as { imageHandoff: { handoff: () => void } }).imageHandoff.handoff())
   await waitRendered(win)
-  if (method === 'reload') await expect(win.getByRole('img', { name: 'Late image', exact: true })).toBeVisible()
+  if (method === 'reload' || fails) await expect(win.getByRole('img', { name: 'Late image', exact: true })).toBeVisible()
   else await expect(win.getByRole('heading', { name: 'Navigation target', exact: true })).toBeVisible()
   expect(l.pageErrors).toEqual([])
   await finish(l)

@@ -2,7 +2,8 @@
 // A share that tab asks for meanwhile is refused by the freeze, not by the ledger: no memory-budget message says it was.
 import { type Page, expect } from '@playwright/test'
 import { rmSync } from 'node:fs'
-import { type Launched, debugStats, expectInfo, fixture, launch, test, waitOpen, waitRendered } from './app'
+import { type Launched, debugStats, expectInfo, fixture, launch, recordClipboard, test, waitOpen, waitRendered } from './app'
+import { imagePng } from './image-fixtures'
 
 const ROWS = Array.from({ length: 60 }, (_, i) => JSON.stringify({ ts: '2026-11-01T09:00:00.000Z', type: 'info', msg: `entry ${i + 1}` })).join('\n') + '\n'
 const send = async (l: Launched, channel: 'open-path' | 'command', value: string) =>
@@ -226,6 +227,25 @@ test('Rendered that a failed hand-off froze finishes its build, and its tab show
   expect(l.pageErrors).toEqual([])
 })
 
+test('a YAML Tree that asks for its memory while a Reopen is out appears once that Reopen fails', async () => {
+  const l = await launch({ hooks: true })
+  const { win } = l
+  await closedAndDeleted(l, 'handoff-gone-yaml.txt')
+  // The file's first share is held, so the Tree's is still undecided when Reopen freezes the budget.
+  await hold(win, 'reserve', 'releaseReserve')
+  await send(l, 'open-path', fixture('handoff-tree.yaml', 'title: Handoff\nitems:\n  - one\n'))
+  await held(win, 'releaseReserve')
+  await hold(win, 'open', 'releaseOpen')
+  await send(l, 'command', 'reopen-tab')
+  await held(win, 'releaseOpen')
+  await release(win, 'releaseReserve')
+  await frames(win)
+  await release(win, 'releaseOpen')
+  await expect(win.locator('.banner')).toContainText('Cannot reopen')
+  await expect(win.locator('[data-lens="tree"]')).toBeVisible({ timeout: 10_000 })
+  expect(l.pageErrors).toEqual([])
+})
+
 test('a Reopen that fails during a Reload leaves the Reload\'s freeze on: nothing is granted or rendered until it lands', async () => {
   const l = await launch({ hooks: true })
   const { win } = l
@@ -265,5 +285,104 @@ test('a Reopen that fails during a Reload leaves the Reload\'s freeze on: nothin
   await expect(win.locator('.jsonl-entry').first()).toBeVisible()
   expect(await viewBytes(win) - raw).toBeGreaterThanOrEqual(32 << 20)
   expect(await win.locator('.structured-problem').allTextContents()).toEqual([])
+  expect(l.pageErrors).toEqual([])
+})
+
+test('a card close that is refused while the card\'s Reopen is out leaves the card free once the Reopen lands', async () => {
+  const again = fixture('handoff-close-again.txt', 'Opened again\n')
+  const l = await launch({ file: fixture('handoff-close-kept.txt', 'Kept\n'), hooks: true })
+  const { win } = l
+  await expect(win.locator('.card-name')).toHaveText('handoff-close-kept.txt')
+  await send(l, 'command', 'split-right')
+  const right = win.getByRole('region', { name: 'Reader card 2', exact: true })
+  const closeTab = right.getByRole('button', { name: 'Close handoff-close-again.txt', exact: true })
+  await expect(right).toHaveAttribute('data-focused', 'true')
+  await send(l, 'open-path', again)
+  await expect(right.locator('.card-name')).toHaveText('handoff-close-again.txt')
+  await closeTab.click()
+  await expect(right.locator('.card-name')).toHaveText('handoff-close-kept.txt')
+  // The core has opened the file again; its answer waits in the page, and the card is busy until it lands.
+  await hold(win, 'open', 'releaseOpen')
+  await send(l, 'command', 'reopen-tab')
+  await held(win, 'releaseOpen')
+  // No room for what closing the card charges, and that refusal waits until the Reopen has landed.
+  const { ledger } = await debugStats(win)
+  await debugStats(win, { limit: ledger.used + 1 })
+  await hold(win, 'reserveWorkspace', 'releaseCharge')
+  await right.getByRole('button', { name: 'Close card', exact: true }).click()
+  await held(win, 'releaseCharge')
+  await release(win, 'releaseOpen')
+  await expect(right.locator('.card-name')).toHaveText('handoff-close-again.txt')
+  await release(win, 'releaseCharge')
+  await expect(win.locator('.banner').first()).toHaveText("Cannot open the view · Typose's memory budget is full")
+  await debugStats(win, { limit: ledger.limit })
+  // A busy card closes no tab, and the window saves no session.
+  await closeTab.click()
+  await expect(right.locator('.card-name')).toHaveText('handoff-close-kept.txt')
+  expect(l.pageErrors).toEqual([])
+})
+
+test('Ctrl+C in Rows while a Reopen is out says the copy is being prepared, and copies once that Reopen fails', async () => {
+  const l = await launch({ hooks: true })
+  const { win } = l
+  const clipboard = await recordClipboard(l.app)
+  await closedAndDeleted(l, 'handoff-gone-copy.txt')
+  await send(l, 'open-path', fixture('handoff-copy.jsonl', '{"place":"North"}\n{"place":"South"}\n'))
+  await win.locator('.jsonl-row').filter({ hasText: 'North' }).click({ timeout: 30_000 })
+  await hold(win, 'open', 'releaseOpen')
+  await send(l, 'command', 'reopen-tab')
+  await held(win, 'releaseOpen')
+  await win.keyboard.press('ControlOrMeta+c')
+  await expect(win.locator('.banner')).toHaveText('Preparing copy…')
+  expect(await clipboard()).toEqual([])
+  await release(win, 'releaseOpen')
+  await expect.poll(async () => (await clipboard()).at(-1)).toBe('{"place":"North"}\n')
+  await expect(win.locator('.banner')).toContainText('Cannot reopen')
+  expect(l.pageErrors).toEqual([])
+})
+
+test('Copy image while a Reopen is out says it waits, and nothing of a full budget once the new file shows', async () => {
+  const again = fixture('handoff-image-again.txt', 'Opened again\n')
+  const l = await launch({ hooks: true, file: again })
+  const { win } = l
+  await waitOpen(win)
+  await win.getByRole('button', { name: 'Close handoff-image-again.txt', exact: true }).click()
+  await expect(win.getByRole('button', { name: /^Open file…/ })).toBeVisible() // an open sent while the tab closes is refused
+  await send(l, 'open-path', fixture('handoff-image.md', `# Image\n\n![Pixel](data:image/png;base64,${imagePng(24, 12).toString('base64')})\n`))
+  await waitRendered(win)
+  const image = win.getByRole('img', { name: 'Pixel', exact: true })
+  await expect(image).toHaveAttribute('src', /^blob:/)
+  // The write waits for its PNG, as the system clipboard's does, and never reaches it.
+  await win.evaluate(() => { navigator.clipboard.write = async (items: ClipboardItem[]) => { await items[0].getType('image/png') } })
+  await hold(win, 'open', 'releaseOpen')
+  await send(l, 'command', 'reopen-tab')
+  await held(win, 'releaseOpen')
+  await image.click({ button: 'right' })
+  await win.getByRole('menuitem', { name: 'Copy image', exact: true }).click()
+  await expect(win.locator('.banner')).toHaveText('Waiting for a file to open…')
+  await release(win, 'releaseOpen')
+  await expect(win.locator('.card-name')).toHaveText('handoff-image-again.txt')
+  await frames(win)
+  await expect(win.locator('.banner')).toHaveCount(0)
+  // The dropped copy no longer waits, and its own tab doesn't say it does.
+  await win.getByRole('tab', { name: 'handoff-image.md', exact: true }).click()
+  await waitRendered(win)
+  await frames(win)
+  await expect(win.locator('.banner')).toHaveCount(0)
+  expect(l.pageErrors).toEqual([])
+})
+
+test('a print asked for while a Reload is out says it was cancelled once the new version shows, not that memory is full', async () => {
+  const l = await launch({ hooks: true, file: fixture('handoff-print.txt', 'One\nTwo\n'), env: { TYPOSE_TEST_PRINT: '1' } })
+  const { win } = l
+  await waitOpen(win)
+  await hold(win, 'reload', 'releaseReload')
+  await send(l, 'command', 'reload')
+  await held(win, 'releaseReload')
+  await send(l, 'command', 'print')
+  await win.getByRole('button', { name: 'Continue to print…' }).click()
+  await frames(win)
+  await release(win, 'releaseReload')
+  await expect(win.locator('.banner')).toHaveText('Print cancelled · what it was printing is no longer on screen')
   expect(l.pageErrors).toEqual([])
 })

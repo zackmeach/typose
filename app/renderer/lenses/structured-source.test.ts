@@ -36,9 +36,22 @@ it('waits out a hand-off that froze the model floor: no lock, no worker and no c
   void pending.then(settled, settled)
   await new Promise(done => setTimeout(done, 0))
   expect(settled).not.toHaveBeenCalled()
-  abort.abort()
+  budget.invalidate(); abort.abort() // as `leave`, then the display's cleanup
   await expect(pending).rejects.toThrow('Cancelled')
   expect(WorkerStub.created).toBe(0); expect(budget.snapshot().total).toBe(10)
+})
+it('a Tree asked for while a hand-off that then fails froze the budget is built once it ends', async () => {
+  vi.stubGlobal('Worker', WorkerStub)
+  const budget = new LensBudget({ call: async () => true }, 1, 1, 1, 10, 10)
+  const core = { call: async (method: string) => method === 'sourceBytes' ? new TextEncoder().encode('a: 1') : true } as unknown as CoreClient
+  const plan = budget.reloadReservation(10)
+  let status = 'Preparing Tree…'
+  void prepareStructured(core, opened(), budget, new AbortController().signal).then(source => { status = source.info.status })
+  await new Promise(done => setTimeout(done, 0))
+  expect([status, WorkerStub.created]).toEqual(['Preparing Tree…', 0])
+  budget.cancelTransition(plan)
+  await vi.waitFor(() => expect(status).toBe('ready'))
+  expect(budget.snapshot().total).toBe(10 + (64 << 20) + 4 * 128)
 })
 it('adds the worker model and UI floors, then releases the worker floor on disposal', async () => {
   vi.stubGlobal('Worker', WorkerStub)

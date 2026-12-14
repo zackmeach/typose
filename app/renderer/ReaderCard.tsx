@@ -241,7 +241,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     if (!plan || !active?.printRange || !plan.indexed || printAbort.current) return
     const range = selectedPrintRange(plan)
     if (!range || range.pages > 50 && !printConfirmed) return
-    const controller = new AbortController()
+    const controller = new AbortController(), printing = live.current
     printAbort.current = controller
     setPrintBusy(true)
     let payload: PrintPayload | undefined
@@ -269,7 +269,9 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       closePrint()
     } catch (error) {
       if (controller.signal.aborted) return
-      shared.notice(error instanceof Error ? `Print failed · ${error.message}` : 'Print failed')
+      const reason = error instanceof Error ? `Print failed · ${error.message}` : 'Print failed'
+      // Its document was replaced meanwhile: whatever refused the print, that is why, and the notice shows over the new one.
+      shared.notice(live.current === printing ? reason : 'Print cancelled · what it was printing is no longer on screen')
       closePrint()
     } finally {
       try { await payload?.release() }
@@ -342,7 +344,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     retiredRendered.current = Math.max(retiredRendered.current, snapshot.rendered + snapshot.grid + (snapshot.search ?? 0) + (snapshot.copy ?? 0) + (snapshot.model ?? 0), owner.retiredTreeMax)
     owner.invalidate()
   }
-  /** Ends a hand-off's freeze. If that thaws the budget (the hand-off failed), the lens on screen asks again for what it refused. */
+  /** Ends a hand-off's freeze. If that thaws the budget (the hand-off failed), the lens on screen sizes itself again. */
   const thaw = (owner: LensBudget | null, plan: ReloadReservation | undefined) => {
     if (!owner || !plan) return
     owner.cancelTransition(plan)
@@ -496,7 +498,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         }
         const held = await holdRendered(opened, build)
         if (!alive) return
-        // Kept for a hand-off's freeze (holdRendered): Rendered can be chosen once a failed hand-off thaws the budget.
+        // Kept: another call holds Rendered's share, or this generation went while it waited (holdRendered).
         if (held === 'stale') { setCard((c) => (c.kind === 'open' && c.opened === opened ? { ...c, build, rendering: false } : c)); return }
         // Raw may have moved while the reservation was in flight. Only an explicit Rendered choice overrides that.
         if (picked.current === 'raw' || (picked.current !== 'rendered' && lens.current?.readerMoved())) {
@@ -675,8 +677,8 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
 
   /**
    * Reserve Rendered's charge on the one lens holder (plan §2.2) before any block is appended. Refused, the caller
-   * keeps Raw. `stale` when this document was replaced while the call was out, or a hand-off froze the budget: that
-   * refusal isn't the ledger's, so Rendered isn't turned off.
+   * keeps Raw. `stale` when this document was replaced while the call was out: that refusal isn't the ledger's, so
+   * Rendered isn't turned off.
    */
   async function holdRendered(opened: Opened, build: MdBuild): Promise<'ok' | 'memory' | 'stale'> {
     if (holding.current === opened) return 'stale'
@@ -1723,8 +1725,8 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         return { bytes: Math.max(bytes, plan?.bytes ?? 0), cancel: () => {
           if (plan) owner?.cancelTransition(plan)
           lens.current?.resumeReservation()
-          navigating.current = wasNavigating
-          setNavigationBusy(wasNavigating)
+          // A card that was busy already is freed by the open that made it so, which may have ended by now.
+          if (!wasNavigating) { navigating.current = false; setNavigationBusy(false) }
         } }
       },
       resume: async () => {

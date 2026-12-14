@@ -1,7 +1,7 @@
 import { type Locator, type Page, expect } from '@playwright/test'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { FIXTURES, assertNetLog, axe, debugStats, expectInfo, finish, fixture, launch, test, waitIndexed, waitOpen } from './app'
+import { FIXTURES, assertNetLog, axe, debugStats, expectInfo, finish, fixture, launch, recordClipboard, test, waitIndexed, waitOpen } from './app'
 
 type PrintApi = {
   typose: { printDocument(title: string, blocks: unknown[], pages: number, confirmed: boolean): Promise<{ kind: string; pages?: number; reason?: string }> }
@@ -193,6 +193,43 @@ for (const [how, start] of [
     // The print was cancelled, not sent: no notice of a job or a failure follows the answer.
     await l.win.waitForTimeout(500)
     await expect(card.locator('.banner')).toHaveCount(0)
+    expect(l.pageErrors).toEqual([])
+    await finish(l)
+  })
+}
+
+// The sheet keeps Tab, not Ctrl+C. The copy gives back its own charge, and leaves the print's. Raw prints as Rows does; it
+// isn't here because its own share moves too: the copy's notice makes the card shorter.
+for (const [lens, name, content, copied] of [
+  ['Rows', 'print-copy.jsonl', '{"place":"North"}\n{"place":"South"}\n', '{"place":"North"}\n'],
+  ['Grid', 'print-copy.csv', 'place,count\nNorth,10\nSouth,20\n', 'North']
+] as const) {
+  test(`${lens}: Ctrl+C while a print is prepared copies, and the print keeps its charge`, async () => {
+    const l = await launch({ file: fixture(name, content), hooks: true, env: { TYPOSE_TEST_PRINT: '1' } })
+    const clipboard = await recordClipboard(l.app)
+    const card = l.win.getByRole('region', { name: 'Reader card 1' })
+    if (lens === 'Rows') await card.locator('.jsonl-row').filter({ hasText: 'North' }).click({ timeout: 30_000 })
+    else {
+      await expect(card.getByRole('grid', { name: 'CSV grid' })).toHaveAttribute('data-ready', '1', { timeout: 60_000 })
+      await card.getByRole('gridcell', { name: 'North', exact: true }).click()
+    }
+    await holdAsks(l.win)
+    await expect.poll(() => asked(l.win)).toBeGreaterThan(0) // the follow timer's ask is parked: only print's counts below
+    const charged = async () => (await debugStats(l.win)).ledger.rendererCache
+    const before = await charged(), asks = await asked(l.win)
+    await (await l.app.browserWindow(l.win)).evaluate(w => w.webContents.send('command', 'print'))
+    const sheet = card.getByRole('dialog', { name: `Print ${name}` })
+    await sheet.getByRole('button', { name: 'Continue to print…' }).click()
+    await expect.poll(() => asked(l.win)).toBeGreaterThan(asks) // its document is built and charged
+    await expect(sheet).toBeFocused()
+    const printing = await charged()
+    expect(printing).toBeGreaterThan(before)
+    await l.win.keyboard.press('ControlOrMeta+c')
+    await expect.poll(async () => (await clipboard()).at(-1)).toBe(copied)
+    await expect.poll(charged).toBe(printing)
+    await letThrough(l.win)
+    await expect(card.getByRole('status').filter({ hasText: 'Print job sent' })).toBeVisible({ timeout: 30_000 })
+    await expect.poll(charged).toBe(before)
     expect(l.pageErrors).toEqual([])
     await finish(l)
   })

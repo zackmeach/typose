@@ -561,15 +561,21 @@ export class RenderedLens {
 
   /** `work` held in the lens's copy queue, `bytes` of transient memory charged to the copy share until it settles: one
    *  copy share, so a source copy, a print and this never overlap. A selection's cancel (a scroll, a key) doesn't drop it.
-   *  One whose lens was disposed (its tab switched away from or closed) before its turn ends there, rejecting with
-   *  `DROPPED`, without reserving or releasing anything. */
+   *  One whose lens was disposed (its tab switched away from or closed) before its turn, or whose document was replaced
+   *  while it waited for a hand-off, ends there, rejecting with `DROPPED`, without reserving or releasing anything. */
   private transient<T>(bytes: number, work: () => Promise<T>): Promise<T> {
     const owner = this.options.budget, generation = this.opened.gen
     let dropped = false
     return this.copies.hold(async () => {
       dropped = this.disposed
       if (dropped) throw DROPPED
-      if (!owner || !await owner.reserveCopy(generation, bytes)) throw new Error('the memory budget is full')
+      const waits = owner?.frozen(generation)
+      if (waits) this.options.notice('Waiting for a file to open…')
+      const granted = await owner?.reserveCopy(generation, bytes)
+      dropped = !!owner && !owner.current(generation)
+      if (waits) this.options.notice('')
+      if (dropped) throw DROPPED
+      if (!granted) throw new Error('the memory budget is full')
       return work()
     }, async () => { if (!dropped) await owner?.reserveCopy(generation, 0) })
   }

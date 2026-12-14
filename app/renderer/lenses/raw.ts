@@ -382,6 +382,7 @@ export class RawLens {
     if (this.stopped) return
     this.yielded = false
     this.sizedTo = ''
+    this.sizedRows = 0 // always asks: what was asked for in a hand-off's freeze was refused, whatever Raw then kept
     this.sizeCache()
   }
 
@@ -847,14 +848,15 @@ export class RawLens {
   }
 }
 
-/** Raw's and Structured's print: source lines `start` to `end` as one decoded text block, charged stepwise to the copy share. */
+/** Raw's and Structured's print: source lines `start` to `end` as one decoded text block, charged stepwise as its own (`printCharge`). */
 export async function printLines(core: CoreClient, opened: Opened, owner: LensBudget | null | undefined, start: number, end: number, lines: number,
   live: () => boolean, signal: AbortSignal): Promise<PrintPayload> {
   const generation = opened.gen, view = opened.view
   const current = () => !signal.aborted && live() && !!view && owner?.current(generation) !== false
   if (!view || !owner || !current() || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end > lines)
     throw new Error('The print range is no longer available')
-  if (!await owner.reserveCopy(generation, 512 << 10)) throw new Error('Print is unavailable · the memory budget is full')
+  const reserve = owner.printCharge(generation)
+  if (!await reserve(512 << 10)) throw new Error('Print is unavailable · the memory budget is full')
   let retained = true
   try {
     const span = await core.call('sourceLineRange', { view, startLine: start, count: end - start }, signal)
@@ -865,14 +867,14 @@ export async function printLines(core: CoreClient, opened: Opened, owner: LensBu
       if (!current()) throw new Error('The print job was cancelled or the source changed')
       const count = Math.min(64 << 10, span.end - offset)
       const nextCharge = (512 << 10) + (inputBytes + count) * 2 + outputBytes * 4
-      if (nextCharge > charged && !await owner.reserveCopy(generation, nextCharge)) throw new Error('Print is unavailable · the memory budget is full')
+      if (nextCharge > charged && !await reserve(nextCharge)) throw new Error('Print is unavailable · the memory budget is full')
       charged = Math.max(charged, nextCharge)
       const bytes = await core.call('sourceBytes', { view, start: offset, count }, signal)
       if (!current() || bytes.length !== count) throw new Error('The print source changed while reading')
       const chunk = decoder.decode(bytes, { stream: true })
       inputBytes += bytes.length
       outputBytes += utf8ByteLength(chunk)
-      if (outputBytes > MAX_PRINT_BYTES) throw new Error('The selected print range exceeds the 8 MiB document limit')
+      if (outputBytes > MAX_PRINT_BYTES) throw new Error('The selected print range exceeds the 32 MiB document limit')
       parts.push(chunk)
       offset += count
     }
@@ -882,7 +884,7 @@ export async function printLines(core: CoreClient, opened: Opened, owner: LensBu
     parts.push(tail)
     const text = parts.join('')
     const jsonBytes = utf8ByteLength(JSON.stringify(text))
-    if (jsonBytes > MAX_PRINT_BYTES || !await owner.reserveCopy(generation, (512 << 10) + inputBytes * 2 + outputBytes * 4 + jsonBytes * 2))
+    if (jsonBytes > MAX_PRINT_BYTES || !await reserve((512 << 10) + inputBytes * 2 + outputBytes * 4 + jsonBytes * 2))
       throw new Error('Print is unavailable · the memory budget is full')
     retained = false
     let released = false
@@ -890,9 +892,9 @@ export async function printLines(core: CoreClient, opened: Opened, owner: LensBu
       blocks: [{ tag: 'pre', children: [{ text }] }],
       pages: Math.ceil((end - start) / PRINT_LINES_PER_PAGE),
       verify: async checkSignal => !checkSignal.aborted && current() && await core.call('sourceVerify', { view, start: span.start, end: span.end }, checkSignal),
-      release: async () => { if (released) return; released = true; await owner.reserveCopy(generation, 0) }
+      release: async () => { if (released) return; released = true; await reserve(0) }
     }
   } finally {
-    if (retained) await owner.reserveCopy(generation, 0)
+    if (retained) await reserve(0)
   }
 }

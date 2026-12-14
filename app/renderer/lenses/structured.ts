@@ -51,8 +51,6 @@ export class StructuredLens {
   private stopped = false
   /** The grid share is granted. Nothing renders before it is. */
   private paid = false
-  /** A hand-off's freeze refused the grid share: `resumeReservation`, when a failed hand-off thaws, starts again. */
-  private waiting = false
   private moved = false
   private line = 0
   private lines: number
@@ -124,8 +122,8 @@ export class StructuredLens {
   private async start(at: number): Promise<void> {
     try {
       const granted = await this.options.budget?.reserveGrid(this.opened.gen, 32 << 20)
-      // A hand-off froze the budget, not the ledger: this lens goes with the hand-off, or starts again if it fails.
-      if (this.stopped || !granted && this.options.budget?.frozen(this.opened.gen)) { this.waiting = !this.stopped; return }
+      // A hand-off replaced this generation while the share waited: this lens goes with it.
+      if (this.stopped || !granted && this.options.budget?.frozen(this.opened.gen)) return
       if (!granted) throw new Error('Structured view unavailable · memory budget is full')
       this.paid = true
       if (this.mode === 'tree') {
@@ -542,8 +540,16 @@ export class StructuredLens {
     if (!token) { this.options.notice('Copy unavailable · use Ctrl+C or a Copy action in the reader'); return false }
     const view = this.opened.view, owner = this.options.budget
     if (!view || !owner || this.stopped) { window.typose.cancelClipboardWrite(token); return false }
-    try { return await this.copies.run(token, (current, signal) => copySourceSpan({ valid: () => current() && !this.stopped && owner.current(this.opened.gen), reserve: bytes => owner.reserveCopy(this.opened.gen, bytes), read: (start, count, check) => this.core.call('sourceBytes', { view, start, count }, check), verify: check => this.core.call('sourceVerify', { view, ...span }, check), confirm: async bytes => window.confirm(`Copy ${bytes.toLocaleString()} bytes?`), write: text => window.typose.writeClipboardText(text, token), cancelWrite: () => window.typose.cancelClipboardWrite(token), status: this.options.notice }, span.start, span.end, this.opened.encoding, signal), async () => { await owner.reserveCopy(this.opened.gen, 0) }) }
-    catch (error) { this.error(error); return false }
+    // A copy that is done at once says nothing here. One asked for during a hand-off, which waits for its end, does.
+    const waits = owner.frozen(this.opened.gen)
+    try {
+      return await this.copies.run(token, async (current, signal) => {
+        if (waits) this.options.notice('Preparing copy…')
+        const copied = await copySourceSpan({ valid: () => current() && !this.stopped && owner.current(this.opened.gen), reserve: bytes => owner.reserveCopy(this.opened.gen, bytes), read: (start, count, check) => this.core.call('sourceBytes', { view, start, count }, check), verify: check => this.core.call('sourceVerify', { view, ...span }, check), confirm: async bytes => window.confirm(`Copy ${bytes.toLocaleString()} bytes?`), write: text => window.typose.writeClipboardText(text, token), cancelWrite: () => window.typose.cancelClipboardWrite(token), status: this.options.notice }, span.start, span.end, this.opened.encoding, signal)
+        if (waits && copied) this.options.notice('Copied source text')
+        return copied
+      }, async () => { await owner.reserveCopy(this.opened.gen, 0) })
+    } catch (error) { this.error(error); return false }
   }
   private reveal(line: number, offset?: number): void {
     this.line = line
@@ -588,7 +594,7 @@ export class StructuredLens {
   }
   freeze(): void { this.stopped = true; this.abort.abort(); this.copies.cancel(); this.find.freeze('source changed') }
   yieldReservation(): void { this.copies.cancel() }
-  resumeReservation(): void { if (this.waiting && !this.stopped) { this.waiting = false; void this.start(this.options.atLine ?? 0) } }
+  resumeReservation(): void {} // a share asked for in a freeze is granted or refused when it ends (`LensBudget`)
   dispose(): void { this.stopped = true; cancelAnimationFrame(this.frame); this.resize?.disconnect(); this.unsubscribe?.(); this.abort.abort(); this.copies.cancel(); this.find.destroy(); this.context?.remove(); this.element.remove(); if (this.transcript) { this.transcript.dispose(); this.source.showing?.(false); void this.options.budget?.reserveRendered(this.opened.gen, 0) } }
   printPlan(): PrintPlan { const pages = Math.ceil(this.lines / PRINT_LINES_PER_PAGE); return { unit: 'line', total: this.lines, current: this.line, indexed: this.indexed, totalPages: pages, allFits: pages <= MAX_PRINT_PAGES && this.opened.size <= MAX_PRINT_BYTES } }
   printRange(start: number, end: number, signal: AbortSignal): Promise<PrintPayload> {
