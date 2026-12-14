@@ -1,19 +1,19 @@
 # Typose
 
-**A fast, read-only desktop viewer for the files agents read and write:** Markdown, JSONL sessions, CSV, JSON and YAML, each in a view built for it. Everything stays on your machine: Typose makes no network requests.
+**A fast, read-only desktop viewer for the files agents read and write:** Markdown, JSONL sessions, CSV, JSON and YAML, each in a view built for it. Everything stays on your machine: Typose makes no network requests of its own.
 
 **[Download Typose 0.2.0 for Windows](https://github.com/zackmeach/typose/releases/download/v0.2.0/Typose-0.2.0-setup.exe)** (x64, pre-release) · [How to install](#install-on-windows) · [All releases](https://github.com/zackmeach/typose/releases) · [Changelog](CHANGELOG.md)
 
-![Typose showing a Markdown report, with a table and a diagram, beside the agent session that wrote it](docs/screenshot.png)
+![Typose showing a Markdown report with a diagram, beside the agent session that wrote it](docs/screenshot.png)
 
 ## Why Typose
 
-- **Read an agent session as a conversation.** A Claude Code, Codex CLI or OpenAI chat `.jsonl` file opens as a Transcript: messages under their roles, thinking folded away, and each tool call with its output under it. A file path in a tool call is a link.
+- **Read an agent session as a conversation.** A Claude Code, Codex CLI or OpenAI chat `.jsonl` file opens as a Transcript: messages under their roles, thinking folded away, and each tool call with its output under it. A tool call's file path, such as a `Read` call's `file_path`, is a link.
 - **Watch a file while it's written.** A log, or the session of an agent that's still running, grows on screen with no reload.
 - **Keep a whole run in one window.** Open a folder, keep files in tabs or side by side, and follow the links between them: a click previews the target, Ctrl+click opens it in a tab, and Shift+click opens it alongside.
 - **See each format as what it is.** Rendered Markdown with tables, math and Mermaid diagrams; a grid for CSV and TSV; a tree for JSON and YAML; rows and a table for JSONL. Raw is one click away in every file.
 - **Open big files.** The Rust core reads a file in pages and indexes it in the background instead of loading it whole. The tests open a 1 GiB file and jump to its last line.
-- **Private and read-only.** Typose never writes to a file it shows, and nothing in it touches the network: no telemetry, no update checks, no web images.
+- **Private and read-only.** Typose never writes to a file it shows, and it makes no network requests of its own: no telemetry, no update checks, no web images. The one exception is a file you open from a network share, which is read from the share.
 
 It's open source, under the MIT or Apache 2.0 license.
 
@@ -32,7 +32,7 @@ Raw is the fallback when a richer view reaches a format or memory limit: Typose 
 ## Install on Windows
 
 1. Download [`Typose-0.2.0-setup.exe`](https://github.com/zackmeach/typose/releases/download/v0.2.0/Typose-0.2.0-setup.exe) and run it.
-2. Windows shows "Windows protected your PC", because Typose [isn't code-signed yet](#typose-isnt-code-signed-yet). Select **More info**, then **Run anyway**.
+2. If Windows shows "Windows protected your PC", select **More info**, then **Run anyway**. It shows because Typose [isn't code-signed yet](#typose-isnt-code-signed-yet).
 3. Open Typose from the Start menu or its desktop shortcut, and drop a file or a folder on the window. Or right-click a file in File Explorer and choose **Open with**, then **Typose**.
 
 It installs for your Windows account only, with no administrator prompt.
@@ -62,10 +62,10 @@ Typose is a pre-release.
 The limits you're most likely to meet in 0.2.0:
 
 - Typose shows files; it doesn't edit them.
-- HTML inside Markdown shows as literal text, and an HTML file opens as its source.
+- Most HTML tags inside Markdown, such as `<div>`, show as literal text, and an HTML file opens as its source.
 - `[[Wiki links]]` aren't followed.
 - WebP images, and images over 8 MiB, show a placeholder.
-- A link or image opens only when its file is inside a folder open in the sidebar, or in the folder of a file you opened by itself.
+- A link or image opens only when its file is inside a folder open in the sidebar, or in or below the folder of a file you opened by itself.
 - On a PC with 8 GB of RAM, a Markdown file of a few megabytes may open in Raw only.
 
 The changelog has the [full list of known issues](CHANGELOG.md#known-issues) and what each release changed.
