@@ -148,7 +148,7 @@ function kill(pid: number): void {
  * the lifecycle log and any crash dumps. Deletes the private profile unless `keep` (a relaunch reuses it). An app
  * that hasn't exited 15 s after its close, as one didn't in main-macos run 40070774628, fails the test, once
  * `diagnoseLinger` has recorded what it was doing; it is killed unless it ends by itself (`exitedMeanwhile`). On a hosted
- * runner the mild form is recorded as an annotation instead (`settleLinger`).
+ * macOS or Windows runner the mild form is recorded as an annotation instead (`settleLinger`).
  */
 export async function finish(l: Launched, keep = false): Promise<Exit> {
   running.delete(l)

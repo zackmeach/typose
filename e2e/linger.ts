@@ -5,9 +5,9 @@
 // a worker would be worse than none.
 import { test } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { family, leftBehind, slowCloseNote } from './linger-verdict.mjs'
+import { slowCloseNote } from './linger-verdict.mjs'
 
 /** The longest a call takes: its commands' timeouts (20 s at most) and a few file reads and writes. */
 export const LINGER_BUDGET = 25_000
@@ -42,19 +42,6 @@ function run(cmd: string, args: string[], timeout: number): { ok: boolean; out: 
   return { ok: !r.error && r.status === 0, out: r.stdout ?? '', report: `$ ${cmd} ${args.join(' ')}\n(${how})${r.stderr ? `\n${r.stderr.trim()}` : ''}` }
 }
 
-/** Every process, from one listing, or null if it couldn't be read. How the command went, and its `#` lines about `pid`, go to `notes`. */
-function processes(pid: number, notes: string[]): NonNullable<Linger['tree']> | null {
-  const list = process.platform === 'win32'
-    ? run('powershell', ['-NoProfile', '-Command', winList(pid)], 20_000) // its one command; it took 10 s on a runner busy enough to slow a close
-    : run('ps', ['-A', '-ww', '-o', 'pid=,ppid=,stat=,etime=,args='], 10_000)
-  notes.push(list.report, ...list.out.split('\n').filter((line) => line.startsWith('#')).map((line) => line.trim()))
-  if (!list.ok) return null
-  return list.out.split('\n').flatMap((line) => {
-    const m = /^\s*(\d+)\s+(\d+)\b/.exec(line)
-    return m ? [{ pid: Number(m[1]), ppid: Number(m[2]), line: line.trim() }] : []
-  })
-}
-
 /**
  * Collects what `pid` is doing, from its profile `userData` and the `stderr` it wrote so far. Writes the details to
  * linger-<pid>.txt in the test's output, beside what `keepEvidence` keeps; returns them with a one-line summary.
@@ -84,8 +71,26 @@ export function diagnoseLinger(pid: number, userData: string, stderr: string): L
     }
   })
   attempt('listing processes', () => {
-    const all = processes(pid, notes)
-    r.tree = all && family(all, pid)
+    const list = process.platform === 'win32'
+      ? run('powershell', ['-NoProfile', '-Command', winList(pid)], 20_000) // its one command; it took 10 s on a runner busy enough to slow a close
+      : run('ps', ['-A', '-ww', '-o', 'pid=,ppid=,stat=,etime=,args='], 10_000)
+    notes.push(list.report, ...list.out.split('\n').filter((line) => line.startsWith('#')).map((line) => line.trim()))
+    if (!list.ok) return
+    const all = list.out.split('\n').flatMap((line) => {
+      const m = /^\s*(\d+)\s+(\d+)\b/.exec(line)
+      return m ? [{ pid: Number(m[1]), ppid: Number(m[2]), line: line.trim() }] : []
+    })
+    const ids = new Set([pid])
+    for (let grew = true; grew; ) {
+      grew = false
+      for (const p of all) {
+        if (ids.has(p.ppid) && !ids.has(p.pid)) {
+          ids.add(p.pid)
+          grew = true
+        }
+      }
+    }
+    r.tree = all.filter((p) => ids.has(p.pid))
   })
   if (process.platform === 'linux') {
     attempt('listing threads', () => {
@@ -115,58 +120,41 @@ export function diagnoseLinger(pid: number, userData: string, stderr: string): L
   } catch (e) {
     where = `${file} not written: ${String(e)}`
   }
-  r.summary = `${quit}; ${seen}; ${alive}; ${where}`
+  // The `#` lines ride in the summary: a recorded close keeps no file (CI uploads evidence only from a failed job).
+  const marks = notes.filter((n) => n.startsWith('# ')).map((n) => `; ${n.slice(2)}`).join('')
+  r.summary = `${quit}; ${seen}; ${alive}; ${where}${marks}`
   return r
 }
 
-/** Under CI, how long after the diagnostic a close that logged a clean quit may take to end by itself (issue 115). */
+/** How long after the diagnostic a close that `slowCloseNote` would still record may take to end by itself (issue 115). */
 const LATE_EXIT = 45_000
 
 /**
- * The exit, if the process ends by itself. One the diagnostic hid by holding the event loop lands within 100 ms. Under
- * CI a close that logged its quit with code 0 gets `LATE_EXIT`: a busy machine ended such a process up to 29 s after
- * its quit, and what happened to it decides whether `settleLinger` records or fails it.
+ * The exit, if the process ends by itself. One the diagnostic hid by holding the event loop lands within 100 ms. A
+ * close that a clean exit would still make a recorded one (`slowCloseNote`) gets `LATE_EXIT`: a busy machine ended
+ * such a process up to 29 s after its quit.
  */
 export const exitedMeanwhile = <T>(exited: Promise<T>, r: Linger): Promise<T | null> =>
-  Promise.race([exited, new Promise<null>((ok) => setTimeout(() => ok(null), process.env.CI && r.quit?.code === 0 && !r.waiting ? LATE_EXIT : 100))])
+  Promise.race([exited, new Promise<null>((ok) => setTimeout(() => ok(null), slowCloseNote({ ...r, late: false, exit: { code: 0, signal: null } }) === null ? 100 : LATE_EXIT))])
 
 /**
  * The failure: its first clause is what CI annotations and records are searched by. `exited` says the process ended
- * by itself, during the diagnostic or the wait after it; `stderr`, read after both, may hold the waiting line that came in
- * meanwhile; `after` is what `settleLinger` found once it had ended.
+ * by itself, during the diagnostic or the wait after it; `stderr`, read after both, may hold the waiting line that came
+ * in meanwhile.
  */
-export function lingerError(r: Linger, exited: boolean, stderr: string, after = ''): Error {
+export function lingerError(r: Linger, exited: boolean, stderr: string): Error {
   const late = !r.waiting && stderr.includes(WAITING) ? `; stderr "${WAITING}": first seen after the diagnostic` : ''
-  return new Error(`pid ${r.pid} didn't exit within 15 s of its close, ${exited ? 'and exited by itself later' : 'and was killed'}\n(${r.summary}${after}${late})`)
+  return new Error(`pid ${r.pid} didn't exit within 15 s of its close, ${exited ? 'and exited by itself later' : 'and was killed'}\n(${r.summary}${late})`)
 }
 
 /**
- * Ends a close that outlived its bound: throws `lingerError`, except that the mild form on a hosted runner (`slowCloseNote`)
- * is recorded as a test annotation, beside the diagnostic file, and the close then counts as clean. A process that ended
- * by itself is judged by what it left behind (`leftBehind`), from a second process list: while it was ending, its crash
- * handler was still its child (Windows).
+ * Ends a close that outlived its bound: throws `lingerError`, except that the mild form on a hosted macOS or Windows runner (`slowCloseNote`)
+ * is recorded as a test annotation, beside the diagnostic file, and the close then counts as clean.
  */
 export function settleLinger(r: Linger, exit: { code: number | null; signal: string | null } | null, stderr: string): void {
   const late = !r.waiting && stderr.includes(WAITING)
-  let left = r.tree
-  let after = ''
-  if (exit) {
-    const notes: string[] = []
-    left = null
-    try {
-      left = leftBehind(r.tree, r.tree && processes(r.pid, notes), r.pid)
-    } catch (e) {
-      notes.push(`listing processes failed: ${String(e)}`)
-    }
-    after = `; after it ended: ${left ? `${left.length} of its descendants alive` : 'the process list failed'}`
-    try {
-      appendFileSync(test.info().outputPath(`linger-${r.pid}.txt`), ['', `After it ended by itself (${JSON.stringify(exit)}), its descendants still alive:`, ...(left ? left.map((p) => p.line) : ['(not listed)']), '', ...notes, ''].join('\n'))
-    } catch {
-      // The verdict doesn't need the file.
-    }
-  }
-  const note = slowCloseNote({ ...r, summary: r.summary + after, tree: left, late, exit })
-  if (note === null) throw lingerError(r, exit !== null, stderr, after)
+  const note = slowCloseNote({ ...r, late, exit })
+  if (note === null) throw lingerError(r, exit !== null, stderr)
   test.info().annotations.push({ type: 'slow close', description: note })
   console.log(`::warning title=slow close::${note}`) // the job log and the run's annotations pick this line up
 }

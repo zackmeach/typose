@@ -1,21 +1,28 @@
 // The slow-close rule on synthetic diagnostics: each case is the smallest change that fails if the rule breaks.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { leftBehind, slowCloseNote } from './linger-verdict.mjs'
+import { slowCloseNote } from './linger-verdict.mjs'
 
 const mild = { pid: 7, quit: { code: 0, ago: 14_800 }, waiting: false, late: false, tree: [{ pid: 7 }], exit: { code: 0, signal: null }, summary: 'details in linger-7.txt' }
 
-test('the mild form on CI is recorded, with the summary', () => {
-  assert.match(slowCloseNote(mild, true), /^pid 7 .*recorded, not failed.*details in linger-7\.txt/)
-  assert.ok(slowCloseNote({ ...mild, tree: [] }, true)) // the pid itself already unlisted
+const handler = { pid: 8, line: '8 7 36s C:\\app\\electron.exe --type=crashpad-handler --user-data-dir=C:\\profile' }
+
+test('the mild form on CI on macOS and on Windows is recorded, with the summary', () => {
+  assert.match(slowCloseNote(mild, 'darwin', true), /^pid 7 .*recorded, not failed.*details in linger-7\.txt/)
+  assert.ok(slowCloseNote(mild, 'win32', true))
+  assert.ok(slowCloseNote({ ...mild, tree: [] }, 'darwin', true)) // the pid itself already unlisted
+  assert.ok(slowCloseNote({ ...mild, tree: [{ pid: 7 }, handler] }, 'win32', true)) // its crash handler, still its child while it ends
 })
 
-test('the mild form off CI still fails', () => {
-  assert.equal(slowCloseNote(mild, false), null)
+test('the mild form off CI, or on linux, still fails', () => {
+  assert.equal(slowCloseNote(mild, 'darwin', false), null)
+  assert.equal(slowCloseNote(mild, 'win32', false), null)
+  assert.equal(slowCloseNote(mild, 'linux', true), null)
 })
 
-test('each hard condition fails on CI', () => {
+test('each hard condition fails on CI on macOS and on Windows', () => {
   for (const hard of [
+    { tree: [{ pid: 7 }, handler, { pid: 9, line: '9 7 36s C:\\app\\electron.exe --type=gpu-process' }] },
     { exit: null },
     { exit: { code: null, signal: 'SIGSEGV' } },
     { exit: { code: 1, signal: null } },
@@ -30,19 +37,10 @@ test('each hard condition fails on CI', () => {
     { quit: { code: 1, ago: 14_800 } },
     { quit: { code: null, ago: 14_800 } }
   ]) {
-    assert.equal(slowCloseNote({ ...mild, ...hard }, true), null, JSON.stringify(hard))
+    for (const platform of ['darwin', 'win32']) assert.equal(slowCloseNote({ ...mild, ...hard }, platform, true), null, `${platform} ${JSON.stringify(hard)}`)
   }
 })
 
-test('what a process that ended left behind: an orphan by its pid, a child by its parent, never the pid itself', () => {
-  const was = [{ pid: 7, ppid: 1 }, { pid: 8, ppid: 7 }, { pid: 9, ppid: 7 }]
-  assert.deepEqual(leftBehind(was, [{ pid: 8, ppid: 1 }, { pid: 20, ppid: 1 }], 7), [{ pid: 8, ppid: 1 }]) // reparented
-  assert.deepEqual(leftBehind(was, [{ pid: 30, ppid: 7 }, { pid: 31, ppid: 30 }, { pid: 20, ppid: 1 }], 7).map((p) => p.pid), [30, 31]) // born after the diagnostic
-  assert.deepEqual(leftBehind(was, [{ pid: 7, ppid: 1 }, { pid: 20, ppid: 1 }], 7), []) // all gone; the pid itself, reused or not, doesn't count
-  assert.equal(leftBehind(null, [], 7), null)
-  assert.equal(leftBehind(was, null, 7), null)
-})
-
-test('the default, the only path settleLinger uses, follows CI', () => {
-  assert.equal(slowCloseNote(mild) !== null, Boolean(process.env.CI))
+test('the defaults, the only path settleLinger uses, follow this system', () => {
+  assert.equal(slowCloseNote(mild) !== null, Boolean(process.env.CI) && ['darwin', 'win32'].includes(process.platform))
 })
