@@ -314,7 +314,7 @@ test('a card close that is refused while the card\'s Reopen is out leaves the ca
   await release(win, 'releaseOpen')
   await expect(right.locator('.card-name')).toHaveText('handoff-close-again.txt')
   await release(win, 'releaseCharge')
-  await expect(win.locator('.banner').first()).toHaveText("Cannot open the view · Typose's memory budget is full")
+  await expect(win.locator('.banner').first()).toHaveText("Cannot close card · Typose's memory budget is full")
   await debugStats(win, { limit: ledger.limit })
   // A busy card closes no tab, and the window saves no session.
   await closeTab.click()

@@ -112,10 +112,12 @@ export const parentName = (path: string): string => {
 
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
 const lines = (n: number, format: (n: number) => string) => `${format(n)} line${n === 1 ? '' : 's'}`
-/** Every source line counted once: parsed, failed or blank. Until the JSONL index is done, Raw's count can lead it. */
-export function jsonlCounts({ parsed = 0, failed = 0, blank = 0, done }: Pick<StructuredInfo, 'parsed' | 'failed' | 'blank' | 'done'>, known = 0): string {
+/** Every source line counted once: parsed, failed or blank. Until the JSONL index is done, Raw's count can lead it. One
+ *  that stopped short (`partial`: the memory budget, say) says why, and that Reload starts it again. */
+export function jsonlCounts({ parsed = 0, failed = 0, blank = 0, done, status, reason }: Pick<StructuredInfo, 'parsed' | 'failed' | 'blank' | 'done' | 'status' | 'reason'>, known = 0): string {
   const n = (value: number) => value.toLocaleString('en')
-  return `${lines(Math.max(known, parsed + failed + blank), n)} · ${n(parsed)} parsed · ${n(failed)} failed · ${n(blank)} blank${done ? '' : '…'}`
+  const end = done ? '' : status === 'partial' && reason ? ` · ${reason} · Reload (Ctrl+R)` : '…'
+  return `${lines(Math.max(known, parsed + failed + blank), n)} · ${n(parsed)} parsed · ${n(failed)} failed · ${n(blank)} blank${end}`
 }
 
 /** File info's line for every format, under the path (brief §7.6): the size now, the encoding and the line count. */

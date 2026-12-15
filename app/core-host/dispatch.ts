@@ -1798,7 +1798,8 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
     } catch (e) {
       if (e instanceof Refusal) return fail(id, { code: e.code, message: e.message, ...(e.field ? { field: e.field } : {}) })
       const code = codeOf(e)
-      const message = e instanceof Error ? e.message : String(e)
+      // The ledger counts bytes in its words; a reader gets the open route's (ReaderCard's routeLocal).
+      const message = code === 'Memory' ? "Typose's memory budget is full. Close a file, then try again" : e instanceof Error ? e.message : String(e)
       return fail(id, { code: typeof code === 'string' && ADDON_CODES.has(code) ? (code as ErrorCode) : 'Internal', message })
     }
   }, { handoffPath })

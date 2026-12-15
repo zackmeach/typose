@@ -220,7 +220,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
     focusCard(restored[saved.focused]?.id ?? restored[0].id)
   }
 
-  async function charge(owner: WorkspaceStore | null, override: readonly Pick<WorkspaceTab, 'key' | 'path'>[] | null, current: () => boolean): Promise<boolean> {
+  async function charge(owner: WorkspaceStore | null, override: readonly Pick<WorkspaceTab, 'key' | 'path'>[] | null, current: () => boolean, refused = 'Cannot open the view'): Promise<boolean> {
     const bank = workspaceBudget.current, session = currentSession.current
     if (!bank || !current()) return false
     const snapshot = () => {
@@ -249,8 +249,9 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
       paid = await bank.hold(target.tabCount, target.pathUnits, target.extra)
     }
     if (bank !== workspaceBudget.current || session !== currentSession.current || !current()) return false
-    if (!paid) setWorkspaceNotice("Cannot open the view · Typose's memory budget is full")
-    else setWorkspaceNotice(message => message === "Cannot open the view · Typose's memory budget is full" ? '' : message)
+    const full = " · Typose's memory budget is full"
+    if (!paid) setWorkspaceNotice(refused + full)
+    else setWorkspaceNotice(message => message.endsWith(full) ? '' : message)
     return paid
   }
   function chargeWorkspace(tabs: readonly Pick<WorkspaceTab, 'key' | 'path'>[], current: () => boolean): Promise<boolean> { return charge(null, tabs, current) }
@@ -605,7 +606,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
         retirement = handle.prepareRetirement()
         const before = retiredPeak.current
         retiredPeak.current = Math.max(before, retirement.bytes)
-        if (hello.current && !await charge(null, null, () => previewRef.current === group)) { retiredPeak.current = before; retirement.cancel(); return }
+        if (hello.current && !await charge(null, null, () => previewRef.current === group, 'Cannot close preview')) { retiredPeak.current = before; retirement.cancel(); return }
         await handle.detach(true)
         detached = true
         const surface = handle.surface()
@@ -645,7 +646,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
       a = handle.prepareRetirement(); b = target.prepareRetirement()
       const before = retiredPeak.current
       retiredPeak.current = Math.max(before, a.bytes + b.bytes)
-      if (!await charge(null, null, () => previewRef.current === group)) { retiredPeak.current = before; return }
+      if (!await charge(null, null, () => previewRef.current === group, 'Cannot promote preview')) { retiredPeak.current = before; return }
       await handle.detach(true)
       detached = true
       const from = handle.surface(), to = target.surface()
@@ -786,7 +787,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
       retirement = handle.prepareRetirement()
       const previous = retiredPeak.current
       retiredPeak.current = Math.max(previous, retirement.bytes)
-      if (!await charge(null, null, () => groupRef.current.includes(source))) { retiredPeak.current = previous; retirement.cancel(); return }
+      if (!await charge(null, null, () => groupRef.current.includes(source), 'Cannot close card')) { retiredPeak.current = previous; retirement.cancel(); return }
       await handle.detach(true)
       detached = true
       const from = handle.surface(), to = target.surface()
@@ -833,7 +834,7 @@ export function App({ core, fonts }: { core: CoreClient; fonts: Promise<void> })
       b = target.prepareRetirement()
       const previous = retiredPeak.current
       retiredPeak.current = Math.max(previous, a.bytes + b.bytes)
-      if (!await charge(null, null, () => true)) { retiredPeak.current = previous; return }
+      if (!await charge(null, null, () => true, 'Cannot move tab')) { retiredPeak.current = previous; return }
       await Promise.all([handle.detach(true), target.detach(true)])
       detached = true
       if (tab.card.kind === 'open') {

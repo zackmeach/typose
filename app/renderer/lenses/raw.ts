@@ -287,7 +287,7 @@ export class RawLens {
       this.options.notice?.('Preparing copy…')
       try {
         const copied = await copySourceSpan({
-          valid: () => current() && !this.stopped && !this.yielded && this.options.budget?.current(generation) !== false && sameSelection(),
+          valid: () => current() && !this.stopped && this.options.budget?.current(generation) !== false && sameSelection(),
           reserve: async bytes => this.options.budget ? this.options.budget.reserveCopy(generation, bytes) : bytes <= this.opened.reserved,
           read: (start, count, signal) => this.core.call('sourceBytes', { view, start, count }, signal),
           verify: signal => this.core.call('sourceVerify', { view, start: span!.start, end: span!.end }, signal),
@@ -669,7 +669,8 @@ export class RawLens {
   /**
    * Plan C1: the core's ledger reserves the cache's cap before the cache may grow into it, for `rows` mounted rows and
    * the elastic part. A refusal drops the elastic part, then the overscan, so only the viewport is mounted. A smaller
-   * cap than what's held applies at once, and the rest is released. Refused even for the viewport, the lens keeps what's
+   * cap than what's held applies at once, and the rest is released, except in a hand-off's freeze, which refuses that
+   * release: what's held stays until the thaw sizes it again. Refused even for the viewport, the lens keeps what's
    * held and mounts only the rows it covers: the rest of the viewport stays blank, and the cache is never charged past
    * its reservation.
    */
@@ -679,6 +680,7 @@ export class RawLens {
     // The last, if all are refused: what the core already holds.
     const caps = [capFor(this.limits, rows), capFor(this.limits, rows, false), viewportCap(this.limits, this.host.clientHeight), this.reserved]
     for (const cap of caps) {
+      if (cap < this.reserved && this.options.budget?.frozen(gen)) continue // a freeze refuses the release too: keep what's held
       const held = cap <= this.reserved
       const granted = held || (this.options.budget
         ? await this.options.budget.reserveRaw(gen, cap)
