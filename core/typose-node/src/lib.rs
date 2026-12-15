@@ -95,6 +95,48 @@ fn err(env: Env, e: DocError) -> Error {
     Error::from(JsError::from(doc_error(e)).into_unknown(env))
 }
 
+/// napi's `AsyncTask` (napi 3.14.2, `async_work.rs`), but `compute` runs on a thread of its own, not on libuv's pool:
+/// for a task that waits there for an index slot, which would otherwise hold a pool thread that page reads need. As
+/// there, `resolve` (or `reject`, with `compute`'s error) runs on the JS thread and makes what the promise settles
+/// with, `finally` runs once the promise has settled, the task drops in `finally`, and a panic in `compute` aborts. A
+/// thread that can't start rejects the promise (`Io`).
+pub struct OwnThread<T>(pub T);
+
+impl<T: Task + 'static> ToNapiValue for OwnThread<T> {
+    unsafe fn to_napi_value(raw: sys::napi_env, val: Self) -> Result<sys::napi_value> {
+        let env = Env::from_raw(raw);
+        let (deferred, promise) = env.create_deferred()?;
+        let (send, take) = std::sync::mpsc::channel::<(T, napi::JsDeferred<T::JsValue, _>)>();
+        let spawned = std::thread::Builder::new().name("typose-task".into()).spawn(move || {
+            let Ok((mut task, mut deferred)) = take.recv() else { return };
+            // napi runs `compute` in an `extern "C"` callback, which a panic can't unwind out of: it aborts.
+            let output = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| task.compute()))
+                .unwrap_or_else(|_| std::process::abort());
+            let task = Arc::new(Mutex::new(Some(task)));
+            let last = task.clone();
+            deferred.set_finalize_callback(Some(Box::new(move |raw| {
+                let task: T = last.lock().unwrap().take().expect("finally runs once");
+                if let Err(e) = task.finally(Env::from_raw(raw)) {
+                    unsafe { JsError::from(e).throw_into(raw) }
+                }
+            })));
+            deferred.resolve(move |env| {
+                let mut task = task.lock().unwrap();
+                let task = task.as_mut().expect("resolve runs before finally");
+                match output {
+                    Ok(output) => task.resolve(env, output),
+                    Err(e) => task.reject(env, e),
+                }
+            });
+        });
+        match spawned {
+            Ok(_) => _ = send.send((val.0, deferred)), // can't fail: the thread waits for it in `recv`
+            Err(e) => deferred.reject(err(env, DocError::Io(e))),
+        }
+        Ok(promise.raw())
+    }
+}
+
 /// A cancel that arrives after the work, while the result is on its way to JS, still rejects it.
 fn settle<T>(env: Env, cancel: &AtomicBool, output: std::result::Result<T, DocError>) -> Result<T> {
     let output = if cancel.load(Ordering::Relaxed) { Err(DocError::Cancelled) } else { output };
