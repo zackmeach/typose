@@ -59,7 +59,7 @@
 - **Links from JSON/YAML string values.** Moved to the expansion list: a stat per string on the render path, plus UNC exposure.
 - **Columns popover.** Unusable at thousands of columns. Moved to the expansion list.
 - **Top/bottom splits and drag-to-edge.** They collide with pills and gutters. Left/right splits remain.
-- **The JSON Table toggle on a selected node.** Table is offered only when the *root* is an array of objects.
+- **The JSON Table toggle on a selected node.** Table was then offered only when the *root* is an array of objects; that was never built, and on 2026-12-14 it moved to the expansion list too (§2).
 - **YAML alias jump links.** Replaced by alias nodes that expand on demand.
 
 ### 0.4 Phase 0 decisions (Zack, 2026-10-21)
@@ -137,6 +137,7 @@ Typose is an open-source desktop viewer for the formats the AI era runs on: **Ma
 8. **Grid Columns popover** (show and hide columns).
 9. **Link-trail spine** (ref 05).
 10. **Screen-reader validation [Z39].** Real-reader testing on NVDA, Narrator and VoiceOver, starting from Spike B's 20-task script, before Typose claims verified screen-reader support.
+11. **A Table for a JSON file whose root is an array of objects**, as JSONL files have. Moved here from v1 on 2026-12-14; it was never built.
 
 ### 2.1 Design-for-later constraints (binding on v1)
 - **Rendered output maps back to the source.** Every rendered block, grid row, tree node and transcript block knows its source byte range. Editing, change markers, diffs, copy (§7.4) and lens-switch scroll mapping all depend on this.
@@ -370,7 +371,7 @@ Every opened file is untrusted, including files written by your own agents.
 |---|---|
 | md | **Rendered** · Raw |
 | csv / tsv | **Grid** · Raw |
-| json / jsonc | **Tree** · Raw. A **Table** segment is added when the *root* is an array of objects. |
+| json / jsonc | **Tree** · Raw. (A Table for a root array of objects is on the expansion list, §2.) |
 | jsonl | **Rows** · Table · Raw. When the schema is detected, **Transcript** is inserted first and becomes the default (§5.4). |
 | yaml | **Tree** · Raw |
 
@@ -781,7 +782,7 @@ See §7.10.
 |---|---|---|
 | md | Raw | Rendered |
 | csv / tsv | Raw, **Grid unsorted** (the scrollbar grows as indexing proceeds) | sort, final row count |
-| json | Raw | Tree, Table |
+| json | Raw | Tree |
 | jsonl | **Rows** (scrollbar grows), Raw | Table, Transcript |
 | yaml | Raw | Tree, up to the YAML size ceiling (§5.5); above it Tree stays locked |
 

@@ -309,7 +309,7 @@ The library picks are proposals. Spike C confirms or replaces each one.
 - **Invalid files:**
   - A file invalid as a whole opens in Raw with the brief's banner and error position (brief §7.7).
   - A file that stops parsing partway shows what parsed plus the "Parse stopped at line N" row (brief §5.5).
-- **Table lens:** offered when the root is an array of objects. Columns are the union of keys over the first 1,000 elements, growing as the scan proceeds.
+- **Table lens:** not built; on the brief's expansion list since 2026-12-14. If built, it is offered when the root is an array of objects, and its columns are the union of keys over the first 1,000 elements, growing as the scan proceeds.
 
 ### 4.4 JSONL
 - **Rows pages:**
