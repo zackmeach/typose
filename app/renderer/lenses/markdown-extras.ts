@@ -158,9 +158,11 @@ export function markdownExtras(root: HTMLElement, current: () => boolean, reserv
       host.classList.add('md-diagram')
       const source = code.textContent ?? ''
       parsedText.set(host, source)
+      const diagram = source.replace(/\n$/, '') // the fence's final newline isn't the diagram's
       pending.push(async () => {
-        if (!current() || source.length > 32768 || !await reserve((16 << 20) + source.length * 512)) { host.title = 'Diagram source kept · rendering budget exceeded'; return }
-        await renderDiagram(host, source, current)
+        if (diagram.length > 32768) { host.title = 'Diagram source kept · longer than 32,768 characters'; return }
+        if (!current() || !await reserve((16 << 20) + source.length * 512)) { host.title = 'Diagram source kept · rendering budget exceeded'; return }
+        await renderDiagram(host, diagram, current)
       })
     } else {
       // Only a block that can highlight pays: unlabeled, unsupported and oversized blocks stay plain for nothing.

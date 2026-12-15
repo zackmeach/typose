@@ -51,3 +51,18 @@ it('a diagram whose view has gone by its turn is not drawn', async () => {
   expect(drawDiagram).toHaveBeenCalledTimes(1)
   await second
 })
+
+it("a diagram's length doesn't count the fence's final newline, and a longer one says it is too long", async () => {
+  const budget = new LensBudget({ call: async () => true }, 1, 1, 1, 10, 10)
+  const drawDiagram = vi.fn(async () => ({ ok: false, problem: 'Diagram source kept · stopped after 5 s' }))
+  page(drawDiagram)
+  const hosts = [32_768, 32_769].map(length => {
+    const host = { ...element(), clientWidth: 700, title: '' }
+    const code = { classList: { contains: (name: string) => name === 'language-mermaid' }, textContent: `${'x'.repeat(length)}\n`, parentElement: host }
+    return { host, root: { querySelectorAll: (selector: string) => selector === 'pre > code' ? [code] : [] } as unknown as HTMLElement }
+  })
+  for (const { root } of hosts) await markdownExtras(root, () => true, bytes => budget.growRendered(1, bytes))
+  expect(drawDiagram).toHaveBeenCalledTimes(1)
+  expect(drawDiagram).toHaveBeenCalledWith('x'.repeat(32_768), 700)
+  expect(hosts[1].host.title).toBe('Diagram source kept · longer than 32,768 characters')
+})
