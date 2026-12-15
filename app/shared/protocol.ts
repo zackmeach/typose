@@ -399,6 +399,8 @@ export interface TyposeApi {
   openWithDefault(subject: HandoffSubject): Promise<HandoffResult>
   /** Open with… from the warning sheet: only an HTML, SVG or XML file, and only on a press of the sheet's own button. */
   openWarned(subject: HandoffSubject): Promise<HandoffResult>
+  /** Spends the plain token the press that opened a hand-off sheet armed: that press handed nothing off. */
+  dropHandoff(): void
   /** Copy path on a Rendered image: main has the core host resolve `src` (the image's `data-src`), checks the path as a
    *  hand-off's, and writes it to the clipboard. Spends the hand-off gesture. */
   copyImagePath(subject: { session: number; doc: number; gen: number; src: string }): Promise<HandoffResult>

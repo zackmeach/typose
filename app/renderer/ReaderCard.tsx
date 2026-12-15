@@ -148,6 +148,8 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
   useEffect(() => { if (printBusy) printSheet.current?.focus() }, [printBusy])
   /** Z79's sheet for a file Typose won't show: a program or script (from a link or the sidebar), or another type. */
   const [sheet, setSheet] = useState<{ name: string; path?: string; subject: HandoffSubject; link?: true } | null>(null)
+  // The press that opened the sheet armed a hand-off token and handed nothing off: it's spent as the sheet appears.
+  useLayoutEffect(() => { if (sheet) window.typose.dropHandoff() }, [sheet])
   const findNow = useRef({ open: findOpen, query: findQuery, controller: findController })
   findNow.current = { open: findOpen, query: findQuery, controller: findController }
   const findDirection = useRef<1 | -1 | undefined>(undefined)

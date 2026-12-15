@@ -23,6 +23,8 @@ const formats = [
 
 /** Source and settings files Typose shows as text. Open with… takes documents and media only (Z89), so it refuses these. */
 const NOT_HANDED_OFF = ['c', 'cfg', 'cpp', 'css', 'h', 'hpp', 'ini', 'java', 'rs', 'sql', 'ts']
+/** The programs and scripts Typose shows as text, which Open with… refuses as programs: one moved onto its list fails here. */
+const PROGRAMS = ['js', 'ps1', 'py', 'sh']
 
 it('every type with a view of its own is a type Typose opens, with a badge, and the installer registers it', () => {
   expect(formats.filter((type) => !opens.includes(type))).toEqual([])
@@ -35,6 +37,7 @@ it('a tool call’s path is drawn as a link for exactly the types the core opens
 })
 
 it('Open with… takes every type Typose opens, but for programs, the warned types and the ones named here', () => {
-  const refused = opens.filter((type) => !canOpen('a.' + type) && !isWarned('a.' + type) && !isExecutable('a.' + type))
-  expect(refused).toEqual(NOT_HANDED_OFF)
+  const refused = opens.filter((type) => !canOpen('a.' + type) && !isWarned('a.' + type))
+  expect(refused).toEqual([...NOT_HANDED_OFF, ...PROGRAMS].sort())
+  expect(refused.filter((type) => isExecutable('a.' + type))).toEqual(PROGRAMS)
 })

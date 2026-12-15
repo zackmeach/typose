@@ -2,7 +2,7 @@
 // The test-hooks build records main's shell calls and program starts under TYPOSE_TEST_SHELL=record; the real shell and
 // main's execFile are also replaced by ones that throw, so no test here can open Explorer, an Open-with dialog or an app.
 import { type ElectronApplication, type Page, expect } from '@playwright/test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { FIXTURES, axe, finish, fixture, launch, runCommand, stubOpenDialog, test, waitOpen } from './app'
@@ -496,6 +496,9 @@ test('an HTML or SVG file is handed off only from its warning sheet: the card me
   await fileAction(win, OPEN_WITH)
   const page = win.getByRole('dialog', { name: 'Open warned-page.html in another app?' })
   await expect(page).toContainText('HTML files can run scripts in the app that opens them, outside Typose\'s protections.')
+  // The press that opened the sheet armed a plain token, spent as the sheet appeared: page script can't use it now.
+  expect(await win.evaluate(path => (window as unknown as { typose: { openWithDefault(subject: unknown): Promise<unknown> } }).typose
+    .openWithDefault({ path }), html)).toEqual({ ok: false, reason: GESTURE })
   await expect(page.locator('code')).toHaveText(html)
   await expect(page.getByRole('button')).toHaveText(['Cancel', OPEN_WITH, SHOW])
   await expect(page.getByRole('button', { name: SHOW })).toBeFocused()
@@ -572,6 +575,39 @@ test('the sidebar and a link reach the warning sheet: an SVG row, an HTML row’
     await link.click()
     await icon.getByRole('button', { name: OPEN_WITH }).click()
     await expect.poll(calls).toEqual([...opened(join(root, 'page.html')), ...opened(join(root, 'icon.svg'))])
+    expect(l.pageErrors).toEqual([])
+  } finally {
+    try { if (l) await finish(l) } finally { rmSync(root, { recursive: true, force: true }) }
+  }
+})
+
+test('a link whose path runs through a junction is handed off nowhere, and the same file by its own path is', async () => {
+  test.skip(process.platform !== 'win32', 'local capability backend is currently Windows-only')
+  mkdirSync(FIXTURES, { recursive: true })
+  const root = mkdtempSync(join(FIXTURES, 'junction-kit-'))
+  const pdf = join(root, 'real', 'manual.pdf')
+  mkdirSync(join(root, 'real'))
+  writeFileSync(pdf, '%PDF-1.4 synthetic\n')
+  // A junction needs no Developer Mode, unlike a symbolic link; main looks for both the same way, with lstat.
+  symlinkSync(join(root, 'real'), join(root, 'via'), 'junction')
+  writeFileSync(join(root, 'notes.md'), '# Kit\n\n[Through](via/manual.pdf) [Direct](real/manual.pdf)\n')
+  let l: Awaited<ReturnType<typeof launch>> | undefined
+  try {
+    l = await launch({ hooks: true, file: join(root, 'notes.md'), env: RECORD })
+    const { win } = l
+    const calls = await shellCalls(l.app)
+    await expect(win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 30_000 })
+    const sheet = win.getByRole('dialog', { name: 'Typose doesn\'t show PDF files' })
+    for (const button of [OPEN_WITH, SHOW]) {
+      await win.getByRole('link', { name: 'Through', exact: true }).click()
+      await expect(sheet.locator('code')).toHaveText(join(root, 'via', 'manual.pdf'))
+      await sheet.getByRole('button', { name: button }).click()
+      await expect(notice(win)).toHaveText('Typose doesn’t hand off a file reached through a symbolic link or junction')
+    }
+    expect(await calls()).toEqual([])
+    await win.getByRole('link', { name: 'Direct', exact: true }).click()
+    await sheet.getByRole('button', { name: OPEN_WITH }).click()
+    await expect.poll(calls).toEqual(opened(pdf))
     expect(l.pageErrors).toEqual([])
   } finally {
     try { if (l) await finish(l) } finally { rmSync(root, { recursive: true, force: true }) }

@@ -16,7 +16,7 @@ const openAs = (path: string, system32 = 'C:\\Windows\\System32') =>
 const CHOOSER = ['/usr/bin/osascript', ['-e', 'POSIX path of (choose application as alias)'], RUN]
 const CHOSEN = '/Applications/Preview.app/'
 
-function deps(over: Partial<Pick<HandoffDeps, 'resolve' | 'isDirectory' | 'longName' | 'platform' | 'systemRoot'>> & { open?: HandoffDeps['open']; run?: HandoffDeps['run'] } = {}) {
+function deps(over: Partial<Pick<HandoffDeps, 'resolve' | 'isDirectory' | 'isLink' | 'longName' | 'platform' | 'systemRoot'>> & { open?: HandoffDeps['open']; run?: HandoffDeps['run'] } = {}) {
   return {
     takeGesture: vi.fn((token: unknown) => token === TOKEN),
     granted: new Set([FILE]),
@@ -24,6 +24,7 @@ function deps(over: Partial<Pick<HandoffDeps, 'resolve' | 'isDirectory' | 'longN
     platform: over.platform ?? 'win32' as NodeJS.Platform,
     pathext: '.COM;.EXE;.BAT;.CMD;.FOO',
     isDirectory: vi.fn(over.isDirectory ?? (async (_path: string) => false)),
+    isLink: vi.fn(over.isLink ?? (async (_path: string) => false)),
     longName: vi.fn(over.longName ?? (async (path: string) => path)),
     show: vi.fn((_path: string) => {}),
     open: vi.fn(over.open ?? (async (_path: string) => '')),
@@ -124,6 +125,50 @@ describe('Z79: the page names only what Typose holds', () => {
     expect(refused.show).not.toHaveBeenCalled()
     expect(unc.show).not.toHaveBeenCalled()
     expect(dotted.run).not.toHaveBeenCalled()
+  })
+})
+
+describe('A link or sidebar entry: no part of its path may be a symbolic link or junction', () => {
+  const LINKED = 'Typose doesn’t hand off a file reached through a symbolic link or junction'
+  const ENTRY = { entry: { session: 1, root: '1', node: '4' } }
+  const LINK = { ...DOC, href: 'shared/notes.txt' }
+
+  it('looks at each part with lstat, from the top down, and refuses at the first link before anything follows it', async () => {
+    for (const action of ['show', 'open', 'warned'] as const)
+      for (const subject of [ENTRY, LINK]) {
+        const path = action === 'warned' ? 'C:\\work\\shared\\page.html' : 'C:\\work\\shared\\notes.txt'
+        const d = deps({ resolve: vi.fn(async () => path), isLink: vi.fn(async (part: string) => part === 'C:\\work\\shared') })
+        expect(await ask(action, subject, d), action).toEqual({ ok: false, reason: LINKED })
+        expect(d.isLink.mock.calls, action).toEqual([['C:\\work'], ['C:\\work\\shared']])
+        expect([...d.show.mock.calls, ...d.longName.mock.calls, ...d.isDirectory.mock.calls, ...d.run.mock.calls], action).toEqual([])
+      }
+    const last = deps({ platform: 'darwin', resolve: vi.fn(async () => '/Users/me/notes.txt'), isLink: vi.fn(async (part: string) => part === '/Users/me/notes.txt') })
+    expect(await ask('show', ENTRY, last)).toEqual({ ok: false, reason: LINKED })
+    expect(last.isLink.mock.calls).toEqual([['/Users'], ['/Users/me'], ['/Users/me/notes.txt']])
+    expect(last.show).not.toHaveBeenCalled()
+  })
+
+  it('hands off a link or entry with no link on its path, having looked at every part', async () => {
+    const d = deps({ resolve: vi.fn(async () => 'C:\\work\\shared\\notes.txt') })
+    expect(await ask('open', LINK, d)).toEqual({ ok: true })
+    expect(d.isLink.mock.calls).toEqual([['C:\\work'], ['C:\\work\\shared'], ['C:\\work\\shared\\notes.txt']])
+    expect(d.run.mock.calls).toEqual([openAs('C:\\work\\shared\\notes.txt')])
+  })
+
+  it('leaves a file opened by hand, a held document and an image’s Copy path as they were', async () => {
+    const d = deps({ isLink: vi.fn(async () => true) })
+    expect(await ask('open', { path: FILE }, d)).toEqual({ ok: true })
+    expect(await ask('show', DOC, d)).toEqual({ ok: true })
+    expect(await ask('copy', { ...DOC, src: 'a.png', href: 'b.txt' }, d)).toEqual({ ok: true })
+    expect(d.isLink).not.toHaveBeenCalled()
+  })
+
+  it('says why in plain words when lstat can’t look', async () => {
+    const missing = deps({ isLink: vi.fn(ENOENT) })
+    expect(await ask('show', ENTRY, missing)).toEqual({ ok: false, reason: `File not found at ${FILE}` })
+    const denied = deps({ isLink: vi.fn(async () => { throw Object.assign(new Error('EPERM: operation not permitted, lstat \'C:\\work\''), { code: 'EPERM' }) }) })
+    expect(await ask('open', LINK, denied)).toEqual({ ok: false, reason: 'Typose couldn’t look at this file on disk (EPERM)' })
+    expect([...missing.show.mock.calls, ...denied.run.mock.calls]).toEqual([])
   })
 })
 
@@ -280,6 +325,10 @@ describe('HTML, SVG and XML: Open with… only from the warning sheet, through i
     expect(await ask('warned', DOC, folder)).toEqual({ ok: false, reason: 'Open with… opens files, not folders' })
     const missing = deps({ resolve: vi.fn(async () => 'C:\\kit\\gone.html'), longName: vi.fn(ENOENT) })
     expect(await ask('warned', DOC, missing)).toEqual({ ok: false, reason: 'File not found at C:\\kit\\gone.html' })
+    // Any other failure to read the long name is said in plain words, with the OS's code.
+    const denied = deps({ resolve: vi.fn(async () => 'C:\\kit\\x.html'), longName: vi.fn(async () => { throw Object.assign(new Error('EPERM: operation not permitted, realpath'), { code: 'EPERM' }) }) })
+    expect(await ask('warned', DOC, denied)).toEqual({ ok: false, reason: 'Typose couldn’t look at this file on disk (EPERM)' })
+    expect(denied.run).not.toHaveBeenCalled()
     const held = deps()
     expect(await ask('warned', { path: 'C:\\kit\\page.html' }, held)).toEqual({ ok: false, reason: 'Not a file Typose holds' })
     for (const d of [folder, missing, held]) expect(d.run).not.toHaveBeenCalled()
@@ -398,5 +447,18 @@ describe('Open with default app on Linux: shell.openPath, unchanged', () => {
     expect(await ask('open', DOC, d)).toEqual({ ok: true })
     expect(d.open.mock.calls).toEqual([['/home/me/notes & more.pdf']])
     expect(d.run).not.toHaveBeenCalled()
+  })
+
+  it('refuses the types whose app Linux picks by their contents, which Windows and macOS hand to their chooser', async () => {
+    for (const name of ['a.jsonc', 'b.JSONL', 'c.ndjson']) {
+      const linux = deps({ platform: 'linux', resolve: vi.fn(async () => '/home/me/' + name) })
+      expect(await ask('open', DOC, linux), name).toEqual({ ok: false,
+        reason: 'Typose doesn’t hand off JSONC, JSONL or NDJSON files on Linux, where their app is picked by their contents · show the file in its folder instead' })
+      expect(linux.open).not.toHaveBeenCalled()
+      expect(await ask('show', DOC, linux), name).toEqual({ ok: true })
+      for (const platform of ['win32', 'darwin'] as const)
+        expect(await ask('open', DOC, deps({ platform, resolve: vi.fn(async () => (platform === 'win32' ? 'C:\\me\\' : '/Users/me/') + name) })), platform + name).toEqual({ ok: true })
+    }
+    expect(await ask('open', DOC, deps({ platform: 'linux', resolve: vi.fn(async () => '/home/me/a.json') }))).toEqual({ ok: true })
   })
 })
