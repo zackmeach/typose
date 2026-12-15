@@ -547,9 +547,9 @@ export class TranscriptView {
     link.addEventListener('click', (event) => {
       event.preventDefault()
       void open(path, path, linkGesture(event, link), true).then(
-        (opened) => { if (link.isConnected && !opened) link.title = `Not opened: ${path}` },
+        (opened) => { if (this.host.isConnected && !opened) link.title = `Not opened: ${path}` },
         (error: unknown) => {
-          if (!link.isConnected) return // its view is gone (a freeze keeps it, and it still answers)
+          if (!this.host.isConnected) return // its view is gone; a freeze or a redraw keeps it, and it still answers
           if (error instanceof CoreCallError && error.code === 'Frozen') return this.options.frozen(error)
           const missing = error instanceof CoreCallError && error.code === 'NotFound'
           link.classList.toggle('md-unresolved', missing)
