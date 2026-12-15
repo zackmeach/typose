@@ -183,8 +183,12 @@ export class LensBudget {
         const model = share === 'model-add' ? this.model + bytes : this.model
         const total = raw + rendered + grid + search + copy + model + 2 * this.treeMax
         const granted = total === this.held || await this.core.call('reserve', this.view ? { view: this.view, bytes: total } : { doc: this.doc, gen: generation, bytes: total }).catch(() => false)
-        // A hand-off began while the core answered: what it granted, it holds, whatever is asked next.
-        if (epoch !== this.epoch) { if (granted && this.current(generation)) this.held = total; continue }
+        // A hand-off began while the core answered: what it granted, it holds, whatever is asked next. Raw applies a
+        // shrink before asking for it, so a granted one is its share now.
+        if (epoch !== this.epoch) {
+          if (granted && this.current(generation)) { this.held = total; if (share === 'raw' && raw < this.raw) this.raw = raw }
+          continue
+        }
         if (!granted) return false
         this.raw = raw
         this.rendered = rendered

@@ -418,7 +418,7 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
   const take = (req: number, bytes: number, surface: SurfaceState): Pending => {
     if (reads.has(req) || pendingViews.has(req)) throw new Refusal('InvalidParams', 'request id is already pending', 'id')
     if (!reserveTable(surfaces.size, leaseCount(), pendingViews.size + 1, viewBytes() + bytes))
-      throw new Refusal('Memory', `the memory budget cannot hold the pending view's ${bytes} bytes`)
+      throw new Refusal('Memory', "Typose's memory budget is full. Close a file, then try again") // the addon's Memory words, below
     const pending: Pending = { request: req, surface, bytes, disposed: false, previousView: surface.current }
     pendingViews.set(req, pending)
     const previous = surface.latest

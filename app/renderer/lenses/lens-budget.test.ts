@@ -125,6 +125,20 @@ it('a grant that comes in a hand-off is what the core holds: asking for the figu
   expect(budget.snapshot()).toMatchObject({ raw: 10, total: 10 })
 })
 
+it('a Raw shrink the core grants in a hand-off is Raw\'s share after it, so a later Raw never takes the old one as held', async () => {
+  const delayed = pending(), totals: number[] = []
+  const budget = new LensBudget({ call: (_, p) => { totals.push(p.bytes); return totals.length === 1 ? delayed.promise : Promise.resolve(true) } }, 1, 1, 1, 20, 20)
+  const asked = budget.reserveRaw(1, 10)
+  await settle()
+  const plan = budget.reloadReservation(10)
+  expect(await asked).toBe(false)
+  delayed.resolve(true)
+  await settle()
+  budget.cancelTransition(plan)
+  expect(budget.snapshot()).toMatchObject({ raw: 10, total: 10 })
+  expect(totals).toEqual([10])
+})
+
 it('what a holder gives back while a hand-off that fails is out is off the ledger after it', async () => {
   const totals: number[] = []
   const budget = new LensBudget({ call: async (_, p) => { totals.push(p.bytes); return true } }, 1, 1, 1, 10, 10)
