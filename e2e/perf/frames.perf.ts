@@ -232,7 +232,7 @@ test.describe('the paint probe on long lines and the freeze', () => {
   })
 
   test('expanding a long line is an input, answered when its further pieces show', async () => {
-    // One 300,000-byte line: five 64 KiB pieces, so its first row ends in "↪ more".
+    // One 300,000-byte line: five 64 KiB pieces of 2,048-unit rows, so its first piece's last row ends in "↪ more".
     l = await launchPackaged({ cdp: true, file: fixture('probe-long-line.txt', `${'x'.repeat(300_000)}\nend\n`) })
     const page = l.page!
     await waitOpen(page)
@@ -243,7 +243,7 @@ test.describe('the paint probe on long lines and the freeze', () => {
       await p.keyboard.press('ArrowUp')
       await p.waitForTimeout(200)
       await p.getByRole('button', { name: 'Show more of line 1' }).click()
-      await expect(p.locator('.vl-row[data-line="0"]')).toHaveCount(5)
+      await expect(p.locator('.vl-row[data-line="0"][data-piece="1"] .text').first()).toBeVisible()
     })
     run = { name: 'expand', r }
     console.log('probe expand', JSON.stringify({ valid: r.analysis.valid, unanswered: r.analysis.unanswered, never: r.analysis.neverPainted, answered: r.analysis.inputToPaint }))
