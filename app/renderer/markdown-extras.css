@@ -10,8 +10,8 @@
 .md-callout-title { color: var(--callout-tint); font-size: 13px; font-weight: 650; margin-bottom: 6px; }
 .md-callout > p:last-child { margin-bottom: 0; }
 .md-diagram { background: transparent; padding: 0; }
-/* Over `.md-column pre`'s padding: Gantt is laid out to the block's width, and the frame fills the block. */
-.md-column pre.md-diagram { padding: 0; }
+/* Over `.md-column pre`'s padding, once drawn: Gantt is laid out to the block's width, and the frame fills the block. */
+.md-column pre.md-diagram:has(> iframe) { padding: 0; }
 /* The frame takes no pointer: a right-click lands on the block, whose menu Rendered opens. Its text can't be selected. */
 .md-diagram iframe { width: 100%; border: 0; pointer-events: none; }
 /* Inside the edge: a block's paint containment (content-visibility) would clip a ring outside it. */

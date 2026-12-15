@@ -49,7 +49,7 @@ describe('FRAME_SRC', () => {
   it('takes an HTML document in base64 and nothing else', () => {
     for (const src of ['data:text/html;base64,PGh0bWw+', 'data:text/html;charset=UTF-8;base64,PGh0bWw+PC9odG1sPg=='])
       expect(FRAME_SRC.test(src), src).toBe(true)
-    for (const src of ['data:text/html,<script>alert(1)</script>', 'data:text/html;charset=UTF-8,<svg/>', 'data:image/svg+xml;base64,PHN2Zz4=',
+    for (const src of ['data:text/html,<script>alert(1)</script>', 'data:text/html,PGh0bWw+', 'data:text/html;charset=UTF-8,<svg/>', 'data:image/svg+xml;base64,PHN2Zz4=',
       'data:text/html;base64,PGh0bWw+\n', 'data:text/html;base64,PGh0bW==w+', 'data:text/html;base64,PGh0bWw+;x', ' data:text/html;base64,PGh0bWw+',
       'DATA:text/html;base64,PGh0bWw+', 'about:blank', 'javascript:alert(1)', 'https://example.invalid/'])
       expect(FRAME_SRC.test(src), src).toBe(false)
