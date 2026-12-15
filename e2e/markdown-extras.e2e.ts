@@ -220,10 +220,12 @@ test('the drawing process is outside the memory budget: a diagram draws with les
   const source = ['# Outside the budget', '', ...['flowchart LR\n  A --> B', 'typose-test-draw-spin'].flatMap(diagram => ['```mermaid', diagram, '```', ''])].join('\n')
   await (await live.app.browserWindow(win)).evaluate((w, path) => w.webContents.send('open-path', path), fixture('markdown-extras-outside.md', source))
   const diagrams = right.locator('.md-diagram')
-  // A refused charge keeps the source and says so in the block's title.
-  await expect.poll(() => diagrams.nth(0).evaluate(d => d.querySelector('iframe[sandbox=""]') ? 'frame' : d.getAttribute('title') ?? 'waiting'), { timeout: 30_000 }).toBe('frame')
-  // The second draws next and spins until its 5 s stop. Meanwhile, room for what Close card charges and 1 MiB more: the
-  // card's retirement joins the workspace bank's peak, and the bank holds three times its peak (workspace-budget.ts).
+  // A refused charge keeps the source and says so in the block's title; a refused draw, in its problem marker's.
+  await expect.poll(() => diagrams.nth(0).evaluate(d => d.querySelector('iframe[sandbox=""]') ? 'frame'
+    : d.querySelector('.problem')?.getAttribute('title') ?? d.getAttribute('title') ?? 'waiting'), { timeout: 30_000 }).toBe('frame')
+  // The second draws next and spins until its 5 s stop. Meanwhile, room for what Close card charges: the card's
+  // retirement joins the workspace bank's peak, and the bank holds three times its peak (workspace-budget.ts). Measured,
+  // the sum below leaves about 66 MiB to spare, not the 1 MiB it adds.
   await expect(diagrams.nth(1).locator('pre.diagram-source')).toBeAttached()
   const { view, bank } = await win.evaluate(() => {
     const hooks = (window as unknown as { typoseTest: TestHooks }).typoseTest
