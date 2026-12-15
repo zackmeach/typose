@@ -4,7 +4,7 @@
 // read-only TYPOSE_MARKS hook, so a launch without `cdp` passes no debugging switch at all (a cold launch).
 import { type Browser, type Page, chromium, expect } from '@playwright/test'
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { type Exit, cleanups, keepEvidence, test } from './app'
@@ -65,6 +65,8 @@ export async function launchPackaged(opts: LaunchOptions = {}): Promise<Packaged
   const exe = opts.exe ?? PACKAGED.exe
   if (!existsSync(exe)) throw new Error(`${exe} is missing: run \`npm run package\` first`)
   const userData = mkdtempSync(join(tmpdir(), 'typose-pkg-'))
+  // JSONL opens in Rows by default; the tests that drive a packaged launch on JSONL were written for Raw's list.
+  writeFileSync(join(userData, 'config.toml'), 'lens_jsonl = "raw"\n')
   const marksFile = join(userData, 'marks.jsonl')
   // Never inherit TYPOSE_* from the shell: a stray hook would change what's measured.
   const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('TYPOSE_')))
