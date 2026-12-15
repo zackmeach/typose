@@ -505,8 +505,14 @@ test('an HTML or SVG file is handed off only from its warning sheet: the card me
   expect(await axe(win)).toEqual([])
   await page.getByRole('button', { name: 'Cancel' }).click()
   await expect(page).toHaveCount(0)
+  await expect.poll(() => win.evaluate(() => document.activeElement?.tagName ?? 'BODY')).not.toBe('BODY') // the menu that opened it is gone
   expect(await calls()).toEqual([])
-  // The command: the same sheet, whose Open with… hands the file off through the warning's action.
+  // The command: the same sheet. Cancel puts the focus on the file's tab, the palette that opened the sheet being gone.
+  await runCommand(win, OPEN_WITH)
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page).toHaveCount(0)
+  await expect(win.getByRole('tab', { name: 'warned-page.html', exact: true })).toBeFocused()
+  // Its Open with… hands the file off through the warning's action.
   await runCommand(win, OPEN_WITH)
   await page.getByRole('button', { name: OPEN_WITH }).click()
   await expect(page).toHaveCount(0)
@@ -534,13 +540,15 @@ test('an HTML or SVG file is handed off only from its warning sheet: the card me
   await finish(l)
 })
 
-test('the sidebar and a link reach the warning sheet: an SVG row, an HTML row’s menu, and a link clicked three ways', async () => {
+test('the sidebar and a link reach the warning sheet: an SVG row, an HTML row’s menu, and a link clicked three ways; a junction named as Markdown says why', async () => {
   test.skip(process.platform !== 'win32', 'folder browsing is currently Windows-only')
   mkdirSync(FIXTURES, { recursive: true })
   const root = mkdtempSync(join(FIXTURES, 'warned-folder-'))
   writeFileSync(join(root, 'page.html'), '<p>synthetic</p>\n')
   writeFileSync(join(root, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>\n')
   writeFileSync(join(root, 'notes.md'), '# Notes\n\nSee [the icon](icon.svg).\n')
+  mkdirSync(join(root, 'elsewhere'))
+  symlinkSync(join(root, 'elsewhere'), join(root, 'linked.md'), 'junction') // as an online-only file, refused by its attributes
   let l: Awaited<ReturnType<typeof launch>> | undefined
   try {
     l = await launch({ hooks: true, file: join(root, 'notes.md'), env: RECORD })
@@ -556,6 +564,15 @@ test('the sidebar and a link reach the warning sheet: an SVG row, an HTML row’
     await icon.getByRole('button', { name: 'Cancel' }).click()
     await expect(icon).toHaveCount(0)
     expect(await calls()).toEqual([])
+    // A type Typose shows, refused for what the entry is: the sheet says so, not that Typose doesn't show Markdown.
+    await win.getByRole('treeitem', { name: 'linked.md', exact: true }).locator('.folder-row').click()
+    const linked = win.getByRole('dialog', { name: 'linked.md is stored online only, or is a link' })
+    await expect(linked).toContainText('Typose doesn\'t open a file stored online only, or a symbolic link or junction. You can open it in another app, or show it in its folder.')
+    await expect(linked.getByRole('button')).toHaveText(['Cancel', OPEN_WITH, SHOW])
+    await linked.getByRole('button', { name: 'Cancel' }).click()
+    await expect(linked).toHaveCount(0)
+    await expect(win.getByRole('treeitem', { name: 'linked.md', exact: true })).toBeFocused()
+    expect(await calls()).toEqual([])
     // An HTML row's menu: its Open with… shows the warning, whose Open with… hands the file off.
     await win.getByRole('treeitem', { name: 'page.html', exact: true }).locator('.folder-row').click({ button: 'right' })
     await win.getByRole('menuitem', { name: OPEN_WITH }).click()
@@ -563,6 +580,7 @@ test('the sidebar and a link reach the warning sheet: an SVG row, an HTML row’
     await expect(page).toContainText('HTML files can run scripts')
     await page.getByRole('button', { name: OPEN_WITH }).click()
     await expect(page).toHaveCount(0)
+    await expect.poll(() => win.evaluate(() => document.activeElement?.tagName ?? 'BODY')).not.toBe('BODY') // the menu that opened it is gone
     await expect.poll(calls).toEqual(opened(join(root, 'page.html')))
     // A link to the SVG file, clicked, Ctrl+clicked and Shift+clicked: the warning each time.
     const link = win.getByRole('link', { name: 'the icon', exact: true })
