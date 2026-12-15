@@ -547,8 +547,9 @@ export class TranscriptView {
     link.addEventListener('click', (event) => {
       event.preventDefault()
       void open(path, path, linkGesture(event, link), true).then(
-        (opened) => { if (!opened) link.title = `Not opened: ${path}` },
+        (opened) => { if (!this.signal.aborted && !opened) link.title = `Not opened: ${path}` },
         (error: unknown) => {
+          if (this.signal.aborted) return
           if (error instanceof CoreCallError && error.code === 'Frozen') return this.options.frozen(error)
           const missing = error instanceof CoreCallError && error.code === 'NotFound'
           link.classList.toggle('md-unresolved', missing)

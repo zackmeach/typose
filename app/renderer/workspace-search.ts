@@ -21,7 +21,7 @@ export async function indexRoot(core: CoreClient, root: RootView, hidden: boolea
   const files: QuickFile[] = [], queue = [{ ref: start, prefix: root.node.name, absolute: root.path.replace(/[\\/]+$/, '') }]
   const excluded = new Set(excludes.map(s => s.toLowerCase()))
   const partial = () => `Quick open shows the first ${limit.toLocaleString()} entries of ${root.node.name}`
-  let visited = 0, unreadable = 0
+  let visited = 0, unreadable = 0, skipped = 0
   try {
     for (let at = 0; at < queue.length; at++) {
       const directory = queue[at]
@@ -33,6 +33,7 @@ export async function indexRoot(core: CoreClient, root: RootView, hidden: boolea
           .catch(error => { if (at === 0 || signal.aborted) throw error; return undefined })
         if (signal.aborted) return
         if (!page) { unreadable++; break }
+        skipped += page.skipped ?? 0
         for (const entry of page.entries) {
           if (excluded.has(entry.name.toLowerCase())) continue
           const path = directory.prefix + '/' + entry.name
@@ -45,7 +46,8 @@ export async function indexRoot(core: CoreClient, root: RootView, hidden: boolea
         changed({ files: [...files], state: `Indexing ${root.node.name} · ${files.length.toLocaleString()} files` })
       } while (cursor)
     }
-    changed({ files, state: `${root.node.name} · ${files.length.toLocaleString()} files` + (unreadable ? ` · ${unreadable.toLocaleString()} unreadable folder${unreadable === 1 ? '' : 's'} skipped` : '') })
+    changed({ files, state: `${root.node.name} · ${files.length.toLocaleString()} files` + (unreadable ? ` · ${unreadable.toLocaleString()} unreadable folder${unreadable === 1 ? '' : 's'} skipped` : '')
+      + (skipped ? ` · ${skipped === 1 ? "1 name Typose can't show is" : `${skipped.toLocaleString()} names Typose can't show are`} left out` : '') })
   } catch (error) { if (!signal.aborted) changed({ files, state: `Quick open could not read ${root.node.name} · ${error instanceof Error ? error.message : String(error)}` }) }
   finally { await release(core, scratch) }
 }

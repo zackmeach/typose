@@ -11,7 +11,10 @@ export type QuickChoice = { recent: RecentLocation } | { file: QuickFile }
 interface Result { id: string; label: string; path: string; score: number; badge?: string; command?: Command; choice?: QuickChoice }
 interface Section { title: string; rows: Result[] }
 const BADGES: Record<string, string> = { md: 'MD', markdown: 'MD', csv: 'CSV', tsv: 'CSV', json: 'JSON', jsonc: 'JSON', jsonl: 'JSONL', ndjson: 'JSONL', yaml: 'YAML', yml: 'YAML' }
-const badge = (path: string, folder = false): string | undefined => folder ? 'DIR' : BADGES[path.slice(path.lastIndexOf('.') + 1).toLowerCase()]
+const badge = (path: string, folder = false): string | undefined => {
+  const extension = path.slice(path.lastIndexOf('.') + 1).toLowerCase()
+  return folder ? 'DIR' : Object.hasOwn(BADGES, extension) ? BADGES[extension] : undefined
+}
 const sameFile = (path: string) => path.replace(/\\/g, '/').replace(/^\/\/\?\//, '').replace(/\/+$/, '').toLowerCase()
 const byScore = (a: Result, b: Result) => b.score - a.score
 /** Non-empty sections, the best-matching one first (ties keep their natural order), so the first row is always the best match. */

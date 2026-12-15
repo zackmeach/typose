@@ -151,14 +151,14 @@ export function FolderSidebar(props: FolderSidebarProps) {
           </MenuTrigger>
         </span> : null}
       </div>
-      {node.error ? <div className="folder-error" role="status">
+      {node.error ? <div className="folder-error" role="status" style={{ marginLeft: 8 + level * 16 }}>
         {node.error}
         {level === 1 ? <><Button className="folder-inline" onPress={() => props.onLocate(root.id)}>{root.network ? 'Reconnect' : 'Locate…'}</Button><Button className="folder-inline" onPress={() => remove(root.id)}>Remove</Button></> : null}
       </div> : null}
       {node.expanded ? <div role="group">
         {node.children?.map(child => nodeView(root, child, level + 1, node.id))}
         {node.skipped ? <div className="folder-skipped" role="status" style={{ marginLeft: 8 + level * 16 }}>{skippedLine(node.skipped)}</div> : null}
-        {node.loading ? <div className="folder-loading" role="status">Loading…</div> : null}
+        {node.loading ? <div className="folder-loading" role="status" style={{ marginLeft: 8 + level * 16 }}>Loading…</div> : null}
         {node.hasMore ? <Button className="folder-more" isDisabled={node.loading} onPress={() => props.onMore(root.id, node.id)}>Load more in {node.name}</Button> : null}
       </div> : null}
     </div>
