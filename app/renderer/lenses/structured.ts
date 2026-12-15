@@ -22,7 +22,8 @@ const SEVERITY: Record<string, string> = { error: '4', fatal: '4', warn: '3', wa
 const tint = (type: string): string => {
   let hash = 0
   for (const char of type) hash = (hash * 31 + char.codePointAt(0)!) >>> 0
-  return SEVERITY[type.toLowerCase()] ?? String(hash % 6)
+  const severity = type.toLowerCase()
+  return Object.hasOwn(SEVERITY, severity) ? SEVERITY[severity] : String(hash % 6)
 }
 /** Z80: HH:MM:SS.mmm, as written, from an ISO-8601 or time-of-day value; anything else unchanged. */
 const clock = (value = ''): string => {
