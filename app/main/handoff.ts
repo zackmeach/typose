@@ -19,7 +19,8 @@ export interface HandoffDeps {
   /** Windows' PATHEXT, added to the shared list. */
   pathext: string
   isDirectory(path: string): Promise<boolean>
-  /** fs.promises.lstat, which never follows a link: whether `path` itself is a symbolic link or junction. */
+  /** fs.promises.lstat, which never follows a link: whether `path` itself is a symbolic link or junction. A folder a
+   *  volume is mounted in reads as a plain folder; Windows mounts only local volumes there. */
   isLink(path: string): Promise<boolean>
   /** fs.promises.realpath, on Windows: the file's long name, for a path that may use a short (8.3) alias. */
   longName(path: string): Promise<string>

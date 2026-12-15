@@ -588,9 +588,12 @@ test('a link whose path runs through a junction is handed off nowhere, and the s
   const pdf = join(root, 'real', 'manual.pdf')
   mkdirSync(join(root, 'real'))
   writeFileSync(pdf, '%PDF-1.4 synthetic\n')
-  // A junction needs no Developer Mode, unlike a symbolic link; main looks for both the same way, with lstat.
+  // A junction needs no Developer Mode; a symbolic link does, and is tried only where the account may make one (CI's
+  // runners can). Main looks for both the same way, with lstat.
   symlinkSync(join(root, 'real'), join(root, 'via'), 'junction')
-  writeFileSync(join(root, 'notes.md'), '# Kit\n\n[Through](via/manual.pdf) [Direct](real/manual.pdf)\n')
+  const links = ['via']
+  try { symlinkSync(join(root, 'real'), join(root, 'sym'), 'dir'); links.push('sym') } catch (e) { if ((e as { code?: string }).code !== 'EPERM') throw e }
+  writeFileSync(join(root, 'notes.md'), '# Kit\n\n[Through via](via/manual.pdf) [Through sym](sym/manual.pdf) [Direct](real/manual.pdf)\n')
   let l: Awaited<ReturnType<typeof launch>> | undefined
   try {
     l = await launch({ hooks: true, file: join(root, 'notes.md'), env: RECORD })
@@ -598,12 +601,13 @@ test('a link whose path runs through a junction is handed off nowhere, and the s
     const calls = await shellCalls(l.app)
     await expect(win.locator('.md-scroller')).toHaveAttribute('data-ready', '1', { timeout: 30_000 })
     const sheet = win.getByRole('dialog', { name: 'Typose doesn\'t show PDF files' })
-    for (const button of [OPEN_WITH, SHOW]) {
-      await win.getByRole('link', { name: 'Through', exact: true }).click()
-      await expect(sheet.locator('code')).toHaveText(join(root, 'via', 'manual.pdf'))
-      await sheet.getByRole('button', { name: button }).click()
-      await expect(notice(win)).toHaveText('Typose doesn’t hand off a file reached through a symbolic link or junction')
-    }
+    for (const link of links)
+      for (const button of [OPEN_WITH, SHOW]) {
+        await win.getByRole('link', { name: 'Through ' + link, exact: true }).click()
+        await expect(sheet.locator('code')).toHaveText(join(root, link, 'manual.pdf'))
+        await sheet.getByRole('button', { name: button }).click()
+        await expect(notice(win)).toHaveText('Typose doesn’t hand off a file reached through a symbolic link or junction')
+      }
     expect(await calls()).toEqual([])
     await win.getByRole('link', { name: 'Direct', exact: true }).click()
     await sheet.getByRole('button', { name: OPEN_WITH }).click()
