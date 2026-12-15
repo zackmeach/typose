@@ -4,7 +4,7 @@ import { Button, Dialog, DialogTrigger, Heading, Menu, MenuItem, MenuTrigger, Mo
 import { MAX_PRINT_PAGES, type CapturedLocation, type CsvInfo, type CsvOptions, type HandoffSubject, type Hello, type Limits, type MdBuild, type Methods, type Opened, type SurfaceRef, type ViewRef } from '../shared/protocol'
 import { canOpen, extension, isExecutable, isWarned } from '../shared/handoff'
 import { type HandoffKind, OPEN_WITH, SHOW_IN_FOLDER, handOff, useHandOffNotice } from './handoff'
-import { type Action, type Card, FOLLOW_RETRY, GREW_REFRESH, type LensName, SNAPSHOT_LENSES, fileName, infoLine, jsonlCounts, parentName, view } from './card'
+import { type Action, type Card, FOLLOW_RETRY, GREW_REFRESH, type LensName, SNAPSHOT_LENSES, TEXT_NAMES, fileName, infoLine, jsonlCounts, parentName, view } from './card'
 import { followed, follower } from './follow'
 import { FileIcon } from './file-icon'
 import { type CoreClient, CoreCallError } from './core'
@@ -1367,8 +1367,21 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
   }
   function sheetHandOff(kind: 'show' | 'open' | 'warned'): void {
     if (!sheet) return
-    setSheet(null)
+    closeSheet()
     void handOff(kind, sheet.subject, sheet.path ?? sheet.name).then(handOffNotice)
+  }
+  /** The sheet's focus goes back where it came from. When that was a menu or the palette, gone now, it goes to the
+   *  sidebar's row for an entry's sheet, else to the file's tab. Two frames on: the sheet restores its own first. */
+  function closeSheet(): void {
+    const entry = sheet !== null && 'entry' in sheet.subject
+    setSheet(null)
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+      if (document.activeElement !== null && document.activeElement !== document.body) return
+      const selected = workspace.getSnapshot().selected
+      const back = entry ? document.querySelector<HTMLElement>('[role="tree"] [role="treeitem"][tabindex="0"]')
+        : selected ? document.getElementById('file-' + selected) : null
+      ;(back ?? document.querySelector<HTMLElement>('.card-state button'))?.focus()
+    }))
   }
   const actions: Record<Action, () => void> = {
     'Open with default app': () => cardHandOff('open'),
@@ -1532,7 +1545,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
         onCsvInfo={info => setCard(c => c.kind === 'open' && c.opened === card.opened && c.csv?.ref.revision === info.ref.revision ? { ...c, csv: info } : c)} />
     ) : 'rendered' in shown.body && card.build ? (
       <LensHost {...host} mode="rendered" build={card.build} builtAt={card.builtAt}
-        onExecutable={(href, path) => setSheet({ name: fileName(path), path, link: true,
+        onRefusedLink={(href, path) => setSheet({ name: fileName(path), path, link: true,
           subject: { session: currentSession.current, doc: card.opened.doc, gen: card.opened.gen, href } })}
         onShowRaw={(line) => {
           jumpTo.current = line
@@ -1804,7 +1817,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
             </div>
           </form></div></FocusScope>
         })() : null}
-        {sheet ? <ModalOverlay isOpen isDismissable className="handoff-overlay" onOpenChange={open => { if (!open) setSheet(null) }}>
+        {sheet ? <ModalOverlay isOpen isDismissable className="handoff-overlay" onOpenChange={open => { if (!open) closeSheet() }}>
           <Modal className="handoff-sheet">
             <Dialog className="handoff-dialog">
               {isExecutable(sheet.name) ? <>
@@ -1813,13 +1826,16 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
               </> : isWarned(sheet.name) ? <>
                 <Heading slot="title" level={2}>Open {sheet.name} in another app?</Heading>
                 <p>{extension(sheet.name).slice(1).toUpperCase()} files can run scripts in the app that opens them, outside Typose's protections.</p>
+              </> : TEXT_NAMES.test(sheet.name) ? <>
+                <Heading slot="title" level={2}>{sheet.name} is stored online only, or is a link</Heading>
+                <p>Typose doesn't open a file stored online only, or a symbolic link or junction. {canOpen(sheet.name) ? "If it's stored online only, you can open it in another app, or show it in its folder." : "If it's stored online only, you can show it in its folder."} Typose doesn't hand off a link.</p>
               </> : <>
                 <Heading slot="title" level={2}>Typose doesn't show {extension(sheet.name).slice(1).toUpperCase() || 'these'} files</Heading>
                 <p>{canOpen(sheet.name) ? 'You can open it in another app, or show it in its folder.' : 'You can show it in its folder.'}</p>
               </>}
               {sheet.path ? <code>{sheet.path}</code> : null}
               <div className="handoff-actions">
-                <Button className="open-button" onPress={() => setSheet(null)}>Cancel</Button>
+                <Button className="open-button" onPress={closeSheet}>Cancel</Button>
                 {isWarned(sheet.name) ? <Button className="open-button" data-handoff="warned" onPress={() => sheetHandOff('warned')}>{OPEN_WITH}</Button>
                   : isExecutable(sheet.name) || !canOpen(sheet.name) ? null : <Button className="open-button" data-handoff="true" onPress={() => sheetHandOff('open')}>{OPEN_WITH}</Button>}
                 <Button className="open-button" data-handoff="true" autoFocus onPress={() => sheetHandOff('show')}>{SHOW_IN_FOLDER}</Button>
@@ -1890,15 +1906,15 @@ interface LensHostProps {
   onShowRaw(line: number): void
   onOpenLocal(target: string, path: string, gesture: LocalGesture, tool?: true): Promise<boolean>
   /** Rendered's link to a file Typose doesn't open, a program or script among them (Z79). */
-  onExecutable?(href: string, path: string): void
+  onRefusedLink?(href: string, path: string): void
   onDisposed(opened: Opened): void
 }
 
 /** Mounts Raw or Rendered into the card body. A switch or Reload of this document keeps the previous lens's top line. */
-function LensHost({ core, onFind, session, budget, retained, lens, jumpTo, place, hadFocus, restoreFocus, atLine, opened, name, size, lines, indexed, limits, frozen, mode, build, builtAt, csv, csvOptions, onCsvInfo, structured, onRows, onFrozen, notice, onShowRaw, onOpenLocal, onExecutable, onDisposed }: LensHostProps) {
+function LensHost({ core, onFind, session, budget, retained, lens, jumpTo, place, hadFocus, restoreFocus, atLine, opened, name, size, lines, indexed, limits, frozen, mode, build, builtAt, csv, csvOptions, onCsvInfo, structured, onRows, onFrozen, notice, onShowRaw, onOpenLocal, onRefusedLink, onDisposed }: LensHostProps) {
   const host = useRef<HTMLDivElement>(null)
-  const handlers = useRef({ onFrozen, onShowRaw, onOpenLocal, onExecutable, onDisposed, onCsvInfo, notice })
-  handlers.current = { onFrozen, onShowRaw, onOpenLocal, onExecutable, onDisposed, onCsvInfo, notice }
+  const handlers = useRef({ onFrozen, onShowRaw, onOpenLocal, onRefusedLink, onDisposed, onCsvInfo, notice })
+  handlers.current = { onFrozen, onShowRaw, onOpenLocal, onRefusedLink, onDisposed, onCsvInfo, notice }
   const live = useRef({ size, lines, indexed })
   live.current = { size, lines, indexed }
   // A lens switch unmounts this host with its panel, and the lens leaves the page, taking the focus with it, before the
@@ -1937,7 +1953,7 @@ function LensHost({ core, onFind, session, budget, retained, lens, jumpTo, place
           onFrozen: onFrozenHere, atLine: at, onShowRaw: (line) => handlers.current.onShowRaw(line),
           notice: message => handlers.current.notice(message),
           onOpenLocal: (target, path, gesture) => handlers.current.onOpenLocal(target, path, gesture), budget: budget ?? undefined,
-          onExecutable: (href, path) => handlers.current.onExecutable?.(href, path), size: builtAt
+          onRefusedLink: (href, path) => handlers.current.onRefusedLink?.(href, path), size: builtAt
         })
         made.setLineCount(live.current.lines) // over a grown card, as Raw and Tree
         retained.current = { session, doc: opened.doc, gen: opened.gen, view: made }

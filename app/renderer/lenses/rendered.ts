@@ -59,7 +59,7 @@ export interface RenderedOptions {
   onOpenLocal?(target: string, path: string, gesture: LocalGesture): Promise<boolean>
   /** A link to a program or script, or to another file Typose doesn't open, by its `data-href`: never opened, only shown
    *  where it is, in the hand-off sheet (Z79). */
-  onExecutable?(href: string, path: string): void
+  onRefusedLink?(href: string, path: string): void
   budget?: LensBudget
   /** Z95: the length the build was made from, once a Refresh made it; `opened.size` until then. Copy all ends there. */
   size?: number
@@ -595,7 +595,7 @@ export class RenderedLens {
         if (!await this.options.onOpenLocal?.(target.target, target.path, gesture)) a.title = `Not opened: ${href}`
         else if (/#./.test(href)) this.options.notice(HEADING_JUMP) // `other.md#heading` opened other.md, at its top
       } else if (target.kind === 'executable' || target.kind === 'unsupported') {
-        this.options.onExecutable?.(href, target.path)
+        this.options.onRefusedLink?.(href, target.path)
       } else if (target.kind === 'heading' && interaction === this.interaction) {
         this.atLine = target.line
         this.moved = false
