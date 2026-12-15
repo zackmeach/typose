@@ -540,13 +540,13 @@ impl Doc {
         &self,
         generation: f64,
         cancel: &Cancel,
-    ) -> std::result::Result<AsyncTask<Finish>, Error<Code>> {
+    ) -> std::result::Result<OwnThread<Finish>, Error<Code>> {
         let (raw, generation) = self.at_generation(generation)?;
         let entry = self.structured.state.lock().unwrap().as_ref().filter(|e| e.generation == generation).cloned();
         let entry = entry
             .filter(|entry| entry.jsonl.is_some())
             .ok_or_else(|| Error::new(Code::Stale, "No JSONL structured index for this generation"))?;
-        Ok(AsyncTask::new(Finish {
+        Ok(OwnThread(Finish {
             raw: raw.clone(),
             owner: self.structured.clone(),
             entry,

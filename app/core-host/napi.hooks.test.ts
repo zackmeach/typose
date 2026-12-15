@@ -3,7 +3,7 @@
 // the ledger refusing an open it can't hold (plan C1). Run by `npm run test:hooks`, after `npm run build:addon:hooks`;
 // the release addon has none of this.
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
@@ -678,3 +678,82 @@ it('Z95: a refresh takes a page slot: with more pool threads than slots, a fifth
   expect(order).toHaveLength(5)
   expect(order.indexOf('fifth'), child.stdout).toBeGreaterThan(0) // after at least one of the four
 }, 60_000) // above the child's own 30 s: vitest fails a synchronous test that overran its default 5 s even when it passed
+
+// A CSV configure and a structured build wait for an index slot on a thread of their own, not on one of libuv's pool
+// threads, and a CSV configure gives its page slot back while it waits. With libuv's default pool of 4 (the child's),
+// four of them waiting behind two long JSONL builds would otherwise hold every pool thread, or every page slot, and a
+// page read on another document would wait until a build ended.
+it('a page read runs while four CSV configures or four JSONL builds wait for an index slot', () => {
+  const at = join(dir, 'index-wait')
+  mkdirSync(at)
+  writeFileSync(join(at, 'small.txt'), Array.from({ length: 1000 }, (_, i) => `line ${i}\n`).join(''))
+  for (let i = 0; i < 4; i++) {
+    writeFileSync(join(at, `w${i}.csv`), 'a,b,c\n' + Array.from({ length: 1000 }, (_, r) => `${r},${r * 2},x\n`).join(''))
+    writeFileSync(join(at, `w${i}.jsonl`), Array.from({ length: 200 }, (_, r) => `{"r":${r}}\n`).join(''))
+  }
+  // 16 MiB each: 16 chunk reads at the 200 ms read delay hold an index slot for about 3 s.
+  for (const n of ['h0', 'h1']) writeFileSync(join(at, `${n}.jsonl`), (JSON.stringify({ pad: 'p'.repeat(1000) }) + '\n').repeat(16_600))
+  const script = `
+const [, addon, dir] = process.argv
+const core = require(addon), path = require('node:path')
+const P = (n) => path.join(dir, n), now = () => performance.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const alive = () => (({ jobs, tasks, handles }) => ({ jobs, tasks, handles }))(core.debugStats())
+const quiet = async () => {
+  for (const t = now(); now() - t < 20000; ) {
+    const a = alive()
+    if (!a.jobs && !a.tasks && !a.handles) return true
+    await sleep(5)
+  }
+  return false
+}
+const indexed = (doc) => new Promise((ok, fail) => doc.startIndex(new core.Cancel(), (p) => (p.error ? fail(new Error(p.error)) : p.done && ok())))
+;(async () => {
+  core.setBudget(require('node:os').totalmem())
+  const warm = core.Doc.open(P('small.txt')) // the first slot reserves the pool for the process's life
+  await indexed(warm)
+  warm.close()
+  await quiet()
+  const base = core.debugStats().ledger.used, out = {}
+  for (const kind of ['csv', 'jsonl']) {
+    const cancels = [], C = () => cancels[cancels.push(new core.Cancel()) - 1]
+    const small = core.Doc.open(P('small.txt'))
+    await indexed(small)
+    const waiters = [0, 1, 2, 3].map((i) => core.Doc.open(P('w' + i + '.' + kind)))
+    const holders = ['h0.jsonl', 'h1.jsonl'].map((n) => core.Doc.open(P(n)))
+    core.setReadDelay(200)
+    const t0 = now()
+    await Promise.all(holders.map((d) => d.structuredBuild(d.generation, C()))) // each resolves once its job holds a slot
+    const waiting = Promise.allSettled(waiters.map((d) =>
+      kind === 'csv' ? d.csvConfigure(d.generation, ',', 1, C()) : d.structuredBuild(d.generation, C())))
+    await sleep(300)
+    const t1 = now()
+    await small.page(small.generation, 0, 10, C())
+    const read = Math.round(now() - t1)
+    const settled = (await waiting).map((s) => s.status)
+    const waited = Math.round(now() - t0)
+    core.setReadDelay(0)
+    for (const c of cancels) c.cancel()
+    for (const d of [small, ...waiters, ...holders]) d.close()
+    out[kind] = { read, waited, settled, quiet: await quiet(), ledger: core.debugStats().ledger.used - base }
+  }
+  console.log(JSON.stringify(out))
+})().catch((e) => {
+  console.error(e)
+  process.exit(1)
+})
+`
+  const addon = createRequire(import.meta.url).resolve('typose-node/hooks')
+  const env = { ...process.env }
+  delete env.UV_THREADPOOL_SIZE // libuv's default pool: 4 threads
+  const child = spawnSync(process.execPath, ['-e', script, addon, at], { env, encoding: 'utf8', timeout: 60_000 })
+  expect(child.status, child.stderr).toBe(0)
+  type Run = { read: number; waited: number; settled: string[]; quiet: boolean; ledger: number }
+  const out = JSON.parse(child.stdout) as Record<'csv' | 'jsonl', Run>
+  for (const run of [out.csv, out.jsonl]) {
+    expect(run.settled, child.stdout).toEqual(['fulfilled', 'fulfilled', 'fulfilled', 'fulfilled'])
+    expect(run.waited, child.stdout).toBeGreaterThan(2000) // the waiters waited behind the holders, the read among them
+    expect(run.read, child.stdout).toBeLessThan(1000)
+    expect(run.quiet, child.stdout).toBe(true)
+    expect(run.ledger, child.stdout).toBe(0)
+  }
+}, 90_000) // above the child's own 60 s

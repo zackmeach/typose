@@ -239,8 +239,12 @@ impl Task for Configure {
                         || self.owner.closed.load(Ordering::Relaxed)
                         || self.owner.epoch.load(Ordering::Relaxed) != self.epoch
                 };
+                // The index slot is waited for without the page slot, which a page read may need. One is taken again
+                // after it, for `resolve`'s identity check (`pages::PAGE_TEMP` counts its path copies).
+                self.slot = None;
                 self.build_slot = Some(slot(Work::Index, &stop)?);
                 self.build_temp = Some(Reservation::new(core_csv::TEMP_BYTES).map_err(DocError::Memory)?);
+                self.slot = Some(slot(Work::Page, &stop)?);
             }
             Ok(Arc::new(State {
                 csv,
@@ -564,7 +568,7 @@ impl Doc {
         header: f64,
         cancel: &Cancel,
         fresh: Option<bool>,
-    ) -> std::result::Result<AsyncTask<Configure>, Error<Code>> {
+    ) -> std::result::Result<OwnThread<Configure>, Error<Code>> {
         let delimiter = match delimiter.as_str() {
             "auto" => None,
             "," => Some(b','),
@@ -605,7 +609,7 @@ impl Doc {
                 + 1;
             (revision, self.csv.epoch.fetch_add(1, Ordering::Relaxed) + 1)
         };
-        Ok(AsyncTask::new(Configure {
+        Ok(OwnThread(Configure {
             raw: raw.clone(),
             owner: self.csv.clone(),
             options,

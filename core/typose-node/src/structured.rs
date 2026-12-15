@@ -520,7 +520,7 @@ impl Doc {
         generation: f64,
         cancel: &Cancel,
         fresh: Option<bool>,
-    ) -> std::result::Result<AsyncTask<Build>, Error<Code>> {
+    ) -> std::result::Result<OwnThread<Build>, Error<Code>> {
         let (raw, generation) = self.at_generation(generation)?;
         let format = format(raw.document().path())
             .ok_or_else(|| Error::new(Code::Refused, "No structured lens for this format"))?;
@@ -552,7 +552,7 @@ impl Doc {
         {
             flag.store(true, Ordering::Relaxed);
         }
-        Ok(AsyncTask::new(Build {
+        Ok(OwnThread(Build {
             raw: raw.clone(),
             owner: self.structured.clone(),
             generation,
