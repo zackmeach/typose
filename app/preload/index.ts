@@ -133,6 +133,7 @@ const typose: TyposeApi = {
   showInFolder: (subject) => ipcRenderer.invoke('show-in-folder', subject, takeHandoff()),
   openWithDefault: (subject) => ipcRenderer.invoke('open-with-default', subject, takeHandoff()),
   openWarned: (subject) => ipcRenderer.invoke('open-warned', subject, takeHandoff(true)),
+  dropHandoff: () => { handoffToken = undefined },
   copyImagePath: (subject) => ipcRenderer.invoke('copy-image-path', subject, takeHandoff()),
   // The press spends its hand-off token now, opening one save in main; the bytes follow when drawn, with the slot id.
   beginSave: () => {

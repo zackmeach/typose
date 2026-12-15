@@ -2,7 +2,7 @@ import { BrowserWindow, Menu, MessageChannelMain, app, clipboard, crashReporter,
 import type { IpcMainInvokeEvent, MenuItemConstructorOptions, Session, WebContents } from 'electron'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
-import { readFile, realpath, stat, writeFile } from 'node:fs/promises'
+import { lstat, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { extname, join, sep } from 'node:path'
 import coreHostPath from '../core-host/index?modulePath'
 import { MAX_PRINT_PAGES, type Command, type PrintDocumentResult } from '../shared/protocol'
@@ -478,6 +478,7 @@ void app.whenReady().then(() => {
         takeGesture: token => gesture.take(token),
         granted, resolve: subject => askCore(subject), platform: process.platform, pathext: process.env.PATHEXT ?? '',
         isDirectory: async path => (await stat(path)).isDirectory(),
+        isLink: async path => (await lstat(path)).isSymbolicLink(),
         longName: path => realpath(path),
         show: path => viaShell({ action: 'show', path }, () => shell.showItemInFolder(path), undefined),
         open: path => viaShell({ action: 'open', path }, () => shell.openPath(path), Promise.resolve('')),

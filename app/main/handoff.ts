@@ -2,7 +2,7 @@
 // Typose holds; main (or the core host, for main) turns that into a path, and checks the path before any shell call or
 // clipboard write.
 import { posix, win32 } from 'node:path'
-import { canOpen, isExecutable, isWarned, openWithLabel } from '../shared/handoff'
+import { canOpen, extension, isExecutable, isWarned, openWithLabel } from '../shared/handoff'
 import type { HandoffResult } from '../shared/protocol'
 
 /** `warned`: Open with… from the warning sheet, the only action that takes a `WARNED` type, and only those. */
@@ -19,6 +19,9 @@ export interface HandoffDeps {
   /** Windows' PATHEXT, added to the shared list. */
   pathext: string
   isDirectory(path: string): Promise<boolean>
+  /** fs.promises.lstat, which never follows a link: whether `path` itself is a symbolic link or junction. A folder a
+   *  volume is mounted in reads as a plain folder; Windows mounts only local volumes there. */
+  isLink(path: string): Promise<boolean>
   /** fs.promises.realpath, on Windows: the file's long name, for a path that may use a short (8.3) alias. */
   longName(path: string): Promise<string>
   show(path: string): void
@@ -89,13 +92,38 @@ export function gestures(now: () => number = () => performance.now()) {
 const refuse = (reason: string): HandoffResult => ({ ok: false, reason })
 const message = (e: unknown) => e instanceof Error ? e.message : String(e)
 
+/** Types Linux's file type database has no name rule for: the default app would be picked by the file's contents. */
+const BY_CONTENT = new Set(['.jsonc', '.jsonl', '.ndjson'])
+
 /** Why Open with… won't take a file by its name, or null: the program list, then the warned types, which only `warned`
- *  takes, then the allowlist. */
-function openRefusal(action: HandoffAction, path: string, pathext: string): string | null {
-  if (isExecutable(path, pathext)) return 'Typose won’t open programs or scripts · show the file in its folder instead'
+ *  takes, then the allowlist, which on Linux leaves out the types whose app is picked by their contents. */
+function openRefusal(action: HandoffAction, path: string, deps: Pick<HandoffDeps, 'pathext' | 'platform'>): string | null {
+  if (isExecutable(path, deps.pathext)) return 'Typose won’t open programs or scripts · show the file in its folder instead'
   if (action === 'warned') return isWarned(path) ? null : 'Only HTML, SVG and XML files are handed off from the warning'
   if (isWarned(path)) return 'HTML, SVG and XML files can run scripts · Typose hands them off only after a warning'
-  return canOpen(path) ? null : 'Typose only hands off documents and media. You can show the file in its folder instead.'
+  if (!canOpen(path)) return 'Typose only hands off documents and media. You can show the file in its folder instead.'
+  return deps.platform === 'linux' && BY_CONTENT.has(extension(path))
+    ? 'Typose doesn’t hand off JSONC, JSONL or NDJSON files on Linux, where their app is picked by their contents · show the file in its folder instead'
+    : null
+}
+
+/**
+ * Whether a part of `path` is a symbolic link or junction, which could lead anywhere, a network share included. Each
+ * part is looked at with lstat from the top down, so nothing follows a link on the way; the walk stops at the first.
+ * `pathRefusal` has already made the path absolute, plain, and written with one separator.
+ */
+async function throughLink(path: string, deps: Pick<HandoffDeps, 'platform' | 'isLink'>): Promise<boolean> {
+  const [sep, top] = deps.platform === 'win32' ? ['\\', 3] : ['/', 1]
+  for (let end = path.indexOf(sep, top); ; end = path.indexOf(sep, end + 1)) {
+    if (await deps.isLink(end < 0 ? path : path.slice(0, end))) return true
+    if (end < 0) return false
+  }
+}
+
+/** What a look at the disk that failed says: the card's words for a missing file, else plain words with the OS's code. */
+function diskRefusal(e: unknown, path: string): string {
+  const code = (e as { code?: unknown } | null)?.code
+  return code === 'ENOENT' ? `File not found at ${path}` : typeof code === 'string' ? `Typose couldn’t look at this file on disk (${code})` : message(e)
 }
 
 /** The caller is already checked (the app's main frame). `args` is exactly what the preload sent: subject, token. */
@@ -104,25 +132,29 @@ export async function handOff(action: HandoffAction, args: unknown[], deps: Hand
   const subject = args[0] as Record<string, unknown> | null
   if (typeof subject !== 'object' || subject === null || Array.isArray(subject)) return refuse('Not a file Typose holds')
   let path: string
+  /** A sidebar entry or a link: a place the user never opened by hand, walked for links before anything follows it. */
+  let linked = false
   if (Object.hasOwn(subject, 'path')) {
     if (typeof subject.path !== 'string' || !deps.granted.has(subject.path)) return refuse('Not a file Typose holds')
     path = subject.path
   } else {
     // Only the fields the core host reads cross to it; an image's `src` only for Copy path.
     const { entry, session, doc, gen, href, src } = subject
+    linked = entry !== undefined || (action !== 'copy' && href !== undefined)
     try { path = await deps.resolve(entry !== undefined ? { entry } : action === 'copy' ? { session, doc, gen, src } : { session, doc, gen, href }) }
     catch (e) { return refuse(`Not a file Typose holds · ${message(e)}`) }
   }
   // Open with… takes only the allowlist; the program and script list stays as a second check with its own message.
-  const why = pathRefusal(path, deps.platform) ?? (action === 'open' || action === 'warned' ? openRefusal(action, path, deps.pathext) : null)
+  const why = pathRefusal(path, deps.platform) ?? (action === 'open' || action === 'warned' ? openRefusal(action, path, deps) : null)
   if (why) return refuse(why)
   const label = openWithLabel(deps.platform === 'win32' || deps.platform === 'darwin')
   try {
+    if (linked && await throughLink(path, deps)) return refuse('Typose doesn’t hand off a file reached through a symbolic link or junction')
     if (action === 'copy') deps.copy(path)
     else if (action === 'show') deps.show(path)
     else {
       // A short (8.3) name's extension can differ from the real name's, which is checked too.
-      const long = deps.platform === 'win32' ? openRefusal(action, await deps.longName(path), deps.pathext) : null
+      const long = deps.platform === 'win32' ? openRefusal(action, await deps.longName(path), deps) : null
       if (long) return refuse(long)
       if (await deps.isDirectory(path)) return refuse(`${label} opens files, not folders`)
       const error = await openWith(path, label, deps)
@@ -130,7 +162,7 @@ export async function handOff(action: HandoffAction, args: unknown[], deps: Hand
     }
     return { ok: true }
   } catch (e) {
-    return refuse((e as { code?: unknown } | null)?.code === 'ENOENT' ? `File not found at ${path}` : message(e))
+    return refuse(diskRefusal(e, path))
   }
 }
 
