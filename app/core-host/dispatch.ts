@@ -418,7 +418,7 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
   const take = (req: number, bytes: number, surface: SurfaceState): Pending => {
     if (reads.has(req) || pendingViews.has(req)) throw new Refusal('InvalidParams', 'request id is already pending', 'id')
     if (!reserveTable(surfaces.size, leaseCount(), pendingViews.size + 1, viewBytes() + bytes))
-      throw new Refusal('Memory', `the memory budget cannot hold the pending view's ${bytes} bytes`)
+      throw new Refusal('Memory', "Typose's memory budget is full. Close a file, then try again") // the addon's Memory words, below
     const pending: Pending = { request: req, surface, bytes, disposed: false, previousView: surface.current }
     pendingViews.set(req, pending)
     const previous = surface.latest
@@ -1798,7 +1798,8 @@ export function makeDispatcher(addon: Addon, session: number, emit: (event: Prog
     } catch (e) {
       if (e instanceof Refusal) return fail(id, { code: e.code, message: e.message, ...(e.field ? { field: e.field } : {}) })
       const code = codeOf(e)
-      const message = e instanceof Error ? e.message : String(e)
+      // The ledger counts bytes in its words; a reader gets the open route's (ReaderCard's routeLocal).
+      const message = code === 'Memory' ? "Typose's memory budget is full. Close a file, then try again" : e instanceof Error ? e.message : String(e)
       return fail(id, { code: typeof code === 'string' && ADDON_CODES.has(code) ? (code as ErrorCode) : 'Internal', message })
     }
   }, { handoffPath })

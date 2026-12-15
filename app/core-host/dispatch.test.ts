@@ -763,7 +763,7 @@ it('an addon error keeps its typed code, and anything else is Internal', async (
   openDoc.mockImplementationOnce(() => {
     throw Object.assign(new Error('the memory budget is full: 4523288 bytes asked, 12 free'), { code: 'Memory' })
   })
-  expect(await call('open', { path: 'big.txt', count: 1, bytes: 0 })).toMatchObject({ error: { code: 'Memory' } })
+  expect(await call('open', { path: 'big.txt', count: 1, bytes: 0 })).toMatchObject({ error: { code: 'Memory', message: "Typose's memory budget is full. Close a file, then try again" } })
   expect(await call('open', { path: 'c.txt', count: 1, bytes: 0 })).toMatchObject({ result: { doc: 2 } }) // the refusal took no id
   openDoc.mockImplementationOnce(() => {
     throw Object.assign(new Error('boom'), { code: 'GenericFailure' })
@@ -1368,7 +1368,7 @@ describe("the renderer cache's reservation (plan C1)", () => {
     const captureFolder = vi.fn()
     const folders = makeDispatcher({ ...addon, captureFolder }, 7, () => {})
     expect(await folders({ id: 1, method: 'reserveWorkspace', params: { bytes: Number.MAX_SAFE_INTEGER } })).toMatchObject({ result: true })
-    expect(await folders({ id: 2, method: 'addRoot', params: { path: 'C:\\docs' } })).toMatchObject({ error: { code: 'Memory' } })
+    expect(await folders({ id: 2, method: 'addRoot', params: { path: 'C:\\docs' } })).toMatchObject({ error: { code: 'Memory', message: 'the folder table cannot grow' } })
     expect(captureFolder).not.toHaveBeenCalled()
     expect(reserved()).toEqual([Number.MAX_SAFE_INTEGER])
   })

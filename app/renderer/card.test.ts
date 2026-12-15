@@ -125,6 +125,8 @@ it('counts every JSONL source line once, blank and failed lines included', () =>
   expect(jsonlCounts(info(true), 14)).toBe('14 lines · 11 parsed · 2 failed · 1 blank')
   expect(view({ ...jsonl, structured: info(false) })).toMatchObject({ status: '14 lines · 11 parsed · 2 failed · 1 blank…', lines: undefined })
   expect(view({ ...jsonl, structured: { ...info(false), parsed: 0, failed: 0, blank: 0 } }).status).toBe('14 lines · 0 parsed · 0 failed · 0 blank…')
+  const stopped = { ...info(false), status: 'partial' as const, reason: 'The memory budget stopped JSONL indexing' }
+  expect(view({ ...jsonl, structured: stopped }).status).toBe('14 lines · 11 parsed · 2 failed · 1 blank · The memory budget stopped JSONL indexing · Reload (Ctrl+R)')
   expect(view({ ...jsonl, indexed: false }).status).toBe('Indexing 14 lines…')
 })
 

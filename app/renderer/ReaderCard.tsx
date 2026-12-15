@@ -1025,8 +1025,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
       return true
     } finally {
       if (candidate && ownerSession === currentSession.current) void core.call('close', { surface: surface.current!, doc: candidate.doc }).catch(() => {})
-      if (plan) owner?.cancelTransition(plan)
-      lens.current?.resumeReservation()
+      thaw(owner, plan)
       navigated()
       if (held) {
         restoreFocus.current = true
@@ -1215,7 +1214,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
     if (!previous || previous.session !== currentSession.current || previous.doc !== opened.doc || !plan || !previous.adopt(opened.gen, opened.reserved, plan, opened.view)) {
       previous?.invalidate()
       budget.current = new LensBudget(core, currentSession.current, opened.doc, opened.gen, rawBytes, opened.reserved,
-        Math.max(retired, plan?.retiredTreeMax ?? 0), opened.view)
+        Math.max(retired, retiredRendered.current, plan?.retiredTreeMax ?? 0), opened.view) // and a retirement during the route's await
     }
     live.current = { session: currentSession.current, doc: opened.doc, gen: opened.gen, view: opened.view }
     picked.current = tab.preferredLens

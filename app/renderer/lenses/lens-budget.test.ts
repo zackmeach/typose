@@ -87,7 +87,7 @@ it('a generation change bypasses an old pending response without letting it alte
   expect(budget.adopt(3, 1000, plan)).toBe(false)
 })
 
-it('a hand-off snapshots the retired tree without a grant still in flight; that one and a later one wait, and are asked once it fails', async () => {
+it('a hand-off snapshots the retired tree without a grant still in flight; that one and a later one wait, and go on once it fails', async () => {
   const delayed = pending(), totals: number[] = []
   let delay = false
   const budget = new LensBudget({ call: async (_, p) => { totals.push(p.bytes); return delay ? delayed.promise : true } }, 1, 1, 1, 10, 10)
@@ -105,8 +105,38 @@ it('a hand-off snapshots the retired tree without a grant still in flight; that 
   expect(totals).toEqual([110, 160])
   budget.cancelTransition(plan)
   expect(await Promise.all([growing, later])).toEqual([true, true])
-  expect(totals).toEqual([110, 160, 160, 190])
+  expect(totals).toEqual([110, 160, 190])
   expect(budget.snapshot().rendered).toBe(180)
+})
+
+it('a grant that comes in a hand-off is what the core holds: asking for the figure before it reaches the core', async () => {
+  const delayed = pending(), totals: number[] = []
+  const budget = new LensBudget({ call: (_, p) => { totals.push(p.bytes); return totals.length === 1 ? delayed.promise : Promise.resolve(true) } }, 1, 1, 1, 10, 10)
+  const asked = budget.reserveRaw(1, 20)
+  await settle()
+  const plan = budget.reloadReservation(10)
+  expect(await asked).toBe(false)
+  delayed.resolve(true)
+  await settle()
+  expect(budget.snapshot()).toMatchObject({ raw: 10, total: 20 })
+  budget.cancelTransition(plan)
+  expect(await budget.reserveRaw(1, 10)).toBe(true)
+  expect(totals).toEqual([20, 10])
+  expect(budget.snapshot()).toMatchObject({ raw: 10, total: 10 })
+})
+
+it('a Raw shrink the core grants in a hand-off is Raw\'s share after it, so a later Raw never takes the old one as held', async () => {
+  const delayed = pending(), totals: number[] = []
+  const budget = new LensBudget({ call: (_, p) => { totals.push(p.bytes); return totals.length === 1 ? delayed.promise : Promise.resolve(true) } }, 1, 1, 1, 20, 20)
+  const asked = budget.reserveRaw(1, 10)
+  await settle()
+  const plan = budget.reloadReservation(10)
+  expect(await asked).toBe(false)
+  delayed.resolve(true)
+  await settle()
+  budget.cancelTransition(plan)
+  expect(budget.snapshot()).toMatchObject({ raw: 10, total: 10 })
+  expect(totals).toEqual([10])
 })
 
 it('what a holder gives back while a hand-off that fails is out is off the ledger after it', async () => {

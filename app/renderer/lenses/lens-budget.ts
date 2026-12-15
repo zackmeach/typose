@@ -166,7 +166,8 @@ export class LensBudget {
   }
 
   /** False when the ledger refuses, or the generation is gone. A hand-off's freeze refuses nothing but Raw's share: any
-   *  other change asked for in it, or whose answer came in it, is asked when it ends. */
+   *  other change asked for in it, or whose answer came in it, is asked when it ends (a grant that came in it is held,
+   *  so what the core holds already isn't asked for again). */
   private change(generation: number, share: 'raw' | 'rendered' | 'rendered-min' | 'rendered-add' | 'grid' | 'search' | 'copy' | 'model-add', bytes: number): Promise<boolean> {
     const changed = this.serial.then(async () => {
       while (this.current(generation)) {
@@ -182,7 +183,12 @@ export class LensBudget {
         const model = share === 'model-add' ? this.model + bytes : this.model
         const total = raw + rendered + grid + search + copy + model + 2 * this.treeMax
         const granted = total === this.held || await this.core.call('reserve', this.view ? { view: this.view, bytes: total } : { doc: this.doc, gen: generation, bytes: total }).catch(() => false)
-        if (epoch !== this.epoch) continue
+        // A hand-off began while the core answered: what it granted, it holds, whatever is asked next. Raw applies a
+        // shrink before asking for it, so a granted one is its share now.
+        if (epoch !== this.epoch) {
+          if (granted && this.current(generation)) { this.held = total; if (share === 'raw' && raw < this.raw) this.raw = raw }
+          continue
+        }
         if (!granted) return false
         this.raw = raw
         this.rendered = rendered
