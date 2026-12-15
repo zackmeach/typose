@@ -9,15 +9,17 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { slowCloseNote } from './linger-verdict.mjs'
 
-/** The longest a call takes: its commands' timeouts (20 s at most, on macOS and Linux) and a few file reads and writes. */
+/** The longest a call takes: its commands' timeouts (20 s at most) and a few file reads and writes. */
 export const LINGER_BUDGET = 25_000
 const WAITING = 'Waiting for the debugger to disconnect'
-// First, lines marked `#` that the tree's parser skips: the pid's CPU time and its threads, counted by state (and wait
-// reason). Then one line per process: pid, parent pid, seconds since it started, command line. Win32_Process leaves
-// state empty. The process list goes last so that the exit status is its own.
+// First, lines marked `#` that the tree's parser skips: the pid's CPU time, whether it already has its exit code, and
+// its threads, counted by state (and wait reason) and base priority. A process that has its exit code and one thread
+// left, Ready at base priority 4, is ending and waits for that thread's turn (issue 115). Then one line per process: pid,
+// parent pid, seconds since it started, command line. Win32_Process leaves state empty. The process list goes last so
+// that the exit status is its own.
 const winList = (pid: number) =>
   `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; ` +
-  "if ($p) { '# CPU {0} s, {1} threads' -f [math]::Round($p.TotalProcessorTime.TotalSeconds, 2), $p.Threads.Count; $p.Threads | Group-Object { if ($_.ThreadState -eq 'Wait') { 'Wait/' + $_.WaitReason } else { [string]$_.ThreadState } } | ForEach-Object { '# threads {0}: {1}' -f $_.Name, $_.Count } }; " +
+  "if ($p) { '# CPU {0} s, {1} threads, has its exit code: {2}' -f [math]::Round($p.TotalProcessorTime.TotalSeconds, 2), $p.Threads.Count, $p.HasExited; $p.Threads | Group-Object { $(if ($_.ThreadState -eq 'Wait') { 'Wait/' + $_.WaitReason } else { [string]$_.ThreadState }) + ', base priority ' + $_.BasePriority } | ForEach-Object { '# threads {0}: {1}' -f $_.Name, $_.Count } }; " +
   "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2}s {3}' -f $_.ProcessId, $_.ParentProcessId, $(if ($_.CreationDate) { [int]((Get-Date) - $_.CreationDate).TotalSeconds } else { '?' }), $_.CommandLine }"
 
 export interface Linger {
@@ -70,7 +72,7 @@ export function diagnoseLinger(pid: number, userData: string, stderr: string): L
   })
   attempt('listing processes', () => {
     const list = process.platform === 'win32'
-      ? run('powershell', ['-NoProfile', '-Command', winList(pid)], 10_000)
+      ? run('powershell', ['-NoProfile', '-Command', winList(pid)], 20_000) // its one command; it took 10 s on a runner busy enough to slow a close
       : run('ps', ['-A', '-ww', '-o', 'pid=,ppid=,stat=,etime=,args='], 10_000)
     notes.push(list.report, ...list.out.split('\n').filter((line) => line.startsWith('#')).map((line) => line.trim()))
     if (!list.ok) return
@@ -118,25 +120,35 @@ export function diagnoseLinger(pid: number, userData: string, stderr: string): L
   } catch (e) {
     where = `${file} not written: ${String(e)}`
   }
-  r.summary = `${quit}; ${seen}; ${alive}; ${where}`
+  // The `#` lines ride in the summary: a recorded close keeps no file (CI uploads evidence only from a failed job).
+  const marks = notes.filter((n) => n.startsWith('# ')).map((n) => `; ${n.slice(2)}`).join('')
+  r.summary = `${quit}; ${seen}; ${alive}; ${where}${marks}`
   return r
 }
 
-/** An exit the diagnostic hid by holding the event loop: one that happened meanwhile lands within the next 100 ms. */
-export const exitedMeanwhile = <T>(exited: Promise<T>): Promise<T | null> =>
-  Promise.race([exited, new Promise<null>((ok) => setTimeout(() => ok(null), 100))])
+/** How long after the diagnostic a close that `slowCloseNote` would still record may take to end by itself (issue 115). */
+const LATE_EXIT = 45_000
+
+/**
+ * The exit, if the process ends by itself. One the diagnostic hid by holding the event loop lands within 100 ms. A
+ * close that a clean exit would still make a recorded one (`slowCloseNote`) gets `LATE_EXIT`: a busy machine ended
+ * such a process up to 29 s after its quit.
+ */
+export const exitedMeanwhile = <T>(exited: Promise<T>, r: Linger): Promise<T | null> =>
+  Promise.race([exited, new Promise<null>((ok) => setTimeout(() => ok(null), slowCloseNote({ ...r, late: false, exit: { code: 0, signal: null } }) === null ? 100 : LATE_EXIT))])
 
 /**
  * The failure: its first clause is what CI annotations and records are searched by. `exited` says the process ended
- * by itself during the diagnostic; `stderr`, read after it, may hold the waiting line that came in while it ran.
+ * by itself, during the diagnostic or the wait after it; `stderr`, read after both, may hold the waiting line that came
+ * in meanwhile.
  */
 export function lingerError(r: Linger, exited: boolean, stderr: string): Error {
   const late = !r.waiting && stderr.includes(WAITING) ? `; stderr "${WAITING}": first seen after the diagnostic` : ''
-  return new Error(`pid ${r.pid} didn't exit within 15 s of its close, ${exited ? 'and exited during the diagnostic' : 'and was killed'}\n(${r.summary}${late})`)
+  return new Error(`pid ${r.pid} didn't exit within 15 s of its close, ${exited ? 'and exited by itself later' : 'and was killed'}\n(${r.summary}${late})`)
 }
 
 /**
- * Ends a close that outlived its bound: throws `lingerError`, except that the mild form on hosted macOS (`slowCloseNote`)
+ * Ends a close that outlived its bound: throws `lingerError`, except that the mild form on a hosted macOS or Windows runner (`slowCloseNote`)
  * is recorded as a test annotation, beside the diagnostic file, and the close then counts as clean.
  */
 export function settleLinger(r: Linger, exit: { code: number | null; signal: string | null } | null, stderr: string): void {
