@@ -1828,7 +1828,7 @@ export function ReaderCard({ id, label, workspace, window: shared, fonts, focuse
                 <p>{extension(sheet.name).slice(1).toUpperCase()} files can run scripts in the app that opens them, outside Typose's protections.</p>
               </> : TEXT_NAMES.test(sheet.name) ? <>
                 <Heading slot="title" level={2}>{sheet.name} is stored online only, or is a link</Heading>
-                <p>Typose doesn't open a file stored online only, or a symbolic link or junction. {canOpen(sheet.name) ? 'You can open it in another app, or show it in its folder.' : 'You can show it in its folder.'}</p>
+                <p>Typose doesn't open a file stored online only, or a symbolic link or junction. {canOpen(sheet.name) ? "If it's stored online only, you can open it in another app, or show it in its folder." : "If it's stored online only, you can show it in its folder."} Typose doesn't hand off a link.</p>
               </> : <>
                 <Heading slot="title" level={2}>Typose doesn't show {extension(sheet.name).slice(1).toUpperCase() || 'these'} files</Heading>
                 <p>{canOpen(sheet.name) ? 'You can open it in another app, or show it in its folder.' : 'You can show it in its folder.'}</p>

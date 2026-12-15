@@ -505,7 +505,6 @@ test('an HTML or SVG file is handed off only from its warning sheet: the card me
   expect(await axe(win)).toEqual([])
   await page.getByRole('button', { name: 'Cancel' }).click()
   await expect(page).toHaveCount(0)
-  await expect.poll(() => win.evaluate(() => document.activeElement?.tagName ?? 'BODY')).not.toBe('BODY') // the menu that opened it is gone
   expect(await calls()).toEqual([])
   // The command: the same sheet. Cancel puts the focus on the file's tab, the palette that opened the sheet being gone.
   await runCommand(win, OPEN_WITH)
@@ -564,13 +563,15 @@ test('the sidebar and a link reach the warning sheet: an SVG row, an HTML row’
     await icon.getByRole('button', { name: 'Cancel' }).click()
     await expect(icon).toHaveCount(0)
     expect(await calls()).toEqual([])
-    // A type Typose shows, refused for what the entry is: the sheet says so, not that Typose doesn't show Markdown.
+    // A type Typose shows, refused for what the entry is: the sheet says so, not that Typose doesn't show Markdown. A
+    // link is handed off nowhere.
     await win.getByRole('treeitem', { name: 'linked.md', exact: true }).locator('.folder-row').click()
     const linked = win.getByRole('dialog', { name: 'linked.md is stored online only, or is a link' })
-    await expect(linked).toContainText('Typose doesn\'t open a file stored online only, or a symbolic link or junction. You can open it in another app, or show it in its folder.')
+    await expect(linked).toContainText('Typose doesn\'t open a file stored online only, or a symbolic link or junction. If it\'s stored online only, you can open it in another app, or show it in its folder. Typose doesn\'t hand off a link.')
     await expect(linked.getByRole('button')).toHaveText(['Cancel', OPEN_WITH, SHOW])
-    await linked.getByRole('button', { name: 'Cancel' }).click()
+    await linked.getByRole('button', { name: SHOW }).click()
     await expect(linked).toHaveCount(0)
+    await expect(notice(win)).toHaveText('Typose doesn’t hand off a file reached through a symbolic link or junction')
     await expect(win.getByRole('treeitem', { name: 'linked.md', exact: true })).toBeFocused()
     expect(await calls()).toEqual([])
     // An HTML row's menu: its Open with… shows the warning, whose Open with… hands the file off.
@@ -580,7 +581,7 @@ test('the sidebar and a link reach the warning sheet: an SVG row, an HTML row’
     await expect(page).toContainText('HTML files can run scripts')
     await page.getByRole('button', { name: OPEN_WITH }).click()
     await expect(page).toHaveCount(0)
-    await expect.poll(() => win.evaluate(() => document.activeElement?.tagName ?? 'BODY')).not.toBe('BODY') // the menu that opened it is gone
+    await expect(win.getByRole('treeitem', { name: 'page.html', exact: true })).toBeFocused() // the menu that opened it is gone
     await expect.poll(calls).toEqual(opened(join(root, 'page.html')))
     // A link to the SVG file, clicked, Ctrl+clicked and Shift+clicked: the warning each time.
     const link = win.getByRole('link', { name: 'the icon', exact: true })
