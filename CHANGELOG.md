@@ -1,5 +1,76 @@
 # Changelog
 
+## 0.2.1
+
+Still a pre-release for Windows x64, and still not code-signed. Install `Typose-0.2.1-setup.exe`, over an earlier version if you have one, or unzip `Typose-0.2.1-win-x64.zip` into a new folder and run `Typose.exe`.
+
+- **A link says why it didn't open.** When the file behind a link can't be opened, the card you clicked says why, whether you clicked, Ctrl+clicked or Shift+clicked: "Cannot open link · permission denied", for example, or "Cannot open link · Typose's memory budget is full. Close a file, then try again". So does a tool call's path in a Transcript. A link in a Transcript's messages says "Typose doesn't open links in a Transcript's messages yet".
+- **Ctrl+click on a tool call's path selects an open tab.** Ctrl+clicking the path of a file already open in that card selects its tab, as for a Markdown link. Shift+click selects the file's tab in the side card. Ctrl+Shift+click opens a tab, not the side card.
+- **"File grew · Refresh" stays until you refresh.** Rendered Markdown, a CSV or TSV Grid and a JSON Tree whose file grew still say so after you show another tab and come back.
+- **A file that fails to open leaves the one on screen alone.** When Reopen closed tab or Back fails, or a file from a link or the sidebar doesn't open, a Tree, images, diagrams or Transcript items that were loading on screen finish loading. Copy, Save image as… and Print, chosen while another file is opening, wait for it, and go ahead if it doesn't open. If the new file takes the old one's place, nothing is copied or saved, and Print says "Print cancelled · what it was printing is no longer on screen".
+- **Reading doesn't wait for other files' indexes.** While several large CSV, JSON or JSONL files are being indexed, the text of another open file still loads as you scroll.
+- **Reopen closed tab fills a tab that shows an error.** When a tab for the same file is there but shows that the file couldn't be opened, or that Typose's core stopped, Ctrl+Shift+T opens the file in that tab.
+- **The sidebar says when a file is stored online only, or is a link.** A click on a `.md` file, say, that is stored online only, or that is a symbolic link or junction, shows a sheet that says "‹name› is stored online only, or is a link", with the file's full path. Open with… and Show in Explorer, from the sidebar or from a link in a document, refuse a path that goes through a symbolic link or junction: "Typose doesn't hand off a file reached through a symbolic link or junction".
+- **Open with… takes `.jsonc` and `.ndjson` files.**
+- **Memory messages say what was refused.** When the memory budget is full, Typose says "Cannot close card", "Cannot close preview" or "Cannot move tab", then "· Typose's memory budget is full". A JSONL file whose indexing was stopped by the memory budget says so after its line counts, with "Reload (Ctrl+R)".
+- **Quick open says what it left out**, after a folder's file count: "1 name Typose can't show is left out" or "N names Typose can't show are left out".
+- **Diagrams use the full width.** A drawn Mermaid diagram fills its block, and a Gantt chart is laid out to that width. A diagram longer than 32,768 characters says so in its tooltip.
+- **Electron 45.8.2**, with Chromium 156.0.8078.159 and Node 24.24.0.
+- **Smaller changes.** When the sheet for a file Typose doesn't open is closed, the keyboard focus goes back to where it was; if that was a menu or the command palette, it goes to the file's tab, or to its row in the sidebar. A nested folder's "Loading…" and error lines are indented with the folder. To a screen reader, a tool call's input in a Transcript is a tree, as JSON and YAML Trees are (since 0.2.0).
+
+### Known issues
+
+- Typose isn't code-signed. SmartScreen shows "Unknown publisher": select **More info**, then **Run anyway**. On a PC with Smart App Control turned on, Windows may block Typose, with no way to allow it.
+- On a PC with 8 GB of RAM, a large Markdown file opens as plain text only: its Rendered tab stays off, with "Typose's memory budget is full". How large depends on the length of its paragraphs. In a test, Rendered was on up to the first size and off at the second: paragraphs of about 85 bytes, 1.5 MB and 1.55 MB; 130 bytes, 2 MB and 2.5 MB; 200 bytes, 3.1 MB and 3.2 MB; about 4 KB, 6 MB and 6.5 MB. With 300-byte paragraphs it was still on at 4 MB, the largest size tried.
+- When Typose's memory budget is full, another file won't open ("Typose's memory budget is full. Close a file, then Retry."). Typose doesn't close files to make room.
+- In Rendered Markdown, HTML comments and most HTML tags, such as `<div>` or `<p align="center">`, show as literal text.
+- WebP images, and images over 8 MiB, show a placeholder instead of the picture.
+- Task-list checkboxes (`- [x]`, `- [ ]`) are drawn in faint grey, so done and not-done items are hard to tell apart.
+- Mermaid diagrams:
+  - A diagram too large to draw takes up to 5 seconds to be stopped, and diagrams draw one at a time, so the diagrams after it wait. The window answers meanwhile.
+  - A kanban diagram with a card whose id is its column's, or two columns each holding a card with the other's id, shows its source. Its problem marker's tooltip says "Diagram source kept · a group in it contains itself".
+  - A diagram longer than 32,768 characters shows its source. Its tooltip says "Diagram source kept · longer than 32,768 characters".
+- Links:
+  - `[[Wiki links]]` show as broken and don't open.
+  - `![[...]]` embeds work only for an image file at that exact path; other embeds show a placeholder.
+  - A link to a heading in another file (`other.md#section`) opens that file at its top, not at the heading.
+  - A link to a heading in the same file that writes the file's own name (`README.md#usage` inside `README.md`) doesn't jump to the heading: a click or Shift+click opens the file again, at its top. A link written as `#usage` jumps.
+  - Ctrl+clicking a link, or a tool call's path in a Transcript, to a file that's already open opens it again in a second tab when the link writes its path differently from the tab, for example in another letter case.
+  - A tool call's path is a link only when it is an absolute Windows path with a drive letter (`C:\…` or `C:/…`) to a file of a type Typose opens. Other paths, such as `/home/…` or `\\server\…`, stay text.
+  - A link or image to a file that isn't inside a folder open in the sidebar doesn't open, unless it is a relative one that stays in the folder of a file opened by itself, or below it. Typose says "Not inside an open folder · add its folder to open it".
+  - From a file in a folder open in the sidebar, a relative link or image that leads out of that folder doesn't open, even into another open folder; the message includes "local path escapes the selected folder". Write it as an absolute path (`file:///C:/…`) instead.
+  - A link in a Transcript's messages doesn't open. Typose says "Typose doesn't open links in a Transcript's messages yet"; open a local file from the folder or with Open file… instead.
+- Quick open searches only the first 3,500 files and subfolders of each open folder (1,500 each when 16 folders are open), so files deep in a large folder may not appear. It also leaves out names Typose can't show, and says how many, except in a folder past that limit.
+- You can open at most 16 folders, and the sidebar loads at most 4,096 entries of a top-level folder.
+- A folder you add that is already in the sidebar is listed twice.
+- A file stored online only, a symbolic link and a junction don't open from the sidebar. Open with… and Show in Explorer, from the sidebar or from a link in a document, refuse a path that goes through a symbolic link or junction. Open such a file from File Explorer instead.
+- HTML files open as source text, not as web pages.
+- Each Ctrl+scroll step zooms by 10%, however small the movement, so a touchpad pinch jumps quickly between 50% and 200%.
+- If you close a tab and open its file again, and the file then changes on disk, Reopen closed tab says "Cannot reopen · frozen: changed on disk", and the tabs closed before that one can't be reopened. Reload the file's open tab (Ctrl+R), then try again.
+- A file another program is still writing is followed only while it grows at its end. Raw, and a JSONL file's Rows, Table and Transcript, follow it; Grid, Tree and Rendered keep what they built and say "File grew · Refresh". Following stops with "Changed on disk · Reload (Ctrl+R)" when the file is cut shorter, deleted, replaced by another file at its path (as when a log is rotated), rewritten at its old end, or given a new modified time at the same size; press Ctrl+R to read it again. When the memory budget can't hold the growth, the card keeps what it had and says "Can't follow · memory budget is full · Retry". On Windows, a file on a network share (a UNC path, a mapped network drive, or a link to either) isn't checked on the timer: it grows only when Typose next reads from it, for example as you scroll. A file that opened as "Empty file" stays so; press Ctrl+R once it has lines.
+- If a file grew before you first selected its tab, "File grew · Refresh" can show over text that is already up to date. Refresh clears it.
+- In a JSONL file's Rows, an expanded last row closes when the file grows, and keyboard focus inside its details is lost.
+- In a JSONL file's Table, a record opened with Inspect record closes when the file grows, if Table is on its last page or the new records add columns, and keyboard focus inside the record moves to its row.
+- In Rows, a JSONL file that another program is still writing can keep showing a record as it was before it was finished, or show newly added lines as blank rows. Press Ctrl+R to read the file again.
+- In Table, while Typose reads records another program has just added to a JSONL file, columns for their new keys can appear late, without the "discovering keys…" note Table shows when a file is first read.
+- When Typose's memory budget is full while it follows a file that another program is writing, "Can't follow · memory budget is full · Retry" can go away by itself while the newest lines are still missing. They show once the file grows again, if the memory budget has room for them by then; if not, the notice comes back.
+- A text file of 1 MiB or less that Typose opens while another program is part-way through writing an accented letter or emoji at its end can be read in the wrong encoding, so its non-English characters show garbled, and it may later stop with "Changed on disk". Press Ctrl+R to read it again.
+- A message about printing, or about the window as a whole, such as "Cannot add folder · …", isn't tied to a tab: it shows on the tab in front until another message replaces it, and doesn't say which file it is about.
+- In Raw, a file whose lines are very long runs of emoji can freeze the window when it first opens: 1.8 seconds on a Core i7-12700K for a test file of 40 lines, each about 30,000 UTF-16 units of emoji, and longer on a slower PC.
+- In Raw with Wrap lines on, after the wrapped width changes on a long file (the reading width, the size of the card, or Wrap lines turned on), Ctrl+End can stop short of the end. Press Ctrl+End again.
+- In Grid, pressing Row while a column sort that started from file order is still running does nothing. Press Row again once the sort has finished to put the rows back in file order.
+- In Rendered Markdown, on a card only a little wider than the reading column plus the Outline, opening the Outline makes the text column narrower and the text rewraps.
+- In Rendered Markdown, a right-click menu stays open after Alt or F10 moves the focus to the menu bar.
+- Printing:
+  - Printed Markdown leaves out images and task checkboxes. Mermaid diagrams do print.
+  - A document printed with Microsoft Print to PDF has no selectable text and is large: 2,000 lines of plain text made a 34-page, 17.7 MB PDF.
+  - A print job over 1,000 pages is refused.
+  - A file that has grown since Grid, Tree or Rendered laid it out isn't printed from them until you press Refresh: printing fails with "Print failed · the file grew since this was laid out · Refresh, then print". From Raw, Rows, Table or Transcript, printing fails with "Print failed · the file grew since this was laid out · try again" if the file grew since Typose last checked it.
+  - After a print, the status line can say "Print dialog closed" though the job goes on to print or save. It does with Microsoft Print to PDF, which asks where to save the file after the print dialog has closed.
+  - Save image as… or Save as image…, chosen while a print is being prepared or sent, is refused with "Saving needs a click or key press on a Typose control" if the print is still going a minute later (its print dialog left open, say). Choose it again once the print is done.
+  - If you switch to another view or tab while Print is waiting behind a Save as image… or Copy as image that is still drawing a diagram, nothing is printed: Typose says "Print failed · The Markdown print range is no longer available" after a switch of view, or "Print cancelled · what it was printing is no longer on screen" after a switch of tab. Print again.
+- Uninstalling Typose while another program, such as a terminal, has Typose's install folder as its current folder takes about 10 seconds longer, with nothing on screen, and leaves the empty folder behind. Delete the folder once that program has let go of it.
+
 ## 0.2.0
 
 Still a pre-release for Windows x64, and still not code-signed. Install `Typose-0.2.0-setup.exe`, over an earlier version if you have one, or unzip `Typose-0.2.0-win-x64.zip` into a new folder and run `Typose.exe`.
