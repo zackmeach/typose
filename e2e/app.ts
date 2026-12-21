@@ -147,15 +147,15 @@ function kill(pid: number): void {
  * Closes the app if it's still up, then keeps the run's evidence in the test's output directory: the exit status,
  * the lifecycle log and any crash dumps. Deletes the private profile unless `keep` (a relaunch reuses it). An app
  * that hasn't exited 15 s after its close, as one didn't in main-macos run 40070774628, fails the test, once
- * `diagnoseLinger` has recorded what it was doing; it is killed unless it exited during the diagnostic. On hosted macOS
- * the mild form is recorded as an annotation instead (`settleLinger`).
+ * `diagnoseLinger` has recorded what it was doing; it is killed unless it ends by itself (`exitedMeanwhile`). On a hosted
+ * macOS or Windows runner the mild form is recorded as an annotation instead (`settleLinger`).
  */
 export async function finish(l: Launched, keep = false): Promise<Exit> {
   running.delete(l)
   const closing = l.app.close().catch(() => {})
   const closed = await Promise.race([l.exited, new Promise<null>((ok) => setTimeout(() => ok(null), 15_000))])
   const lingered = closed ? null : diagnoseLinger(l.pid, l.userData, l.stderr())
-  const meanwhile = lingered ? await exitedMeanwhile(l.exited) : null // once it has exited, its pid may be another process's
+  const meanwhile = lingered ? await exitedMeanwhile(l.exited, lingered) : null // once it has exited, its pid may be another process's
   const exit = closed ?? meanwhile ?? (kill(l.pid), await l.exited)
   await closing
   keepEvidence(l.userData, l.pid, exit, keep)
