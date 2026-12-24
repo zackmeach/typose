@@ -178,7 +178,8 @@ for (const peakEntries of [1, 256]) windows(`fresh peak-${peakEntries} host meas
   const beforeGc = core.savedStats()
   await collect()
   const post = stable(), afterGc = post.wrappers, afterRise = post.rise, hostBytes = post.hostBytes
-  if (!process.env.CI) expect(afterRise).toBeLessThanOrEqual(post.allowance) // a hosted runner's heap can stay past it after the GC too
+  // A hosted runner's heap can stay past the peak-one allowance (240 KiB) after the GC too.
+  if (!process.env.CI || peakEntries > 1) expect(afterRise).toBeLessThanOrEqual(post.allowance)
   expect(hostBytes).toBe(3 * ((64 << 10) + (16 << 10) * peakEntries))
   // Retaining released wrappers must still exhaust the real ledger, even with just one logical ticket at a time.
   const held: Core.SavedRoute[] = []
