@@ -307,8 +307,8 @@ pub const PARSE_PER_NODE: u64 = 216;
 /// fragment's `escape_text`: once, at most 6 bytes a byte); a heading's text and its slug's copies; and the strings
 /// pulldown-cmark makes for one block's events.
 const BLOCK_TEMP: u64 = 8 << 20;
-/// ammonia on one block's HTML (`HTML_MAX`): measured at most 83 bytes a byte (raw `<b>` × 87,381), with output at most
-/// 2.4 times its input; then `sanitize`'s rewrite. 128 bytes a byte.
+/// `sanitize` on one block's HTML (`HTML_MAX`), its rewrite included. Measured on ammonia 4.2.7: 74 bytes a byte on raw
+/// `<b>` × 87,381, and 105 on `<a>x` repeated in a table row (84 and 121 on 4.2.5). 128 bytes a byte.
 const SANITIZE_TEMP: u64 = 128 * HTML_MAX as u64;
 
 /// Plan C1: the parse's temporaries, reserved before it: pulldown-cmark's tree and allocations for `len` bytes of text
@@ -2137,6 +2137,28 @@ mod tests {
                     let name = first_disallowed(&payload).unwrap();
                     assert!(html.contains(&format!("&lt;{name}")), "{md:?}: <{name} isn't literal text in {html:?}");
                 }
+            }
+        }
+    }
+
+    /// RUSTSEC-2026-0716 (ammonia < 4.2.7): MathML's `<set>` was taken for SVG's animation tag, so its `href` kept a
+    /// `javascript:` URL. Typose allows no `math`, no `set` and no `href`: ammonia alone keeps nothing of it, and the
+    /// whole build shows the tags as text.
+    #[test]
+    fn a_mathml_set_keeps_no_element_and_no_url() {
+        const JS: &str = "javascript:alert(1)";
+        for payload in [
+            format!("<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><set href=\"{JS}\"><mi>x</mi></set></math>"),
+            format!("<svg><set href=\"{JS}\"></set></svg>"),
+            format!("<set href=\"{JS}\">x</set>"),
+        ] {
+            let html = sanitize(&payload); // ammonia alone, as if `escape_raw` had let the tags through
+            assert!(!html.contains(['<', ':']), "{payload:?}: {html:?}");
+            for md in contexts(&payload) {
+                let r = render(&md);
+                check_items(&r).unwrap_or_else(|e| panic!("{md:?}: {e}"));
+                let html: String = r.items().iter().map(|i| &*i.html).collect();
+                assert!(html.contains("&lt;set href="), "{md:?}: <set isn't literal text in {html:?}");
             }
         }
     }
