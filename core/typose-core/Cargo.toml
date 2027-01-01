@@ -8,31 +8,31 @@ publish.workspace = true
 
 [dependencies]
 # Parser/sanitizer pins (Rendered Markdown slice §2.3) and image codec pins (images.rs allocation inventory).
-ammonia = "=4.2.7"
+ammonia = "=4.2.8"
 crc32fast = "=1.5.6"
 csv-core = "=0.1.13"
 encoding_rs = "=0.8.44"
 fdeflate = "=0.3.7"
 gif = { version = "=0.14.2", default-features = false, features = ["std"] }
-memchr = "=2.8.3"
+memchr = "=2.8.4"
 png = "=0.18.1"
 pulldown-cmark = { version = "=0.13.6", default-features = false, features = ["html"] }
 weezl = "=0.1.12"
 xxhash-rust = { version = "=0.8.21", features = ["xxh3"] }
-zune-core = { version = "=0.5.3", default-features = false, features = ["std"] }
+zune-core = { version = "=0.5.6", default-features = false, features = ["std"] }
 zune-jpeg = { version = "=0.5.15", default-features = false, features = ["std"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_SystemServices", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO"] }
+windows-sys = { version = "=0.101.0", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_SystemServices", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO"] }
 
 [dev-dependencies]
 proptest = "=1.12.0"
 
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Security", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_Pipes"] }
+windows-sys = { version = "=0.101.0", features = ["Win32_Security", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_Pipes"] }
 
 # Plan C1's counting-allocator test: a binary of its own, so its global allocator counts every thread.
 [[test]]
